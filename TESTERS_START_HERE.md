@@ -17,7 +17,11 @@ UnitedOne iOS test — 3 steps (about 5 minutes)
 
 2) PUT THE DYLIB INSIDE ROBLOX
    You do NOT tap or install libUnitedOne.dylib. You inject it into Roblox.
-   Pick ONE of these:
+   Pick ONE of these.
+
+   WHICH ONE? Check Settings -> General -> About -> Software Version:
+   - iOS 14.0 beta 2 to 16.6.1, 16.7 RC (20H18), or 17.0 -> use A (no PC, no certificate)
+   - iOS 16.7.x (not RC) or 17.0.1 or newer -> TrollStore cannot work -> use B or C
 
    A) TROLLSTORE (no certificate needed)
       - Do you have TrollStore? Check your iOS version first:
