@@ -1,0 +1,873 @@
+# UnitedOne on iOS — The Complete Guide for Everyone
+
+This document assumes you have **never** done this before. It explains every
+word, every file, and every tap. Follow it top to bottom.
+
+- **Testers** (the people with iPhones): read Parts 0, 2, 3, 4, 5, 6, 7.
+- **The builder** (one person who prepares the files): also read Part 1.
+
+---
+
+## Make `libUnitedOne.dylib` in 5 clicks (no Mac, no Xcode, no terminal)
+
+You do **not** need a Mac. GitHub builds the iOS dylib for you, for free.
+
+1. **Put this project on GitHub.** Create a private repository on
+   [github.com](https://github.com) (or use one you already have) and
+   upload/push this whole folder into it. Make sure
+   `.github/workflows/build-ios-dylib.yml` is included — it is already in
+   this repo.
+2. **Open the repository on GitHub** and click the **Actions** tab.
+3. In the left sidebar click **build-ios-dylib**, then click the
+   **Run workflow** button (top right), keep the branch as it is, and click
+   the green **Run workflow** button.
+4. **Wait 3–5 minutes.** The run turns green when the dylib is built.
+5. **Download the files.** Click the finished run, scroll down to
+   **Artifacts**, and download:
+   - **`unitedone-ios-tester-bundle`** — the folder you give to testers:
+     `libUnitedOne.dylib` + `IOS_TESTING.md` + `VERSION.txt`
+   - **`libUnitedOne.dylib`** — just the dylib, if you only want that.
+
+   Artifacts are `.zip` files. Unzip them.
+6. **Add the iOS offsets JSON** (made in Part 1.2) into the unzipped
+   `unitedone-ios-tester` folder. That folder is now the complete tester
+   pack — send it to your testers.
+
+The dylib is **unsigned**. ESign, Feather, Sideloadly and TrollStore sign it
+during install, so you need no Apple Developer account for the build itself.
+
+> The workflow also runs automatically on every push that touches `include/`,
+> `src/`, `ios/`, `CMakeLists.txt` or the workflow file, so pushing an update
+> gives you a fresh dylib without clicking anything.
+
+---
+
+## Part 0 — The 30-second explanation
+
+UnitedOne on iOS is a small file called **`libUnitedOne.dylib`**. It gets
+attached to Roblox, and when Roblox starts, it opens a tiny private web page
+on the phone itself:
+
+```
+http://127.0.0.1:38470/
+```
+
+You open that address in **Safari on the same iPhone** and you get a test
+console with buttons:
+
+1. **Load offsets** (paste the iOS offset file for your Roblox version)
+2. **Attach in-process** (connect UnitedOne to Roblox)
+3. **Run diagnostics** (check everything is safe and correct)
+4. **Execute** (run a test Luau script)
+
+Everything happens **on the phone**. No computer, no USB cable, no server on
+the internet is needed while testing. The page only exists inside your phone
+(`127.0.0.1` means "this device").
+
+> ⚠️ **Use an alternate Roblox account for testing.** Modifying Roblox is
+> against Roblox's rules and your account can be banned. Never test on an
+> account you care about.
+
+---
+
+## Words you will see (plain-English glossary)
+
+| Word | What it means |
+|---|---|
+| **IPA** | The install file for an iPhone app. Same idea as an `.apk` on Android. Roblox's IPA is what we patch. |
+| **Decrypted IPA** | An IPA whose main program is readable/unlocked. IPAs downloaded from the App Store are encrypted ("FairPlay") and **cannot** be modified or injected — you need a decrypted copy of the exact same Roblox version. |
+| **Sideload** | Installing an IPA that did not come from the App Store (using ESign, Feather, Sideloadly, TrollStore, etc.). |
+| **Dylib** (`libUnitedOne.dylib`) | A small native library we build from this repo. It is the UnitedOne backend for iOS. "Injecting the dylib" means making Roblox load it at launch. |
+| **Inject / Injection** | Adding the dylib to the Roblox app so it runs inside Roblox when Roblox opens. |
+| **Offsets / offset set** | A JSON file full of numbers (memory positions) that tell UnitedOne where things are inside **one exact Roblox version**. Offsets for PC do **not** work on iOS; offsets for Roblox 1.0 do **not** work on Roblox 1.1. |
+| **Channel / hash** | Roblox's version identifier (e.g. channel `0.751.0.7511608`, hash `version-dad5a61e875c45b3`). Offsets must match the Roblox build you installed. |
+| **Token** | A password for the test console page (default: `unitedone`). It stops other apps on your phone from sending commands. |
+| **Diagnostics / self-test** | A read-only safety check that verifies the offset set matches Roblox before anything is executed. **All checks must be green before pressing Execute.** |
+| **TrollStore** | An install method that keeps sideloaded apps signed permanently (no 7-day expiry). Only works on supported iOS versions. Best option if you have it. |
+| **ESign / Feather / Sideloadly** | Apps/tools that sign and install IPAs. Sideloadly runs on a computer; ESign/Feather run on the iPhone itself. |
+
+---
+
+## Before you start — checklist
+
+- [ ] An iPhone or iPad on **iOS 15 or newer**.
+- [ ] An **alternate Roblox account** (not your main).
+- [ ] A **decrypted Roblox IPA** matching the offset set version (ask the builder which version).
+- [ ] The **`libUnitedOne.dylib`** file from the builder.
+- [ ] The **iOS offset set JSON** from the builder.
+- [ ] A signing/installing tool: **TrollStore** (if available), or **ESign / Feather** (on-device), or **Sideloadly** (computer).
+- [ ] About 20 minutes the first time.
+
+If you do not have the `.dylib` or the iOS offset JSON, ask the builder —
+they are made in Part 1. Testers without a Mac do not need to build anything.
+
+---
+
+## Part 1 — For the builder (one person, needs a Mac or GitHub Actions)
+
+You produce two files for testers:
+
+1. `libUnitedOne.dylib` (arm64 iOS build of this repository)
+2. `unitedone_offsets_ios.json` (offsets for the exact Roblox build testers will install)
+
+### 1.1 Build `libUnitedOne.dylib`
+
+**Option A — Mac with Xcode**
+
+Requirements: macOS with Xcode installed (App Store → Xcode), CMake 3.20+
+(`brew install cmake`).
+
+```bash
+# inside the UnitedOne repository folder
+cmake -B build-ios -G Xcode \
+  -DCMAKE_SYSTEM_NAME=iOS \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+  -DUNITEDONE_BUILD_TESTS=OFF
+cmake --build build-ios --config Release
+```
+
+Output: `build-ios/Release-iphoneos/libUnitedOne.dylib`
+
+After that, assemble the folder to share with testers:
+
+```bash
+node tools/check_offsets.mjs data/unitedone_offsets_ios.json
+node tools/make_tester_bundle.mjs \
+  --dylib build-ios/Release-iphoneos/libUnitedOne.dylib \
+  --offsets data/unitedone_offsets_ios.json
+# -> dist/unitedone-ios-tester/  (libUnitedOne.dylib + unitedone_offsets_ios.json + IOS_TESTING.md + VERSION.txt)
+```
+
+Verify it is a real arm64 iOS library:
+
+```bash
+file build-ios/Release-iphoneos/libUnitedOne.dylib
+# expected: Mach-O 64-bit dynamically linked shared library arm64
+```
+
+**Option B — No Mac? Use GitHub Actions (free macOS runner in the cloud)**
+
+The repository already contains `.github/workflows/build-ios-dylib.yml`
+(macos-14 runner → `libUnitedOne.dylib` + `unitedone-ios-tester-bundle`
+artifacts). Follow **“Make `libUnitedOne.dylib` in 5 clicks”** at the top of
+this guide: push the repo → **Actions** → **build-ios-dylib** → **Run
+workflow** → download the **`unitedone-ios-tester-bundle`** artifact (dylib
++ this guide + `VERSION.txt`) or the standalone **`libUnitedOne.dylib`**
+artifact.
+
+### 1.2 Get the iOS offset set
+
+The offsets included in the repo (`data/reference/offsets_pc_0.751.0.txt`,
+converted to `data/offsets_pc_0.751.0.json`) are for **Windows**
+(`RobloxPlayerBeta.dll`, x64). They cannot be used on iOS.
+
+**What is actually different on iOS (from recent public research):**
+
+- **The Luau VM is in `RobloxLib.framework/RobloxLib`** — a ~65–74 MB arm64
+  framework inside `Roblox.app/Frameworks/`. The `Roblox` app executable is
+  only a thin launcher. That is why the iOS offset set's `module` and
+  `hyperion_module` are both **`RobloxLib`**, not `RobloxPlayer`.
+- **There is no Hyperion/Byfron on iOS.** Recent research found only
+  anti-tamper and server-side validation, so there are no `HREBASE` entries
+  to dump on iOS.
+- **iOS `luau_load` takes bytecode, not Luau source.** Roblox also permutes
+  Luau opcodes per build (`OpcodeLookupTable` maps wire → internal,
+  `OpcodeDecodeTable` maps internal → standard) and reshuffles Luau struct
+  layouts (`lua_State`, `TValue`, `Proto`, `Closure`, …) on updates.
+- Running a script on iOS therefore needs more than raw offsets: compile
+  source to Luau bytecode, re-encode it through Roblox's opcode table, hook
+  `luau_load` to capture a live `lua_State*`, and run it on the VM thread
+  (e.g. `task.defer` or the gcstep hook). The core already prefers
+  `lua_pcall` and falls back to `lua_resume`, and exposes
+  `ScriptEngine::executeBytecode`, but the full bytecode/hook pipeline is
+  **not wired up yet** — see `docs/IOS_REVERSING_NOTES.md`. On the current
+  build the device test target is **Attach + all-green diagnostics**; Execute
+  on iOS will not run a script end-to-end until that pipeline lands.
+
+**What is already in the repo for iOS:**
+
+- `data/offsets_ios_reference.json` — 100 Luau-side reference entries
+  (function RVAs + emulation-verified struct field offsets) adapted from
+  [Leeksov/roblox-ios-executor](https://github.com/Leeksov/roblox-ios-executor)
+  (`docs/ABI_SPEC.md`, MIT; itself based on work by @ra1nbolt). Regenerate
+  with `node tools/ios_reference_offsets.mjs`. This is a **cross-check**, not
+  a ready offset set: it has no DataModel/Instance/TaskScheduler entries and
+  its `channel`/`hash` are placeholders.
+- `data/offsets_ios.example.json` — template with every iOS path and zeros
+  to fill in.
+- `node tools/check_offsets.mjs <file>` — validator. Run it before sharing
+  any offset JSON; it prints `RESULT: READY` only when everything Attach and
+  Execute need is present and not a placeholder.
+- Research sources (read these before making a dump):
+  - https://github.com/Leeksov/roblox-ios-executor — ABI spec, reversing
+    notes, vendored patched Luau, `luau_load` capture hook, `task.defer`
+    execution.
+  - https://github.com/Leeksov/roblox-ios-research — anti-cheat findings.
+  - https://github.com/shiedless/roblox-ios-luau-vm-notes — older-build Luau
+    addresses (`luau_load`, `lua_pcall`, `lua_newthread`, `lua_tolstring`).
+
+**Make the offset set from an iOS dump of the exact Roblox build testers
+will sideload.** The dump must use the same names as the PC dump
+(`DataModel.Children`, `Instance.Name`, `TaskScheduler.Pointer`,
+`Luau.luau_load`, `FFlags.Registry`, …). If your dumper outputs the same C++
+header format as the PC dump, convert it to an iOS JSON offset set:
+
+```bash
+node tools/gen_offsets.mjs ios_dump.txt include/unitedone/offsets_ios.hpp \
+  data/unitedone_offsets_ios.json ios RobloxLib RobloxLib ios_current
+node tools/check_offsets.mjs data/unitedone_offsets_ios.json
+```
+
+Arguments after the output JSON are: `platform`, `module`, `hyperion_module`,
+`namespace`. The header is optional; the JSON is what testers load.
+
+If your dumper outputs another format, make the JSON by hand. Minimum shape:
+
+```json
+{
+  "schema": "unitedone.offsets/1",
+  "platform": "ios",
+  "module": "RobloxLib",
+  "hyperion_module": "RobloxLib",
+  "channel": "<Roblox channel of this build>",
+  "hash": "<dump hash>",
+  "entries": {
+    "DataModel.Children": 0,
+    "FakeDataModel.Pointer": { "kind": "rva", "value": 0 },
+    "Luau.luau_load": { "kind": "rva", "value": 0 },
+    "Luau.lua_newthread": { "kind": "rva", "value": 0 },
+    "Luau.lua_pcall": { "kind": "rva", "value": 0 },
+    "ScriptContext.GlobalState": { "kind": "offset", "value": 0 }
+  }
+}
+```
+
+Rules:
+
+- `platform` **must** be `"ios"` and `module` / `hyperion_module` **must** be
+  `"RobloxLib"`. If you leave `"windows"` or `"RobloxPlayer"` in, UnitedOne
+  refuses to attach with a clear message (this is on purpose — it prevents
+  crashes).
+- Every path from the PC schema that exists in your iOS dump should be listed
+  with its iOS value. Bare numbers reuse the kind of that path from the
+  reference schema. Paths that are **not** in the PC dump (like
+  `Luau.lua_newthread`, `Luau.lua_pcall`, `ScriptContext.GlobalState`) must
+  use the object form `{ "kind": "rva" | "hyperion_rva" | "offset", "value": <number> }`.
+- Required for **Attach**: `FakeDataModel.Pointer`, `FakeDataModel.RealDataModel`,
+  `DataModel.Children`, `DataModel.PlaceId`, `DataModel.GameLoaded`,
+  `DataModel.ScriptContext`, `Instance.Name`, `Instance.NameString`,
+  `Instance.Parent`, `TaskScheduler.Pointer`, `TaskScheduler.JobStart`,
+  `TaskScheduler.JobEnd`, `TaskScheduler.JobName`.
+- Required for **Execute**: everything above plus `Luau.luau_load`,
+  `Luau.luaL_tolstring`, `Luau.lua_newthread`, **at least one of**
+  `Luau.lua_pcall` (preferred) or `Luau.lua_resume`, and
+  `ScriptContext.GlobalState` (or `DataModel.GlobalState`).
+- Optional Luau/ABI extras used by the iOS reference and the planned bytecode
+  pipeline: `Luau.luaE_newthread`, `Luau.luaD_resume`, `Luau.luaF_newproto`,
+  `Luau.luaF_newLclosure`, `Luau.luaF_newCclosure`, `Luau.luaS_newlstr`,
+  `Luau.luaH_new`, `Luau.luaH_clone`, `Luau.luaD_reallocstack`,
+  `Luau.luaD_reallocCI`, `Luau.luaD_reserve`, `Luau.luaM_newgco`,
+  `Luau.luaM_new`, `Luau.getOpLength`, `Luau.userthread_callback`,
+  `Luau.lua_getthreaddata`, `Luau.lua_setthreaddata`, `OpcodeLookupTable`,
+  `OpcodeDecodeTable`, and the `Luau.Abi.*` struct fields.
+- Optional for class-name lookups: `ClassDescriptor.Name`,
+  `ClassDescriptor.NameCString`, `ClassDescriptor.SuperClass`,
+  `Instance.ClassName`.
+- The zeros in the example are **placeholders** — replace them with the real
+  numbers from the iOS dump. Never invent offsets: wrong values are caught by
+  diagnostics, but the goal is a real dump for the real build.
+- The RVAs in `data/offsets_ios_reference.json` belong to the RobloxLib build
+  Leeksov reversed (late 2026). They are **not guaranteed** to match your
+  build — Roblox moves them on every update. Compare, do not blindly copy;
+  diagnostics will catch a mismatch.
+
+### 1.3 What the builder hands to testers
+
+1. `libUnitedOne.dylib`
+2. `unitedone_offsets_ios.json`
+3. This guide (`docs/IOS_TESTING.md`)
+4. The **exact Roblox version** those two files were made for
+
+---
+
+## Part 2 — Make the patched Roblox IPA and install it
+
+You have a decrypted Roblox IPA, `libUnitedOne.dylib`, and the offset JSON.
+Now put the dylib **inside** the Roblox app. Pick **one** method.
+
+### Method A — Sideloadly (easiest, works on Windows or Mac, no terminal)
+
+1. Download **Sideloadly** from `sideloadly.io` and install it on your computer.
+2. Connect your iPhone with a USB cable and trust the computer.
+3. Drag your **decrypted Roblox `.ipa`** into Sideloadly's IPA box.
+4. Enter your Apple ID in the Apple account box.
+5. Open **Advanced options** and enable dylib/tweak injection, then add
+   **`libUnitedOne.dylib`** (the exact button name depends on the Sideloadly
+   version — look for "Add dylib", "Tweak injection" or "Inject dylib").
+6. Click **Start**. Enter your Apple ID password (or an app-specific password
+   if you use two-factor authentication).
+7. Wait until it says **Done**. Sideloadly re-signs the app with your Apple ID
+   and installs it on the phone.
+8. On the iPhone: **Settings → General → VPN & Device Management** → tap your
+   Apple ID → **Trust**.
+9. On iOS 16 or newer: **Settings → Privacy & Security → Developer Mode** →
+   turn on → restart the phone. (The toggle only appears after installing a
+   sideloaded app.)
+
+If Roblox was already installed from the App Store, Sideloadly may ask to
+replace it — remove the App Store version first if it refuses.
+
+### Method B — ESign or Feather (on-device, no computer)
+
+Use this if you already have a patched IPA (from the builder), or you can
+sign and install directly on the phone.
+
+1. Install **ESign** or **Feather** on the iPhone (their official websites
+   explain how to install; you need a certificate — free Apple ID or a paid
+   one).
+2. **If you were given a patched IPA:** open ESign/Feather → **Import** →
+   choose `Roblox-UnitedOne.ipa` → tap it → **Sign** with your certificate →
+   **Install**.
+3. **If you only have the decrypted IPA and `libUnitedOne.dylib`:**
+   - Import the decrypted Roblox IPA into ESign/Feather.
+   - Use the app's **dylib injection** feature (in ESign: tap the IPA → **Sign**
+     → enable **Inject dylib** / add the dylib file → choose
+     `libUnitedOne.dylib`; in Feather look for **Inject dylib** before
+     signing).
+   - Sign and install.
+4. Trust the certificate: **Settings → General → VPN & Device Management** →
+   **Trust**. On iOS 16+: enable **Developer Mode** in
+   **Settings → Privacy & Security** and restart.
+
+### Method C — Manual patch on Mac/Linux (for the builder)
+
+You need `insert_dylib` and `ldid` (or `codesign` on macOS).
+
+```bash
+# 1. Unpack the decrypted IPA
+unzip Roblox.ipa -d work
+
+# 2. Check the executable name inside the app
+ls work/Payload/Roblox.app/
+#    Check Info.plist -> CFBundleExecutable: the launcher is named RobloxPlayer
+#    (or Roblox on some builds). The offset set's module is always RobloxLib.
+
+# 3. Copy the dylib into the app bundle
+cp libUnitedOne.dylib work/Payload/Roblox.app/libUnitedOne.dylib
+
+# 4. Add a load command so Roblox loads the dylib at launch
+insert_dylib --strip-codesig --inplace \
+  @executable_path/libUnitedOne.dylib \
+  work/Payload/Roblox.app/RobloxPlayer
+
+# 5. Ad-hoc sign (ESign/Sideloadly will re-sign with your certificate anyway)
+ldid -S work/Payload/Roblox.app/libUnitedOne.dylib
+ldid -S work/Payload/Roblox.app/RobloxPlayer
+
+# 6. Repack the IPA (Payload folder must be at the zip root)
+cd work
+zip -qry ../Roblox-UnitedOne.ipa Payload
+cd ..
+```
+
+Install `Roblox-UnitedOne.ipa` with ESign, Feather, Sideloadly, or TrollStore.
+
+### Method D — TrollStore (best if your iOS version supports it)
+
+1. Install **TrollStore** following its official instructions (it uses a
+   system bug to give apps permanent signatures — no 7-day expiry).
+2. Send `Roblox-UnitedOne.ipa` to the phone and open it with TrollStore →
+   **Install**.
+
+### Signing facts (so nobody is surprised)
+
+- A **free Apple ID** signature lasts **7 days**. After that Roblox stops
+  opening: re-sign/reinstall the same patched IPA (your Roblox login stays in
+  the app's data if the same bundle ID is used). Free accounts can have at
+  most 3 sideloaded apps at once.
+- A **paid Apple Developer certificate** lasts **1 year**.
+- **TrollStore** is permanent.
+- **Do not update Roblox from the App Store** after patching — the update
+  replaces the patched app and changes the offsets. Turn off automatic App
+  Store updates for Roblox.
+
+---
+
+## Part 3 — Test on the iPhone (every tester does this)
+
+### 3.1 Launch and open the console
+
+1. Make sure the patched Roblox is installed and you trust its certificate.
+2. Open **Roblox**, log in with your **alternate account**, and **join any
+   game**. Wait until you are actually in the game (your character loaded).
+3. Wait **5–10 seconds** after launch. (UnitedOne starts its console 3
+   seconds after the app loads, on purpose, so Roblox finishes launching.)
+4. Open **Safari** on the same iPhone and go to:
+
+   ```
+   http://127.0.0.1:38470/
+   ```
+
+5. You should see a dark page titled **UnitedOne Mobile Test Console**.
+   - If Safari says it cannot open the page: wait 5–10 more seconds, tap the
+     address bar and reload. Make sure you typed `http://` and the port
+     `38470`.
+   - If it still fails after 30 seconds, the dylib probably did not load —
+     tell the builder (see Part 4 for what to send).
+
+### 3.2 Step-by-step inside the console page
+
+The page has sections numbered 0 to 4. Go in order.
+
+#### Section 0 — Token & status
+
+- The **token** box is filled with `unitedone`. Leave it as is unless the
+  builder told you another token.
+- Tap **Refresh status**. You will see something like:
+
+```json
+{
+  "ok": true,
+  "attached": false,
+  "platform": "ios",
+  "offset_platform": "windows",
+  "module": "RobloxPlayerBeta.dll",
+  "offset_count": 582,
+  "data_model": 0,
+  "server_port": 38470
+}
+```
+
+- **`offset_platform: "windows"` is normal at this point.** The built-in
+  defaults are from the PC dump until you load the iOS offsets in the next
+  step. `"attached": false` is also expected.
+
+#### Section 1 — Offset set
+
+1. Get the **iOS offset JSON** file the builder gave you (for example
+   `unitedone_offsets_ios.json`).
+2. On the iPhone, open that file (Files app, Notes, or any text viewer),
+   **select all** the text and **copy** it.
+3. In Safari, tap the big text box under **1. Offset set** and **paste**.
+4. Tap **Load offsets**.
+5. The result box should show:
+
+```json
+{
+  "ok": true,
+  "platform": "ios",
+  "module": "RobloxLib",
+  "offset_count": 582
+}
+```
+
+6. Tap **Refresh status**: `offset_platform` should now say `"ios"` and
+   `module` should say `"RobloxLib"`.
+7. If you see an error instead:
+   - `"JSON"` error → the pasted text is incomplete or not valid JSON. Copy
+     the whole file again.
+   - `"offset set targets platform ..."` or other message → copy the error
+     text and send it to the builder (Part 4).
+
+#### Section 2 — Attach & diagnostics
+
+1. Tap **Attach in-process**.
+2. Success looks like:
+
+```json
+{
+  "ok": true,
+  "data_model": 512345678901,
+  "place_id": 1818
+}
+```
+
+   `data_model` is a big memory address (the exact number differs every
+   launch). `place_id` is the Roblox game ID of the game you joined.
+
+3. If it fails, you will see a box with `"ok": false` and an `"error"` text.
+   **Do not continue.** Copy the error and send it to the builder.
+4. Tap **Run diagnostics**. You get a list like:
+
+```json
+{
+  "ok": true,
+  "checks": [
+    { "name": "platform.offset_set", "ok": true, "detail": "offset set 'ios', target 'ios'" },
+    { "name": "process.in_process", "ok": true, "detail": "in-process (injected) backend" },
+    { "name": "module.main", "ok": true, "detail": "base 0x..., size 0x..." },
+    { "name": "offsets.required", "ok": true, "detail": "all required paths present" },
+    { "name": "offsets.ranges", "ok": true, "detail": "all RVAs inside module bounds" },
+    { "name": "datamodel.pointer", "ok": true, "detail": "DataModel at 0x..." },
+    { "name": "datamodel.name", "ok": true, "detail": "name 'Game'" },
+    { "name": "datamodel.placeid", "ok": true, "detail": "PlaceId 1818" },
+    { "name": "taskscheduler.jobs", "ok": true, "detail": "Heartbeat: yes, WaitingHybridScriptsJob: yes" },
+    { "name": "luau.entrypoints", "ok": true, "detail": "..." },
+    { "name": "luau.globalstate", "ok": true, "detail": "global lua_State at 0x..." }
+  ]
+}
+```
+
+5. **Every check must have `"ok": true`** and the top-level `"ok"` must be
+   `true` before you execute anything.
+6. Tap **Copy diagnostics** (the text is now on your clipboard) and paste it
+   into your notes/message to the builder — even when everything passes.
+
+#### Section 3 — Execute Luau
+
+1. The script box already contains `print("hello from UnitedOne")`.
+2. Tap **Execute**.
+3. Success shows:
+
+```json
+{ "ok": true, "message": "" }
+```
+
+4. An error shows `{ "ok": false, "error": "..." }`. Copy it and send it with
+   your diagnostics.
+
+> **Important for the current iOS build:** Roblox's `luau_load` on iOS takes
+> **bytecode**, not Luau source. The bytecode compiler + opcode re-encoder +
+> `luau_load` hook pipeline is not wired into UnitedOne yet (see
+> `docs/IOS_REVERSING_NOTES.md`). So on iOS, **Execute is expected to return
+> an error in this round** — that is not a tester mistake. The goal of this
+> device test is: console opens, offsets load, **Attach succeeds**, and
+> **diagnostics are all green**. Still copy and send the Execute error text;
+> it tells the builder which step of the pipeline to build next.
+
+#### Section 4 — Log
+
+- Tap **Open log** (in section 0) to see `unitedone.log` — startup messages
+  like `test console listening on http://127.0.0.1:38470`.
+- Select the text and copy it if the builder asks for the log.
+
+### 3.3 Optional: change the port or token
+
+If port `38470` is already used on your phone or you want a different token,
+the builder can create a file `unitedone_config.json` in Roblox's Documents
+folder (needs Filza on a jailbroken device, or the builder can bake it in):
+
+```json
+{ "port": 38470, "token": "unitedone" }
+```
+
+If the port is changed, open `http://127.0.0.1:<new port>/` in Safari.
+
+---
+
+## Part 4 — What to send back (bug report template)
+
+Copy this template into a message to the builder and fill it in. **Always
+send at least items 1–7**, even if everything worked (so the builder knows
+what passed).
+
+```
+UnitedOne iOS test report
+
+1. Tester name / device model (e.g. iPhone 13):
+2. iOS version (Settings > General > About):
+3. Roblox version (Settings > General > iPhone Storage > Roblox, or App Store page before installing):
+4. IPA source (where the decrypted IPA came from):
+5. Install method (TrollStore / ESign / Feather / Sideloadly):
+6. Offset set file name / hash shown in /status:
+7. What happened (worked / failed at step: launch, console, Load offsets, Attach, Diagnostics, Execute):
+8. Status JSON (Section 0 > Copy status):
+9. Diagnostics JSON (Section 2 > Copy diagnostics):
+10. Execute output (Section 3 > Copy output):
+11. Log (Section 0 > Open log > select all > copy):
+12. Crash log (only if Roblox crashed — see below):
+13. Screen recording or screenshots (optional but very helpful):
+```
+
+### How to find a Roblox crash log on iPhone
+
+1. Open **Settings** → **Privacy & Security** → **Analytics & Improvements**
+   → **Analytics Data**.
+2. Search for **Roblox**.
+3. Open the newest entry (files ending in `.ips`), tap the **Share** button,
+   and send it to the builder.
+4. Also say **when** it crashed: at launch, when opening the console, when
+   tapping **Attach**, or when tapping **Execute**.
+
+---
+
+## Part 5 — Troubleshooting (what to do when something goes wrong)
+
+| What you see | What it usually means | What to do |
+|---|---|---|
+| Roblox closes right after tapping its icon | Wrong dylib architecture (simulator build instead of arm64 device build), signing problem, or the IPA was not decrypted | Reinstall with ESign/Feather/Sideloadly (they re-sign); make sure the builder gave you the `libUnitedOne.dylib` from the iOS build. UnitedOne itself does nothing during Roblox's startup, so an immediate launch crash is almost always the install, not the code. Send the crash log. |
+| Roblox opens, but Safari cannot open `127.0.0.1:38470` | Console not started yet, dylib not inside the app, or port conflict | Wait 10 seconds and reload. If it still fails, reinstall the patched IPA. Ask the builder whether the dylib was actually injected. |
+| Console loads, status shows `offset_platform: "windows"` | You haven't loaded the iOS offsets yet | Paste the iOS offset JSON in Section 1 and tap **Load offsets**. |
+| **Load offsets** says JSON error | Incomplete copy/paste | Copy the entire `.json` file again; it must start with `{` and end with `}`. |
+| **Load offsets** succeeds, but status still says `windows` | You pasted the PC offsets (the file from `data/reference` is Windows!) | Use the iOS offset file from the builder. |
+| **Attach** says `offset set targets platform 'windows' but the target process is 'ios'` | The PC defaults are still loaded | Load the iOS offset JSON first (Section 1). |
+| **Attach** says `module 'RobloxLib' not found` | The offset set's module name doesn't match, or `RobloxLib.framework` isn't loaded in this app | Send the error text — it lists the modules actually loaded. The builder must set `module` and `hyperion_module` to `RobloxLib` in the offset JSON (and check the IPA really contains `Roblox.app/Frameworks/RobloxLib.framework`). |
+| **Attach** says `offset set does not match module 'RobloxLib' (size ...)` | The offsets are for a different Roblox build (RVAs are outside RobloxLib) | You need offsets dumped from the exact Roblox version installed. Send your Roblox version to the builder. |
+| **Attach** says `module 'RobloxPlayer' not found` | You loaded an old offset JSON that still uses the app name instead of the VM framework | Use the offset JSON with `"module": "RobloxLib"` (the Luau VM lives in `RobloxLib.framework/RobloxLib`). |
+| **Attach** works, diagnostics fails `luau.entrypoints` | `Luau.lua_newthread`, `Luau.luau_load`, `Luau.luaL_tolstring`, or both `Luau.lua_pcall` / `Luau.lua_resume` are missing, or point to non-executable memory | Send diagnostics JSON. The builder adds the missing Luau entries with the right RVAs from the iOS dump (see `data/offsets_ios_reference.json` for the expected paths). |
+| Diagnostics fails `luau.globalstate` | `ScriptContext.GlobalState` (field offset) is missing from the offset set | Send diagnostics JSON. The builder adds it. |
+| Diagnostics fails `datamodel.name` / `datamodel.placeid` / `taskscheduler.jobs` | The offsets don't match this Roblox version | Send diagnostics JSON + Roblox version. |
+| **Execute** says error on iOS (e.g. bytecode/`luau_load` error) | Expected in the current build: Roblox's iOS `luau_load` takes bytecode, not source, and the bytecode pipeline isn't wired yet | Not a tester mistake. Send the error text with your diagnostics — Attach + all-green diagnostics is the success criterion for this round. |
+| **Execute** says error or nothing happens on Android/PC | Diagnostics weren't all green, or the script has an error | Run diagnostics first; make sure every check is `"ok": true`. Send the error text. |
+| Roblox stops opening after about 7 days | Free Apple ID signature expired | Reinstall/re-sign the same patched IPA with ESign/Feather/Sideloadly. |
+| Roblox updated itself and everything broke | The App Store update replaced the patched app and changed the offsets | Turn off automatic App Store updates. Reinstall the patched IPA and use offsets matching that version. |
+
+**Golden rule:** if diagnostics are not all green, **do not press Execute**.
+The backend is designed to fail safely instead of crashing Roblox, but only
+when the offset set matches the running Roblox build.
+
+---
+
+## Part 6 — FAQ
+
+**Do I need a jailbreak?**
+No. A sideloaded IPA with the dylib injected (Sideloadly, ESign, Feather,
+TrollStore) works without a jailbreak. Jailbreak/Filza is only convenient for
+dropping files into Roblox's Documents folder.
+
+**Will my Roblox account get banned?**
+Modifying Roblox breaks Roblox's rules and can get an account banned. Use an
+alternate account you don't care about.
+
+**Why does the console say `windows` at first?**
+The built-in default offsets in the library come from the supplied PC dump.
+They are only placeholders until you load the iOS offset JSON.
+
+**Why can't I just attach without an iOS offset set?**
+PC offsets are memory positions for a different program (`RobloxPlayerBeta.dll`
+on Windows x64). On iOS the Luau VM lives in `RobloxLib.framework/RobloxLib`
+(arm64) with different positions, and there is no Hyperion/Byfron. Using PC
+numbers on iOS would point at random memory and crash the game, so UnitedOne
+refuses to attach until the platform and ranges match.
+
+**Where do iOS offsets come from?**
+Someone with the dumper tool runs it on the exact iOS Roblox version and
+produces the same schema of offsets. The repo generator can turn a same-format
+dump into the JSON (`node tools/gen_offsets.mjs ... ios RobloxLib RobloxLib ...`).
+`data/offsets_ios_reference.json` holds Luau-side reference values from
+Leeksov/roblox-ios-executor's ABI spec for cross-checking. Offsets change with
+every Roblox update.
+
+**Why does this guide say `RobloxLib` instead of `RobloxPlayer`?**
+Because the code UnitedOne talks to — the Luau VM — is not in the app
+executable on iOS. It is inside the bundled framework
+`Roblox.app/Frameworks/RobloxLib.framework/RobloxLib`. The app executable is
+only a launcher. Recent iOS executor research confirmed this layout.
+
+**Does Execute work on iOS yet?**
+Not end-to-end yet. Roblox's `luau_load` on iOS expects **bytecode**, not
+source, and Roblox permutes Luau opcodes and reshuffles Luau struct layouts
+per build. UnitedOne's core has the pieces started (`lua_pcall` preferred over
+`lua_resume`, `ScriptEngine::executeBytecode`, the iOS reference offsets), but
+the bytecode compiler + opcode re-encoder + `luau_load` capture hook +
+VM-thread execution pipeline still has to be built. That is why this round's
+test target is Attach + diagnostics.
+
+**What is `data/offsets_ios_reference.json`?**
+A 100-entry Luau-side reference (function RVAs + struct field offsets) adapted
+from Leeksov/roblox-ios-executor's `docs/ABI_SPEC.md` (MIT). It is a
+cross-check for your own iOS dump, not a ready offset set — it has no
+DataModel/TaskScheduler entries and its channel/hash are placeholders. Run
+`node tools/check_offsets.mjs data/offsets_ios_reference.json` to see exactly
+what is still missing.
+
+**Can I use an iPad?**
+Yes — the steps are identical. Use the arm64 dylib.
+
+**Is the console visible to other people or to the internet?**
+No. It listens only on `127.0.0.1` (the phone itself) and is protected by the
+token for all actions that change anything.
+
+**Does it work offline?**
+The console works offline (it is local), but Roblox itself needs internet to
+join a game, so you need to be online.
+
+**Why 3 seconds delay before the console starts?**
+So Roblox finishes launching first. The dylib's startup code does nothing
+during load except schedule that delayed start — that avoids crashing Roblox
+while it boots.
+
+**What if the builder changes the token?**
+Type the new token into the token box at the top of the console page before
+tapping buttons.
+
+---
+
+## Part 7 — One-page checklist (print this)
+
+```
+UNITEDONE iOS TEST — QUICK CHECKLIST
+
+BEFORE
+[ ] Alternate Roblox account ready
+[ ] Patched Roblox IPA installed (TrollStore / ESign / Feather / Sideloadly)
+[ ] Certificate trusted (Settings > General > VPN & Device Management)
+[ ] Developer Mode ON if iOS 16+ (Settings > Privacy & Security > Developer Mode)
+[ ] iOS offset JSON from builder ready on the phone
+
+TEST
+[ ] Launch Roblox, log in with alt account, join any game, wait for character
+[ ] Wait 5-10 seconds
+[ ] Safari -> http://127.0.0.1:38470/
+[ ] Section 0: token = unitedone, Refresh status -> attached:false (normal)
+[ ] Section 1: paste iOS offset JSON -> Load offsets -> ok:true, platform:ios, module:RobloxLib
+[ ] Section 0: Refresh status -> offset_platform:ios, module:RobloxLib
+[ ] Section 2: Attach in-process -> ok:true, data_model non-zero, place_id shown
+[ ] Section 2: Run diagnostics -> top-level "ok": true, EVERY check ok:true
+[ ] Section 2: Copy diagnostics -> paste into your notes
+[ ] Section 3: Execute -> ok:true (on iOS this is expected to error until the bytecode pipeline lands; send the error text anyway)
+[ ] Section 0: Copy status, Open log -> copy log if needed
+
+REPORT (always send)
+[ ] Status JSON + Diagnostics JSON + Execute output + Log
+[ ] Device model, iOS version, Roblox version, install method
+[ ] Crash .ips file if Roblox crashed (Settings > Privacy & Security >
+    Analytics & Improvements > Analytics Data > search Roblox)
+```
+
+---
+
+## Appendix A — Console HTTP endpoints
+
+| Method | Path | Token required | What it does |
+|---|---|---|---|
+| GET | `/` | no | The Safari test console page |
+| GET | `/status` | no | JSON: attached, platform, module, offsets, bases, data_model, place_id, game_loaded, identity, server_port |
+| GET | `/diagnostics` | no | Self-test JSON (HTTP 409 if not attached) |
+| GET | `/offsets` | no | Current offset set JSON |
+| GET | `/log` | no | Contents of `unitedone.log` (404 until the log exists) |
+| POST | `/load-offsets` | yes | Body = offset set JSON; applies it (only before attach) |
+| POST | `/attach` | yes | Attaches in-process (iOS injected dylib) |
+| POST | `/execute` | yes | Body = Luau source, or `{"source":"...","chunk":"=name"}` (on iOS `luau_load` expects bytecode — see `ScriptEngine::executeBytecode`; pipeline pending) |
+
+Token is sent as header `X-UnitedOne-Token: <token>` or query `?token=<token>`.
+The server binds `127.0.0.1` only.
+
+## Appendix B — iOS offset JSON (full shape)
+
+The complete template lives in `data/offsets_ios.example.json`. Minimal shape:
+
+```json
+{
+  "schema": "unitedone.offsets/1",
+  "platform": "ios",
+  "module": "RobloxLib",
+  "hyperion_module": "RobloxLib",
+  "channel": "<Roblox channel>",
+  "hash": "<dump hash>",
+  "entries": {
+    "DataModel.Children": 0,
+    "DataModel.FakeDataModelToDataModel": 0,
+    "DataModel.GameLoaded": 0,
+    "DataModel.PlaceId": 0,
+    "DataModel.ScriptContext": 0,
+    "FakeDataModel.RealDataModel": 0,
+    "FakeDataModel.Pointer": { "kind": "rva", "value": 0 },
+    "Instance.Name": 0,
+    "Instance.NameString": 0,
+    "Instance.Parent": 0,
+    "Instance.ClassDescriptor": 0,
+    "TaskScheduler.Pointer": { "kind": "rva", "value": 0 },
+    "TaskScheduler.JobStart": 0,
+    "TaskScheduler.JobEnd": 0,
+    "TaskScheduler.JobName": 0,
+    "TaskScheduler.JobTypeName": 0,
+    "TaskScheduler.TargetFps": { "kind": "rva", "value": 0 },
+    "FFlags.GetFFlag": { "kind": "rva", "value": 0 },
+    "FFlags.SetFFlag": { "kind": "rva", "value": 0 },
+    "FFlags.Registry": { "kind": "rva", "value": 0 },
+    "Luau.luau_load": { "kind": "rva", "value": 0 },
+    "Luau.lua_pcall": { "kind": "rva", "value": 0 },
+    "Luau.lua_resume": { "kind": "rva", "value": 0 },
+    "Luau.luaL_tolstring": { "kind": "rva", "value": 0 },
+    "Luau.lua_newthread": { "kind": "rva", "value": 0 },
+    "Luau.luaE_newthread": { "kind": "rva", "value": 0 },
+    "Luau.luaD_resume": { "kind": "rva", "value": 0 },
+    "Luau.luaF_newproto": { "kind": "rva", "value": 0 },
+    "Luau.luaF_newLclosure": { "kind": "rva", "value": 0 },
+    "Luau.luaF_newCclosure": { "kind": "rva", "value": 0 },
+    "Luau.luaS_newlstr": { "kind": "rva", "value": 0 },
+    "Luau.luaH_new": { "kind": "rva", "value": 0 },
+    "Luau.luaH_clone": { "kind": "rva", "value": 0 },
+    "Luau.luaD_reallocstack": { "kind": "rva", "value": 0 },
+    "Luau.luaD_reallocCI": { "kind": "rva", "value": 0 },
+    "Luau.luaD_reserve": { "kind": "rva", "value": 0 },
+    "Luau.luaM_newgco": { "kind": "rva", "value": 0 },
+    "Luau.luaM_new": { "kind": "rva", "value": 0 },
+    "Luau.getOpLength": { "kind": "rva", "value": 0 },
+    "Luau.userthread_callback": { "kind": "rva", "value": 0 },
+    "Luau.lua_getthreaddata": { "kind": "rva", "value": 0 },
+    "Luau.lua_setthreaddata": { "kind": "rva", "value": 0 },
+    "OpcodeLookupTable": { "kind": "rva", "value": 0 },
+    "OpcodeDecodeTable": { "kind": "rva", "value": 0 },
+    "ScriptContext.GlobalState": { "kind": "offset", "value": 0 },
+    "ClassDescriptor.Name": { "kind": "offset", "value": 0 },
+    "ClassDescriptor.SuperClass": { "kind": "offset", "value": 0 }
+  }
+}
+```
+
+Every zero above is a placeholder for a real value from an iOS dump of the
+exact Roblox build. `data/offsets_ios.example.json` also lists the optional
+`Luau.Abi.*` struct fields. The full path list of the schema is visible in
+`data/offsets_pc_0.751.0.json` (582 paths).
+
+## Appendix C — Builder command reference
+
+```bash
+# Regenerate PC offsets from the reference dump (unchanged default)
+node tools/gen_offsets.mjs
+
+# Regenerate the iOS Luau reference (from Leeksov ABI_SPEC values)
+node tools/ios_reference_offsets.mjs
+
+# Convert an iOS dump in the same format into an iOS offset set JSON
+node tools/gen_offsets.mjs ios_dump.txt include/unitedone/offsets_ios.hpp \
+  data/unitedone_offsets_ios.json ios RobloxLib RobloxLib ios_current
+
+# Validate any offset set before sharing it (RESULT: READY required)
+node tools/check_offsets.mjs data/unitedone_offsets_ios.json
+node tools/check_offsets.mjs data/offsets_ios_reference.json
+node tools/check_offsets.mjs data/offsets_ios.example.json
+
+# Assemble the tester bundle folder (dylib + offsets + guide + VERSION.txt)
+node tools/make_tester_bundle.mjs \
+  --dylib build-ios/Release-iphoneos/libUnitedOne.dylib \
+  --offsets data/unitedone_offsets_ios.json
+
+# Build the iOS dylib (macOS + Xcode)
+cmake -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+  -DUNITEDONE_BUILD_TESTS=OFF
+cmake --build build-ios --config Release
+# -> build-ios/Release-iphoneos/libUnitedOne.dylib
+
+# Host checks (Windows)
+scripts\build.bat
+
+# Host checks (WSL/Linux)
+wsl bash tools/wsl_test.sh
+
+# Apple code-path compile check (arm64 + arm64e)
+wsl bash tools/ios_check/check_apple_paths.sh
+```
+
+## Appendix D — Sources and credits
+
+UnitedOne's iOS understanding was adapted from these public projects; credit
+belongs to their authors:
+
+- **Leeksov/roblox-ios-executor** — https://github.com/Leeksov/roblox-ios-executor
+  (MIT; `docs/ABI_SPEC.md`, `docs/REVERSING.md`, `CREDITS.md`; based on work
+  by @ra1nbolt). Source of the iOS Luau reference RVAs and struct ABI offsets
+  in `data/offsets_ios_reference.json` and `tools/ios_reference_offsets.mjs`.
+- **Leeksov/roblox-ios-research** — https://github.com/Leeksov/roblox-ios-research
+  (anti-cheat findings on iOS: anti-tamper + server-side validation, no
+  Hyperion in RobloxLib).
+- **shiedless/roblox-ios-luau-vm-notes** —
+  https://github.com/shiedless/roblox-ios-luau-vm-notes (older-build Luau
+  function addresses and `lua_State` layout notes).
+
+These reference values are tied to the RobloxLib builds those authors
+reversed. Always re-verify against the exact Roblox build you are testing.
