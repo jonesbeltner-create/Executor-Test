@@ -13,6 +13,7 @@
 #include "unitedone/offsets.hpp"
 #include "unitedone/process.hpp"
 #include "unitedone/self_process.hpp"
+#include "unitedone/bytecode.hpp"
 #include "unitedone/executor/environment.hpp"
 #include "unitedone/executor/script_engine.hpp"
 
@@ -27,6 +28,7 @@ struct u1_context {
   std::unique_ptr<unitedone::LocalHttpServer> server;
   std::string serverToken;
   std::string logFilePath;
+  std::optional<unitedone::OpcodeMap> opcodeMap;
 };
 
 namespace {
@@ -191,6 +193,17 @@ refresh(); setInterval(refresh, 4000);
 </script></body></html>
 )HTML";
 
+std::string toHex(std::string_view bytes) {
+  static const char kDigits[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(bytes.size() * 2);
+  for (unsigned char byte : bytes) {
+    out.push_back(kDigits[byte >> 4]);
+    out.push_back(kDigits[byte & 0x0F]);
+  }
+  return out;
+}
+
 LocalHttpResponse handleServerRequest(u1_context* ctx, const LocalHttpRequest& request) {
   if (request.method == "GET" && request.path == "/") {
     LocalHttpResponse response;
@@ -263,6 +276,47 @@ LocalHttpResponse handleServerRequest(u1_context* ctx, const LocalHttpRequest& r
     int ok = 0;
     const int64_t place = u1_place_id(ctx, &ok);
     document.set("place_id", ok ? Json(place) : Json(nullptr));
+    return jsonReply(200, document);
+  }
+  if (request.method == "GET" && request.path == "/opcodes") {
+    Json document = Json::object();
+    const bool loaded = ctx->opcodeMap.has_value() && ctx->opcodeMap->valid();
+    document.set("ok", Json(true));
+    document.set("loaded", Json(loaded));
+    if (loaded) {
+      document.set("identity", Json(ctx->opcodeMap->isIdentity()));
+      Json map = Json::array();
+      for (int standard = 0; standard < OpcodeMap::kOpcodeCount; ++standard) {
+        map.push(Json(static_cast<int>(ctx->opcodeMap->encode(static_cast<uint8_t>(standard)))));
+      }
+      document.set("standard_to_wire", std::move(map));
+    }
+    return jsonReply(200, document);
+  }
+  if (request.method == "POST" && request.path == "/opcodes/load") {
+    if (!authorized(ctx, request)) return errorReply(401, "missing or invalid X-UnitedOne-Token");
+    const int rc = u1_opcode_map_load(ctx);
+    if (rc != 0) return errorReply(409, u1_last_error(ctx));
+    Json document = Json::object();
+    document.set("ok", Json(true));
+    document.set("identity", Json(ctx->opcodeMap && ctx->opcodeMap->isIdentity()));
+    return jsonReply(200, document);
+  }
+  if (request.method == "POST" && request.path == "/bytecode/encode") {
+    if (!authorized(ctx, request)) return errorReply(401, "missing or invalid X-UnitedOne-Token");
+    if (!ctx->opcodeMap || !ctx->opcodeMap->valid()) {
+      return errorReply(409, "no opcode map loaded; POST /opcodes/load first");
+    }
+    auto encoded = encodeBytecodeForBuild(request.body, *ctx->opcodeMap);
+    if (!encoded) return errorReply(400, "body is not parseable Luau bytecode");
+    auto image = parseLuauBytecode(request.body);
+    Json document = Json::object();
+    document.set("ok", Json(true));
+    document.set("version", Json(static_cast<int>(image->version)));
+    document.set("types_version", Json(static_cast<int>(image->typesVersion)));
+    document.set("protos", Json(static_cast<uint64_t>(image->protos.size())));
+    document.set("size", Json(static_cast<uint64_t>(encoded->size())));
+    document.set("hex", Json(toHex(*encoded)));
     return jsonReply(200, document);
   }
   if (request.method == "POST" && request.path == "/execute") {
@@ -662,6 +716,83 @@ int u1_wait_for_datamodel(u1_context* ctx, int timeout_ms) {
     return U1_OK;
   }
   return fail(ctx, kTimeout, "timed out waiting for the DataModel pointer chain");
+}
+
+int u1_opcode_map_set_tables(u1_context* ctx, const uint8_t* lookup_wire_to_internal,
+                             const uint8_t* decode_internal_to_standard) {
+  if (!ctx || !lookup_wire_to_internal || !decode_internal_to_standard) return -kInvalidArgument;
+  auto map = OpcodeMap::fromTables(lookup_wire_to_internal, decode_internal_to_standard);
+  if (!map) {
+    return fail(ctx, kInvalidArgument, "opcode tables are not a permutation of 0..255");
+  }
+  ctx->opcodeMap = *map;
+  clearError(ctx);
+  return U1_OK;
+}
+
+int u1_opcode_map_load(u1_context* ctx) {
+  if (!ctx) return -kInvalidArgument;
+  if (!ctx->game) return fail(ctx, kNotAttached, "not attached");
+  auto lookupAddress = ctx->game->resolveMainRva("OpcodeLookupTable");
+  if (!lookupAddress) {
+    return fail(ctx, kOffsetMissing, "offset 'OpcodeLookupTable' is not in the offset set");
+  }
+  auto decodeAddress = ctx->game->resolveMainRva("OpcodeDecodeTable");
+  if (!decodeAddress) {
+    return fail(ctx, kOffsetMissing, "offset 'OpcodeDecodeTable' is not in the offset set");
+  }
+  uint8_t lookup[OpcodeMap::kOpcodeCount];
+  uint8_t decode[OpcodeMap::kOpcodeCount];
+  if (!ctx->game->process().readMemory(*lookupAddress, lookup, sizeof(lookup))) {
+    return fail(ctx, kMemoryReadFailed, "cannot read OpcodeLookupTable");
+  }
+  if (!ctx->game->process().readMemory(*decodeAddress, decode, sizeof(decode))) {
+    return fail(ctx, kMemoryReadFailed, "cannot read OpcodeDecodeTable");
+  }
+  auto map = OpcodeMap::fromTables(lookup, decode);
+  if (!map) {
+    return fail(ctx, kInvalidOffsets,
+                "opcode tables are not a permutation of 0..255 (wrong offsets or build)");
+  }
+  ctx->opcodeMap = *map;
+  clearError(ctx);
+  return U1_OK;
+}
+
+int u1_opcode_map_loaded(u1_context* ctx) {
+  return ctx && ctx->opcodeMap && ctx->opcodeMap->valid() ? 1 : 0;
+}
+
+int u1_opcode_map_is_identity(u1_context* ctx) {
+  return ctx && ctx->opcodeMap && ctx->opcodeMap->valid() && ctx->opcodeMap->isIdentity() ? 1 : 0;
+}
+
+int u1_opcode_encode(u1_context* ctx, int standard_opcode) {
+  if (!ctx || !ctx->opcodeMap || !ctx->opcodeMap->valid()) return -1;
+  if (standard_opcode < 0 || standard_opcode > 255) return -1;
+  return ctx->opcodeMap->encode(static_cast<uint8_t>(standard_opcode));
+}
+
+int u1_opcode_decode(u1_context* ctx, int wire_opcode) {
+  if (!ctx || !ctx->opcodeMap || !ctx->opcodeMap->valid()) return -1;
+  if (wire_opcode < 0 || wire_opcode > 255) return -1;
+  return ctx->opcodeMap->decode(static_cast<uint8_t>(wire_opcode));
+}
+
+int u1_encode_bytecode(u1_context* ctx, const void* in, int in_size, void* out, int out_size) {
+  if (!ctx || !in || in_size <= 0) return -kInvalidArgument;
+  if (!ctx->opcodeMap || !ctx->opcodeMap->valid()) {
+    return fail(ctx, kUnsupported, "no opcode map loaded; call u1_opcode_map_load first");
+  }
+  auto encoded = encodeBytecodeForBuild(std::string_view(static_cast<const char*>(in),
+                                                        static_cast<size_t>(in_size)),
+                                        *ctx->opcodeMap);
+  if (!encoded) return fail(ctx, kInvalidArgument, "input is not parseable Luau bytecode");
+  const int required = static_cast<int>(encoded->size());
+  if (!out || out_size < required) return required;
+  std::memcpy(out, encoded->data(), encoded->size());
+  clearError(ctx);
+  return U1_OK;
 }
 
 int u1_server_start(u1_context* ctx, int port, const char* token) {

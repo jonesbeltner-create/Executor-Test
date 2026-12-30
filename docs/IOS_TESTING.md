@@ -864,8 +864,11 @@ REPORT (always send)
 | GET | `/diagnostics` | no | Self-test JSON (HTTP 409 if not attached) |
 | GET | `/offsets` | no | Current offset set JSON |
 | GET | `/log` | no | Contents of `unitedone.log` (404 until the log exists) |
+| GET | `/opcodes` | no | Opcode map state: `loaded`, `identity`, and `standard_to_wire` (256 values) once loaded |
 | POST | `/load-offsets` | yes | Body = offset set JSON; applies it (only before attach) |
 | POST | `/attach` | yes | Attaches in-process (iOS injected dylib) |
+| POST | `/opcodes/load` | yes | Reads `OpcodeLookupTable` + `OpcodeDecodeTable` from the attached module and builds the standard↔wire opcode map |
+| POST | `/bytecode/encode` | yes | Body = raw Luau bytecode chunk; returns `{"ok":true,"version":N,"types_version":N,"protos":N,"size":N,"hex":"..."}` with every instruction opcode rewritten to the build's wire numbering |
 | POST | `/execute` | yes | Body = Luau source, or `{"source":"...","chunk":"=name"}` (on iOS `luau_load` expects bytecode — see `ScriptEngine::executeBytecode`; pipeline pending) |
 
 Token is sent as header `X-UnitedOne-Token: <token>` or query `?token=<token>`.

@@ -107,6 +107,25 @@ U1_API int u1_http_request(u1_context* ctx, const char* method, const char* url,
                            const char* headers_json, const char* body, char* out,
                            int out_size);
 
+/* ---- Luau bytecode / opcode permutation --------------------------------- */
+/* Reads OpcodeLookupTable and OpcodeDecodeTable (256 bytes each) from the
+ * attached game module and builds the standard<->wire opcode map. */
+U1_API int u1_opcode_map_load(u1_context* ctx);
+/* Builds the map from caller-supplied tables (e.g. dumped on another host).
+ * Both arrays must be permutations of 0..255. */
+U1_API int u1_opcode_map_set_tables(u1_context* ctx, const uint8_t* lookup_wire_to_internal,
+                                    const uint8_t* decode_internal_to_standard);
+U1_API int u1_opcode_map_loaded(u1_context* ctx);
+U1_API int u1_opcode_map_is_identity(u1_context* ctx);
+/* Single-opcode translation; returns -1 when no valid map is loaded. */
+U1_API int u1_opcode_encode(u1_context* ctx, int standard_opcode);
+U1_API int u1_opcode_decode(u1_context* ctx, int wire_opcode);
+/* Rewrites a Luau bytecode chunk from standard opcodes to the build's wire
+ * opcodes. Returns U1_OK on success, the required output size when `out` is
+ * null or too small, or a negative error code on failure. */
+U1_API int u1_encode_bytecode(u1_context* ctx, const void* in, int in_size, void* out,
+                              int out_size);
+
 /* ---- Local test console (127.0.0.1 only) -------------------------------- */
 /* Starts the embedded HTTP server + Safari/Chrome test page. Returns 0 on
  * success; u1_server_port() reports the bound port (useful with port 0).

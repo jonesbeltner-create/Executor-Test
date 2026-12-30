@@ -31,6 +31,7 @@ set(UNITEDONE_SOURCES
   src/fflags.cpp
   src/signal.cpp
   src/luau.cpp
+  src/bytecode.cpp
   src/executor/filesystem.cpp
   src/executor/environment.cpp
   src/executor/script_engine.cpp

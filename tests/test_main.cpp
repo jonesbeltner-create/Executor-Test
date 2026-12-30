@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "unitedone/bytecode.hpp"
 #include "unitedone/c_api.h"
 #include "unitedone/local_server.hpp"
 #include "unitedone/game.hpp"
@@ -49,6 +50,78 @@ int gChecks = 0;
       std::fflush(stdout);                                                   \
     }                                                                        \
   } while (0)
+struct BytecodeWriter {
+  std::string out;
+
+  void u8(uint8_t v) { out.push_back(static_cast<char>(v)); }
+  void u32(uint32_t v) {
+    for (int i = 0; i < 4; ++i) out.push_back(static_cast<char>((v >> (8 * i)) & 0xFF));
+  }
+  void varint(uint32_t v) {
+    do {
+      uint8_t byte = static_cast<uint8_t>(v & 0x7F);
+      v >>= 7;
+      if (v) byte |= 0x80;
+      out.push_back(static_cast<char>(byte));
+    } while (v);
+  }
+  void bytes(const char* data, size_t count) { out.append(data, count); }
+};
+
+// Builds a complete Luau chunk (one proto, every constant kind) for the given
+// bytecode version, following the upstream lvmload.cpp layout.
+std::string makeLuauChunk(uint8_t version, const std::vector<uint32_t>& code, bool withDebug) {
+  BytecodeWriter w;
+  w.u8(version);
+  if (version >= 4) w.u8(version >= 5 ? 3 : 1);
+  w.varint(1);
+  w.varint(4);
+  w.bytes("main", 4);
+  w.varint(1);
+  w.u8(8);  // maxstacksize
+  w.u8(2);  // numparams
+  w.u8(1);  // nups
+  w.u8(0);  // is_vararg
+  if (version >= 4) {
+    w.u8(0);                           // flags
+    w.u8(4);                           // typesize = 2 + numparams
+    w.bytes("\x05\x02\x0f\x0f", 4);    // FUNCTION, numparams, ANY, ANY
+  }
+  w.varint(static_cast<uint32_t>(code.size()));
+  for (uint32_t insn : code) w.u32(insn);
+  w.varint(version >= 4 ? 8 : 7);
+  w.u8(0);                                                   // nil
+  w.u8(1); w.u8(1);                                          // boolean
+  w.u8(2); w.bytes("\0\0\0\0\0\0\xf0\x3f", 8);               // number 1.0
+  w.u8(3); w.varint(1);                                      // string
+  w.u8(4); w.u32(0x00010002u);                               // import
+  w.u8(5); w.varint(2); w.varint(1); w.varint(2);            // table
+  w.u8(6); w.varint(0);                                      // closure
+  if (version >= 4) {
+    w.u8(7);
+    w.bytes("\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 16);  // vector
+  }
+  w.varint(0);   // sizep
+  w.varint(10);  // linedefined
+  w.varint(1);   // debugname -> strings[0]
+  if (withDebug) {
+    w.u8(1);  // lineinfo
+    w.u8(0);  // linegaplog2 = 0 -> sizecode intervals
+    for (size_t i = 0; i < code.size(); ++i) w.u8(0);
+    for (size_t i = 0; i < code.size(); ++i) w.u32(10);
+    w.u8(1);  // debuginfo
+    w.varint(1);
+    w.varint(1); w.varint(0); w.varint(static_cast<uint32_t>(code.size())); w.u8(0);
+    w.varint(1);
+    w.varint(1);
+  } else {
+    w.u8(0);
+    w.u8(0);
+  }
+  w.varint(0);  // mainid
+  return w.out;
+}
+
 
 void testOffsetsBuiltin() {
   OffsetTable table = OffsetTable::builtinPc();
@@ -654,6 +727,46 @@ void testLocalServer() {
   CHECK(std::string(u1_last_error(ctx)).find("not attached") != std::string::npos);
   CHECK(u1_wait_for_datamodel(ctx, 10) < 0);
 
+  // Opcode map + bytecode encoding through the console.
+  auto noMap = testHttpRequest(port, "GET", "/opcodes");
+  CHECK_EQ(noMap.status, 200);
+  auto noMapJson = Json::parse(noMap.body);
+  CHECK(noMapJson.ok());
+  if (noMapJson.ok()) CHECK_EQ(noMapJson.value().find("loaded")->asBool(true), false);
+  auto encodeNoMap = testHttpRequest(port, "POST", "/bytecode/encode", "abc", "secret-token");
+  CHECK_EQ(encodeNoMap.status, 409);
+
+  uint8_t lookup[256];
+  uint8_t decode[256];
+  for (int w = 0; w < 256; ++w) lookup[w] = static_cast<uint8_t>(w * 7 + 3);
+  for (int in = 0; in < 256; ++in) decode[in] = static_cast<uint8_t>(in * 5 + 1);
+  CHECK_EQ(u1_opcode_map_set_tables(ctx, lookup, decode), 0);
+  auto mapReply = testHttpRequest(port, "GET", "/opcodes");
+  CHECK_EQ(mapReply.status, 200);
+  auto mapJson = Json::parse(mapReply.body);
+  CHECK(mapJson.ok());
+  if (mapJson.ok()) {
+    CHECK_EQ(mapJson.value().find("loaded")->asBool(), true);
+    CHECK_EQ(mapJson.value().find("identity")->asBool(true), false);
+    CHECK_EQ(mapJson.value().find("standard_to_wire")->items().size(), size_t(256));
+  }
+  auto encodeNoToken = testHttpRequest(port, "POST", "/bytecode/encode", "abc");
+  CHECK_EQ(encodeNoToken.status, 401);
+  const std::string chunk = makeLuauChunk(6, {0x00000005u, 0x7F000001u}, false);
+  auto encodedReply = testHttpRequest(port, "POST", "/bytecode/encode", chunk, "secret-token");
+  CHECK_EQ(encodedReply.status, 200);
+  auto encodedJson = Json::parse(encodedReply.body);
+  CHECK(encodedJson.ok());
+  if (encodedJson.ok()) {
+    CHECK_EQ(encodedJson.value().find("ok")->asBool(), true);
+    CHECK_EQ(encodedJson.value().find("version")->asInt(), int64_t(6));
+    CHECK_EQ(encodedJson.value().find("protos")->asUint(), uint64_t(1));
+    CHECK_EQ(encodedJson.value().find("size")->asUint(), static_cast<uint64_t>(chunk.size()));
+    CHECK_EQ(encodedJson.value().find("hex")->asString().size(), chunk.size() * 2);
+  }
+  auto badChunk = testHttpRequest(port, "POST", "/bytecode/encode", "print('x')", "secret-token");
+  CHECK_EQ(badChunk.status, 400);
+
   CHECK_EQ(u1_server_stop(ctx), 0);
   CHECK_EQ(u1_server_port(ctx), 0);
   u1_destroy(ctx);
@@ -908,6 +1021,243 @@ void testCApiReal() {
   fs::remove_all(workspace, ec);
 }
 
+void testOpcodeMapTables() {
+  uint8_t lookup[256];
+  uint8_t decode[256];
+  for (int i = 0; i < 256; ++i) {
+    lookup[i] = static_cast<uint8_t>(i);
+    decode[i] = static_cast<uint8_t>(i);
+  }
+
+  auto identity = OpcodeMap::fromTables(lookup, decode);
+  CHECK(identity.has_value());
+  if (identity) {
+    CHECK(identity->valid());
+    CHECK(identity->isIdentity());
+    bool passthrough = true;
+    for (int i = 0; i < 256; ++i) {
+      if (identity->encode(static_cast<uint8_t>(i)) != i) passthrough = false;
+      if (identity->decode(static_cast<uint8_t>(i)) != i) passthrough = false;
+    }
+    CHECK(passthrough);
+  }
+
+  // internal = wire * 7 + 3, standard = internal * 5 + 1 (both odd -> bijections mod 256).
+  for (int wire = 0; wire < 256; ++wire) lookup[wire] = static_cast<uint8_t>(wire * 7 + 3);
+  for (int internal = 0; internal < 256; ++internal) decode[internal] = static_cast<uint8_t>(internal * 5 + 1);
+  auto map = OpcodeMap::fromTables(lookup, decode);
+  CHECK(map.has_value());
+  if (map) {
+    CHECK(map->valid());
+    CHECK(!map->isIdentity());
+    bool formula = true;
+    bool roundTrip = true;
+    for (int standard = 0; standard < 256; ++standard) {
+      uint8_t wire = map->encode(static_cast<uint8_t>(standard));
+      int internal = ((standard + 255) * 205) & 0xFF;  // inverse of *5+1
+      int expected = ((internal + 253) * 183) & 0xFF;  // inverse of *7+3
+      if (wire != expected) formula = false;
+      if (map->decode(wire) != standard) roundTrip = false;
+    }
+    CHECK(formula);
+    CHECK(roundTrip);
+
+    uint32_t code[3] = {0xAABBCC05u, 0x00000000u, 0x112233FFu};
+    uint32_t original[3] = {code[0], code[1], code[2]};
+    CHECK_EQ(map->encodeInstructions(code, 3), size_t(0));
+    bool preserved = true;
+    for (int i = 0; i < 3; ++i) {
+      if ((code[i] & 0xFFu) != map->encode(static_cast<uint8_t>(original[i] & 0xFFu))) preserved = false;
+      if ((code[i] & 0xFFFFFF00u) != (original[i] & 0xFFFFFF00u)) preserved = false;
+    }
+    CHECK(preserved);
+    CHECK_EQ(map->decodeInstructions(code, 3), size_t(0));
+    CHECK(code[0] == original[0] && code[1] == original[1] && code[2] == original[2]);
+  }
+
+  lookup[5] = lookup[6];
+  CHECK(!OpcodeMap::fromTables(lookup, decode).has_value());
+  CHECK(!OpcodeMap::fromTables(nullptr, decode).has_value());
+  CHECK(!OpcodeMap::fromTables(lookup, nullptr).has_value());
+
+  OpcodeMap ident = OpcodeMap::identity();
+  CHECK(ident.valid());
+  CHECK(ident.isIdentity());
+  CHECK_EQ(ident.encode(42), static_cast<uint8_t>(42));
+  CHECK_EQ(ident.decode(42), static_cast<uint8_t>(42));
+}
+
+void testLuauBytecodeParser() {
+  const std::vector<uint32_t> code = {0x00000005u, 0x7F000001u, 0x01020304u};
+  for (uint8_t version : {uint8_t(3), uint8_t(4), uint8_t(5), uint8_t(6)}) {
+    std::string chunk = makeLuauChunk(version, code, true);
+    auto image = parseLuauBytecode(chunk);
+    CHECK(image.has_value());
+    if (!image) continue;
+    CHECK_EQ(static_cast<int>(image->version), static_cast<int>(version));
+    CHECK_EQ(image->stringCount, size_t(1));
+    CHECK_EQ(image->mainProto, size_t(0));
+    CHECK_EQ(image->protos.size(), size_t(1));
+    if (image->protos.size() == 1) {
+      CHECK_EQ(image->protos[0].codeCount, code.size());
+      CHECK(image->protos[0].codeOffset + 4 * code.size() <= chunk.size());
+      uint32_t first = 0;
+      std::memcpy(&first, chunk.data() + image->protos[0].codeOffset, 4);
+      CHECK_EQ(first, code[0]);
+    }
+    CHECK(looksLikeLuauBytecode(chunk));
+    CHECK(parseLuauBytecode(makeLuauChunk(version, code, false)).has_value());
+  }
+
+  CHECK(!looksLikeLuauBytecode("print('hello')"));
+  CHECK(!looksLikeLuauBytecode(""));
+  CHECK(!looksLikeLuauBytecode(std::string_view("\x06\x03\x00", 3)));
+
+  std::string full = makeLuauChunk(6, code, true);
+  std::string v2 = full;
+  v2[0] = 2;
+  CHECK(!parseLuauBytecode(v2).has_value());
+  std::string v7 = full;
+  v7[0] = 7;
+  CHECK(!parseLuauBytecode(v7).has_value());
+  std::string badTypes = full;
+  badTypes[1] = 9;
+  CHECK(!parseLuauBytecode(badTypes).has_value());
+  CHECK(!parseLuauBytecode(std::string_view(full).substr(0, full.size() - 1)).has_value());
+  CHECK(!parseLuauBytecode(std::string_view(full).substr(0, 5)).has_value());
+  CHECK(!parseLuauBytecode(full + "x").has_value());
+  std::string badTag = makeLuauChunk(6, code, false);
+  // constants start after: header(2) + strings + proto header + code; find nil tag (0x00) by rebuilding
+  {
+    BytecodeWriter probe;
+    probe.u8(6); probe.u8(3); probe.varint(1); probe.varint(4); probe.bytes("main", 4); probe.varint(1);
+    probe.u8(8); probe.u8(2); probe.u8(1); probe.u8(0); probe.u8(0); probe.u8(4);
+    probe.bytes("\x05\x02\x0f\x0f", 4);
+    probe.varint(static_cast<uint32_t>(code.size()));
+    for (uint32_t insn : code) probe.u32(insn);
+    probe.varint(8);
+    size_t tagAt = probe.out.size();
+    badTag[tagAt] = 0x7F;
+  }
+  CHECK(!parseLuauBytecode(badTag).has_value());
+
+  uint8_t lookup[256];
+  uint8_t decode[256];
+  for (int wire = 0; wire < 256; ++wire) lookup[wire] = static_cast<uint8_t>(wire * 7 + 3);
+  for (int internal = 0; internal < 256; ++internal) decode[internal] = static_cast<uint8_t>(internal * 5 + 1);
+  auto map = OpcodeMap::fromTables(lookup, decode);
+  CHECK(map.has_value());
+  if (map) {
+    auto encoded = encodeBytecodeForBuild(full, *map);
+    CHECK(encoded.has_value());
+    if (encoded) {
+      CHECK_EQ(encoded->size(), full.size());
+      auto image = parseLuauBytecode(*encoded);
+      CHECK(image.has_value());
+      size_t changedOpcodes = 0;
+      bool onlyOpcodes = true;
+      if (image && image->protos.size() == 1) {
+        const BytecodeProto& proto = image->protos[0];
+        for (size_t i = 0; i < full.size(); ++i) {
+          bool isOpcodeByte = false;
+          for (size_t k = 0; k < proto.codeCount; ++k) {
+            if (i == proto.codeOffset + k * 4) isOpcodeByte = true;
+          }
+          if (isOpcodeByte) {
+            if ((*encoded)[i] != full[i]) ++changedOpcodes;
+            if (static_cast<uint8_t>((*encoded)[i]) != map->encode(static_cast<uint8_t>(full[i]))) onlyOpcodes = false;
+          } else if ((*encoded)[i] != full[i]) {
+            onlyOpcodes = false;
+          }
+        }
+        CHECK_EQ(changedOpcodes, size_t(3));
+        std::string decoded = *encoded;
+        for (size_t k = 0; k < proto.codeCount; ++k) {
+          size_t at = proto.codeOffset + k * 4;
+          decoded[at] = static_cast<char>(map->decode(static_cast<uint8_t>((*encoded)[at])));
+        }
+        CHECK(decoded == full);
+      }
+      CHECK(onlyOpcodes);
+    }
+    auto same = encodeBytecodeForBuild(full, OpcodeMap::identity());
+    CHECK(same.has_value());
+    if (same) CHECK(*same == full);
+    CHECK(!encodeBytecodeForBuild("print('hello')", *map).has_value());
+  }
+}
+
+void testCApiBytecode() {
+  u1_context* ctx = u1_create();
+  CHECK(ctx != nullptr);
+  if (!ctx) return;
+  CHECK_EQ(u1_opcode_map_loaded(ctx), 0);
+  CHECK_EQ(u1_opcode_map_is_identity(ctx), 0);
+  CHECK_EQ(u1_opcode_encode(ctx, 5), -1);
+  CHECK_EQ(u1_opcode_decode(ctx, 5), -1);
+  CHECK(u1_opcode_map_load(ctx) < 0);
+  CHECK(std::string(u1_last_error(ctx)).find("not attached") != std::string::npos);
+
+  const std::string chunk = makeLuauChunk(6, {0x00000005u, 0x7F000001u, 0x01020304u}, true);
+  std::string out(chunk.size(), '\0');
+  CHECK(u1_encode_bytecode(ctx, chunk.data(), static_cast<int>(chunk.size()), &out[0],
+                           static_cast<int>(out.size())) < 0);
+  CHECK(std::string(u1_last_error(ctx)).find("no opcode map") != std::string::npos);
+
+  uint8_t lookup[256];
+  uint8_t decode[256];
+  for (int w = 0; w < 256; ++w) lookup[w] = static_cast<uint8_t>(w * 7 + 3);
+  for (int in = 0; in < 256; ++in) decode[in] = static_cast<uint8_t>(in * 5 + 1);
+  CHECK_EQ(u1_opcode_map_set_tables(ctx, lookup, decode), 0);
+  CHECK_EQ(u1_opcode_map_loaded(ctx), 1);
+  CHECK_EQ(u1_opcode_map_is_identity(ctx), 0);
+
+  const int internal = ((5 + 255) * 205) & 0xFF;
+  const int wire = ((internal + 253) * 183) & 0xFF;
+  CHECK_EQ(u1_opcode_encode(ctx, 5), wire);
+  CHECK_EQ(u1_opcode_decode(ctx, wire), 5);
+  CHECK_EQ(u1_opcode_encode(ctx, -1), -1);
+  CHECK_EQ(u1_opcode_encode(ctx, 256), -1);
+
+  CHECK_EQ(u1_encode_bytecode(ctx, chunk.data(), static_cast<int>(chunk.size()), nullptr, 0),
+           static_cast<int>(chunk.size()));
+  std::string encoded(chunk.size(), '\0');
+  CHECK_EQ(u1_encode_bytecode(ctx, chunk.data(), static_cast<int>(chunk.size()), &encoded[0],
+                              static_cast<int>(encoded.size())),
+           U1_OK);
+  CHECK(encoded != chunk);
+  auto image = parseLuauBytecode(encoded);
+  CHECK(image.has_value());
+  if (image && image->protos.size() == 1) {
+    const int opcode = static_cast<int>(static_cast<unsigned char>(encoded[image->protos[0].codeOffset]));
+    CHECK_EQ(opcode, u1_opcode_encode(ctx, 5));
+  }
+  std::string small(4, '\0');
+  CHECK_EQ(u1_encode_bytecode(ctx, chunk.data(), static_cast<int>(chunk.size()), &small[0], 4),
+           static_cast<int>(chunk.size()));
+  CHECK(u1_encode_bytecode(ctx, "print(1)", 8, &encoded[0], static_cast<int>(encoded.size())) < 0);
+
+  uint8_t badLookup[256];
+  std::memcpy(badLookup, lookup, sizeof(lookup));
+  badLookup[10] = badLookup[11];
+  CHECK(u1_opcode_map_set_tables(ctx, badLookup, decode) < 0);
+  CHECK_EQ(u1_opcode_map_loaded(ctx), 1);
+  CHECK(u1_opcode_map_set_tables(ctx, nullptr, decode) < 0);
+
+  for (int i = 0; i < 256; ++i) {
+    lookup[i] = static_cast<uint8_t>(i);
+    decode[i] = static_cast<uint8_t>(i);
+  }
+  CHECK_EQ(u1_opcode_map_set_tables(ctx, lookup, decode), 0);
+  CHECK_EQ(u1_opcode_map_is_identity(ctx), 1);
+  std::string same(chunk.size(), '\0');
+  CHECK_EQ(u1_encode_bytecode(ctx, chunk.data(), static_cast<int>(chunk.size()), &same[0],
+                              static_cast<int>(same.size())),
+           U1_OK);
+  CHECK(same == chunk);
+  u1_destroy(ctx);
+}
+
 }  // namespace
 
 int main() {
@@ -927,6 +1277,9 @@ int main() {
       {"offset range validation", testOffsetRangeValidation},
       {"self test report json", testSelfTestReportJson},
       {"pointer auth helpers", testPointerAuthHelpers},
+      {"opcode map tables", testOpcodeMapTables},
+      {"luau bytecode parser", testLuauBytecodeParser},
+      {"c api bytecode", testCApiBytecode},
       {"sandbox filesystem", testSandboxFilesystem},
       {"environment", testEnvironment},
       {"script engine real", testScriptEngineReal},

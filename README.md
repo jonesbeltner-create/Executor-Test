@@ -129,6 +129,9 @@ Create an `unitedone.offsets/1` JSON with the platform's module names and RVAs, 
 | GET | `/log` | no | Contents of `unitedone.log` (configured via `u1_set_log_file`) |
 | POST | `/load-offsets` | token | Apply offset set JSON body |
 | POST | `/attach` | token | Attach in-process |
+| GET | `/opcodes` | no | Opcode map state (`loaded`, `identity`, `standard_to_wire`) |
+| POST | `/opcodes/load` | token | Read `OpcodeLookupTable`/`OpcodeDecodeTable` from the attached module |
+| POST | `/bytecode/encode` | token | Rewrite a Luau bytecode chunk's opcodes to the build's wire numbering |
 | POST | `/execute` | token | Run Luau body (raw source or `{"source": "...", "chunk": "..."}`) |
 
 POST endpoints require `X-UnitedOne-Token` (or `?token=`). The iOS bootstrap starts this server automatically 3 seconds after the dylib loads, reads optional `Documents/unitedone_offsets.json` and `Documents/unitedone_config.json`, and logs to `Documents/unitedone.log`. The complete beginner-friendly guide for testers (glossary, building the dylib, Sideloadly/ESign/Feather/TrollStore install, step-by-step console walkthrough, report template, crash logs, troubleshooting, FAQ) is **`docs/IOS_TESTING.md`**.
