@@ -20,8 +20,9 @@ UnitedOne iOS test — 3 steps (about 5 minutes)
    Pick ONE of these.
 
    WHICH ONE? Check Settings -> General -> About -> Software Version:
-   - iOS 14.0 beta 2 to 16.6.1, 16.7 RC (20H18), or 17.0 -> use A (no PC, no certificate)
-   - iOS 16.7.x (not RC) or 17.0.1 or newer -> TrollStore cannot work -> use B or C
+   - iOS 14.0 beta 2 to 16.6.1, 16.7 RC (20H18), or 17.0 -> use A (TrollStore + TrollFools: no PC, no certificate)
+   - iOS 16.7.x (not RC), 17.0.1 to 26.x -> TrollStore cannot work -> use B (certificate), C (PC), or D (no PC, free)
+   - iOS 27 -> TrollStore cannot work -> use D (no PC, free, no certificate), or B, or C
 
    A) TROLLSTORE (no certificate needed)
       - Do you have TrollStore? Check your iOS version first:
@@ -48,8 +49,22 @@ UnitedOne iOS test — 3 steps (about 5 minutes)
       - Advanced -> Add dylib -> choose libUnitedOne.dylib
       - Enter your Apple ID -> Start
 
+   D) iOS 27 — NO PC, NO CERTIFICATE (free, uses your own Apple ID)
+      - Open https://sideinstaller.net/install.html in Safari and follow the page.
+        It uses two free App Store apps (a-Shell mini + WireGuard) and Developer Mode,
+        then installs SideStore + LiveContainer with your own Apple ID. Only use that
+        website — sideinstaller.com is fake.
+      - Open LiveContainer -> Apps tab -> "+" -> import your decrypted Roblox IPA.
+      - Tweaks tab -> "+" -> Create folder "UnitedOne" -> open it -> "+" -> Import Tweak
+        -> pick libUnitedOne.dylib.
+      - Apps tab -> long-press Roblox -> Settings -> Tweak Folder -> UnitedOne.
+      - Launch Roblox from inside LiveContainer (ALT account), join a game, wait 10 seconds,
+        Safari -> http://127.0.0.1:38470/
+      - Free Apple ID apps expire after 7 days: open SideStore on Wi-Fi to refresh them.
+      - Do NOT install random apps from YouTube or other sites (like "AA Touch Elite").
+
    You do not need Filza at all. If you are staring at a file list with
-   libUnitedOne.dylib and the Roblox IPA, you are at step 2 — pick A, B or C.
+   libUnitedOne.dylib and the Roblox IPA, you are at step 2 — pick A, B, C or D.
    If Filza shows a menu with "Class Dump / Modify Dependency / HEX Editor",
    tap Cancel — that is not how you inject the dylib.
 
@@ -72,6 +87,19 @@ know that the console page opens on your phone. Don't use your main account.
 ```
 
 ## Stuck on a page? Quick answers
+
+- **"I'm on iOS 27 — TrollStore won't install"** — correct, TrollStore only goes
+  up to iOS 17.0. On iOS 27 use **D) SideInstaller + SideStore + LiveContainer**
+  (no PC, free Apple ID, no certificate), or Sideloadly on a PC, or a private
+  certificate with ESign/Feather.
+- **"All the signers are paid"** — ESign/Feather themselves are free but need a
+  certificate. Free shared certificates get revoked. The free routes are:
+  SideInstaller/LiveContainer (iOS 27, no PC, Apple ID) or Sideloadly on a PC
+  (free Apple ID).
+- **"Why isn't there a direct-install website?"** — Apple requires every app to be
+  signed. A public "direct install" would need a shared certificate (revoked fast)
+  and would mean distributing Roblox's app, so there isn't one. Each tester signs
+  with their own Apple ID instead.
 
 - **"Files / Filza shows libUnitedOne.dylib and Roblox.ipa — now what?"**
   You are at step 2. The dylib is not an app; tapping it does nothing.

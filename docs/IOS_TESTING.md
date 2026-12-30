@@ -486,6 +486,27 @@ Install `Roblox-UnitedOne.ipa` with ESign, Feather, Sideloadly, or TrollStore.
 2. Send `Roblox-UnitedOne.ipa` to the phone and open it with TrollStore →
    **Install**.
 
+### Method E — iOS 27+, no PC, no certificate (SideInstaller + SideStore + LiveContainer)
+
+On iOS 27 TrollStore cannot work. The free on-device route uses your own Apple
+ID (7-day signatures, refreshed by SideStore over Wi-Fi):
+
+1. Open **https://sideinstaller.net/install.html** in Safari on the iPhone and
+   follow its steps (free App Store apps **a-Shell mini** + **WireGuard**,
+   Developer Mode, sign in with your Apple ID). It installs **SideStore** and
+   **LiveContainer**. Only use sideinstaller.net — `sideinstaller.com` is fake.
+2. Open **LiveContainer** → **Apps** → **+** → import the decrypted Roblox IPA.
+3. **Tweaks** tab → **+** → **Create folder** `UnitedOne` → open it → **+** →
+   **Import Tweak** → choose `libUnitedOne.dylib`.
+4. **Apps** tab → long-press Roblox → **Settings** → **Tweak Folder** →
+   `UnitedOne`.
+5. Launch Roblox from inside LiveContainer (alternate account), wait 10 seconds
+   after joining a game, then Safari → `http://127.0.0.1:38470/`.
+
+LiveContainer runs Roblox inside its own container, so compatibility is not
+guaranteed; if Roblox fails to launch there, fall back to Sideloadly on a PC
+with a free Apple ID (Method A/C) or a private certificate (Method B).
+
 ### Signing facts (so nobody is surprised)
 
 - A **free Apple ID** signature lasts **7 days**. After that Roblox stops
