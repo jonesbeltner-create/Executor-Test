@@ -20,9 +20,16 @@ UnitedOne iOS test — 3 steps (about 5 minutes)
    Pick ONE of these:
 
    A) TROLLSTORE (no certificate needed)
-      - Install TrollFools from TrollStore (it is a TrollStore app)
+      - Do you have TrollStore? Check your iOS version first:
+        https://ios.cfw.guide/installing-trollstore/
+        (TrollStore only works on iOS 14.0 beta 2 - 16.6.1, 16.7 RC and 17.0.
+         It does NOT work on 16.7.x or 17.0.1+.)
+      - Official TrollStore: https://github.com/opa334/TrollStore
+      - Then get TrollFools (injects the dylib): https://github.com/Lessica/TrollFools/releases
+        Open the TrollFools file with TrollStore -> Install
       - Open TrollFools -> tap Roblox -> tap "+" -> choose libUnitedOne.dylib
       - Done. Open Roblox.
+      - No TrollStore on your iOS version? Use B or C below.
 
    B) ESIGN / FEATHER (asks for a certificate — that is normal)
       - You need a signing certificate in the app (a .p12 + profile, or your
