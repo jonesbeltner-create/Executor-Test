@@ -6,6 +6,7 @@ word, every file, and every tap. Follow it top to bottom.
 - **Testers** (the people with iPhones): read the download section right
   below, then Parts 0, 2, 3, 4, 5, 6, 7.
 - **The builder** (one person who prepares the files): also read Part 1.
+- **Short version to copy-paste to testers:** [`TESTERS_START_HERE.md`](../TESTERS_START_HERE.md).
 
 ---
 
