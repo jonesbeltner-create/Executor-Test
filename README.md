@@ -208,7 +208,7 @@ wsl bash tools/ios_check/check_apple_paths.sh
 
 Expected: both sections print `ok`.
 
-iOS device build — **easiest: push to GitHub → Actions → build-ios-dylib → Run workflow → download the `unitedone-ios-tester-bundle` artifact (no Mac needed)**. This project's public build repo is `jonesbeltner-create/Executor-Test` — testers download the dylib from https://github.com/jonesbeltner-create/Executor-Test/actions (newest green **build-ios-dylib** run → **Artifacts** → `unitedone-ios-tester-bundle`). The repo must contain the project source (`CMakeLists.txt`, `include/`, `src/`, `ios/`) and `.github/workflows/build-ios-dylib.yml` — not the generic `ios.yml` starter workflow. Full steps are at the top of `docs/IOS_TESTING.md`. On a Mac with Xcode:
+iOS device build — **easiest: push to GitHub → Actions → build-ios-dylib → Run workflow → download the `unitedone-ios-tester-bundle` artifact (no Mac needed)**. This project's public build repo is `jonesbeltner-create/Executor-Test` — testers either download the dylib from https://github.com/jonesbeltner-create/Executor-Test/actions (newest green **build-ios-dylib** run → **Artifacts** → `unitedone-ios-tester-bundle`) or fork the repo and run **build-ios-dylib** themselves (~7 minutes, no Mac). The repo must contain the project source (`CMakeLists.txt`, `include/`, `src/`, `ios/`) and `.github/workflows/build-ios-dylib.yml` — not the generic `ios.yml` starter workflow. Full steps are at the top of `docs/IOS_TESTING.md`. On a Mac with Xcode:
 
 ```bash
 cmake -B build-ios -G Xcode \

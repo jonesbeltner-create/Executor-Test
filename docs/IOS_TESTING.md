@@ -9,19 +9,19 @@ word, every file, and every tap. Follow it top to bottom.
 
 ---
 
-## Testers — download `libUnitedOne.dylib` (no build, no Mac)
+## Testers — get `libUnitedOne.dylib` (no Mac needed)
 
-The build repository for this project is:
+You have two ways. **Way 1** is fastest when a build already exists.
+**Way 2** makes the dylib yourself in about **7 minutes**, for free, in your
+browser — no Mac, no Xcode, no terminal.
 
-**https://github.com/jonesbeltner-create/Executor-Test**
+### Way 1 — Download the ready dylib (1 minute)
 
 1. Open **https://github.com/jonesbeltner-create/Executor-Test/actions**
    in any browser (iPhone Safari works). Sign in with a free GitHub account
    if it asks — GitHub requires a login to download artifacts.
 2. In the left sidebar tap **build-ios-dylib**.
-3. Tap the newest run that has a **green check**. (If you see runs named
-   *iOS starter workflow*, ignore them — that is GitHub's generic template,
-   not the UnitedOne build.)
+3. Tap the newest run that has a **green check**.
 4. Scroll down to **Artifacts** and tap:
    - **`unitedone-ios-tester-bundle`** — the full tester pack:
      `libUnitedOne.dylib` + `IOS_TESTING.md` + `VERSION.txt`
@@ -32,10 +32,33 @@ The build repository for this project is:
 5. The download is a `.zip` file. Unzip it (on iPhone: open the Files app,
    tap the zip). The file inside called **`libUnitedOne.dylib`** is what
    you inject in Part 2.
-6. Nothing green, or the artifact says it expired? Artifacts are kept for
-   90 days by default; the builder has to re-run the workflow (see the next
-   section). If the repository is private, the builder must add you as a
-   collaborator.
+
+If the newest run is still queued or spinning, wait — a build takes about
+7 minutes. If there is no green run at all, use Way 2. Artifacts expire after
+90 days.
+
+### Way 2 — Make the dylib yourself (~7 minutes, free, no Mac)
+
+Anyone with a free GitHub account can build the dylib from the source:
+
+1. Open **https://github.com/jonesbeltner-create/Executor-Test** and tap
+   **Fork** (top right) → **Create fork**. That makes your own copy of the
+   project where you can start the build.
+2. In your fork, tap the **Actions** tab. If GitHub shows a button to enable
+   workflows for the fork, tap it.
+3. In the left sidebar tap **build-ios-dylib**, then tap **Run workflow**
+   (top right), keep the branch as it is, and tap the green **Run workflow**
+   button.
+4. **Wait about 7 minutes.** The macOS build machine can take a few minutes
+   to pick up the job, then it builds the dylib. The run gets a green check
+   when it is done.
+5. Tap the finished run, scroll down to **Artifacts**, and download
+   **`unitedone-ios-tester-bundle`** (or **`libUnitedOne.dylib`**).
+6. Unzip the download. Inside is **`libUnitedOne.dylib`** — the file you
+   inject in Part 2.
+7. If you also need the iOS offsets in the bundle, put them in your fork at
+   `data/unitedone_offsets_ios.json` (see Part 1.2) and run the workflow
+   again — the bundle will include them automatically.
 
 ---
 
@@ -46,46 +69,14 @@ public repos; private repos spend a few of your free monthly Actions minutes
 per build) using `.github/workflows/build-ios-dylib.yml` (already in this
 project).
 
-### Fix the repository first (do this once)
+### The repository is already set up
 
-The repo `jonesbeltner-create/Executor-Test` currently only contains four
-files inside `.github/workflows/` — `IOS_TESTING.md`, `check_offsets.mjs`,
-`offsets_ios_reference.json` and `ios.yml` — and **no source code**. In that
-state nothing can build:
-
-- `ios.yml` is GitHub's generic *iOS starter workflow*. It looks for an
-  `.xcodeproj` and fails on this project.
-- A dylib can only be built from the project source (`CMakeLists.txt`,
-  `include/`, `src/`, `ios/`), which has to be in the repo.
-
-Do this:
-
-1. **Delete the four files** inside `.github/workflows/` on GitHub
-   (`IOS_TESTING.md`, `check_offsets.mjs`, `offsets_ios_reference.json`,
-   `ios.yml`). They were uploaded into the wrong folder and the starter
-   workflow only produces failing runs. (Fastest: open each file → pencil
-   icon → delete; or delete the repo and create a fresh empty one with the
-   same name.)
-2. **Upload the whole UnitedOne project folder** to the repo root:
-   on the repo page click **Add file → Upload files** and drag the project
-   folder (or use GitHub Desktop / `git push`). It must contain at least:
-   - `CMakeLists.txt`
-   - `include/`
-   - `src/`
-   - `ios/`
-   - `.github/workflows/build-ios-dylib.yml`
-   - `docs/IOS_TESTING.md`
-
-   The rest (`tools/`, `data/`, `scripts/`, `android/`, `tests/`,
-   `README.md`) is recommended too so the offsets validator and tester
-   bundle builder are in the repo. If `.github/workflows/build-ios-dylib.yml`
-   does not appear after uploading, create it by hand: **Add file → Create
-   new file**, type `.github/workflows/build-ios-dylib.yml` as the name, and
-   paste the contents of the same file from the project folder.
-3. **Check the folder layout on GitHub** — the repo root should show
-   `CMakeLists.txt`, `include`, `src`, `ios`, `docs`, `tools`, `data` and
-   `.github/workflows/build-ios-dylib.yml`. There must be **no**
-   `.github/workflows/ios.yml`.
+The repo `jonesbeltner-create/Executor-Test` now contains the full project
+source on `main` (`CMakeLists.txt`, `include/`, `src/`, `ios/`, `tools/`,
+`data/`, `docs/`) and `.github/workflows/build-ios-dylib.yml`. The old
+generic `ios.yml` starter workflow and the misplaced files in
+`.github/workflows/` are gone. If you ever recreate the repo, upload the
+whole project folder and keep only `.github/workflows/build-ios-dylib.yml`.
 
 ### Build and publish the dylib (5 clicks)
 
@@ -93,7 +84,8 @@ Do this:
 2. In the left sidebar click **build-ios-dylib**.
 3. Click **Run workflow** (top right), keep the branch as it is, click the
    green **Run workflow** button.
-4. Wait 3–5 minutes until the run has a green check.
+4. Wait about 7 minutes (the macOS runner can queue for a few minutes,
+   then builds) until the run has a green check.
 5. Open the run, scroll to **Artifacts**, and download:
    - **`unitedone-ios-tester-bundle`** — `libUnitedOne.dylib` +
      `IOS_TESTING.md` + `VERSION.txt` (this is the folder to share with
