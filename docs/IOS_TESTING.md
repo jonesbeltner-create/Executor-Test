@@ -869,6 +869,7 @@ REPORT (always send)
 | POST | `/attach` | yes | Attaches in-process (iOS injected dylib) |
 | POST | `/opcodes/load` | yes | Reads `OpcodeLookupTable` + `OpcodeDecodeTable` from the attached module and builds the standard↔wire opcode map |
 | POST | `/bytecode/encode` | yes | Body = raw Luau bytecode chunk; returns `{"ok":true,"version":N,"types_version":N,"protos":N,"size":N,"hex":"..."}` with every instruction opcode rewritten to the build's wire numbering |
+| POST | `/execute-bytecode` | yes | Body = raw Luau bytecode chunk (standard opcodes); encodes it with the loaded opcode map and runs it through `luau_load` on the attached process |
 | POST | `/execute` | yes | Body = Luau source, or `{"source":"...","chunk":"=name"}` (on iOS `luau_load` expects bytecode — see `ScriptEngine::executeBytecode`; pipeline pending) |
 
 Token is sent as header `X-UnitedOne-Token: <token>` or query `?token=<token>`.

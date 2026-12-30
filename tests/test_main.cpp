@@ -767,6 +767,16 @@ void testLocalServer() {
   auto badChunk = testHttpRequest(port, "POST", "/bytecode/encode", "print('x')", "secret-token");
   CHECK_EQ(badChunk.status, 400);
 
+  auto execBytecodeNoToken = testHttpRequest(port, "POST", "/execute-bytecode", chunk);
+  CHECK_EQ(execBytecodeNoToken.status, 401);
+  auto execBytecode = testHttpRequest(port, "POST", "/execute-bytecode", chunk, "secret-token");
+  CHECK_EQ(execBytecode.status, 422);
+  auto execBytecodeJson = Json::parse(execBytecode.body);
+  CHECK(execBytecodeJson.ok());
+  if (execBytecodeJson.ok()) {
+    CHECK(execBytecodeJson.value().find("error")->asString().find("not attached") != std::string::npos);
+  }
+
   CHECK_EQ(u1_server_stop(ctx), 0);
   CHECK_EQ(u1_server_port(ctx), 0);
   u1_destroy(ctx);
@@ -917,6 +927,56 @@ void testScriptEngineReal() {
   if (!result.ok()) CHECK_EQ(result.error().code, static_cast<int>(kUnsupported));
   engine.backend().setIdentity(7);
   CHECK_EQ(engine.backend().identity(), 7);
+}
+
+class CaptureBackend : public executor::VmBackend {
+ public:
+  std::string loaded;
+  std::string chunk;
+  bool available(std::string&) const override { return true; }
+  void* globalState() override { return this; }
+  void* newThread(void*) override { return this; }
+  int load(void*, std::string_view name, std::string_view source) override {
+    chunk = std::string(name);
+    loaded = std::string(source);
+    return 0;
+  }
+  int resume(void*, void*, int) override { return 0; }
+  std::string lastError(void*) override { return {}; }
+  int identity() const override { return 2; }
+  void setIdentity(int) override {}
+};
+
+void testScriptEngineBytecode() {
+  auto owned = std::make_unique<CaptureBackend>();
+  CaptureBackend* raw = owned.get();
+  executor::ScriptEngine engine(std::move(owned));
+  const std::string chunk = makeLuauChunk(6, {0x00000005u, 0x7F000001u}, false);
+  auto result = engine.executeBytecode(chunk, "=bc");
+  CHECK(result.ok());
+  if (result.ok()) CHECK(result.value().success);
+  CHECK(raw->loaded == chunk);
+  CHECK_EQ(raw->chunk, std::string("=bc"));
+
+  // The in-process backend keeps the opcode map until cleared.
+  LuauVm invalid;
+  executor::InProcessVmBackend vmBackend(invalid);
+  CHECK(!vmBackend.opcodeMap().has_value());
+  uint8_t lookup[256];
+  uint8_t decode[256];
+  for (int i = 0; i < 256; ++i) {
+    lookup[i] = static_cast<uint8_t>(i);
+    decode[i] = static_cast<uint8_t>(i);
+  }
+  auto map = OpcodeMap::fromTables(lookup, decode);
+  CHECK(map.has_value());
+  if (map) {
+    vmBackend.setOpcodeMap(*map);
+    CHECK(vmBackend.opcodeMap().has_value());
+    CHECK(vmBackend.opcodeMap()->isIdentity());
+    vmBackend.clearOpcodeMap();
+    CHECK(!vmBackend.opcodeMap().has_value());
+  }
 }
 
 void testCApiReal() {
@@ -1197,6 +1257,13 @@ void testCApiBytecode() {
   CHECK_EQ(u1_opcode_decode(ctx, 5), -1);
   CHECK(u1_opcode_map_load(ctx) < 0);
   CHECK(std::string(u1_last_error(ctx)).find("not attached") != std::string::npos);
+  {
+    char message[256] = {0};
+    const std::string probe = makeLuauChunk(6, {0x00000005u}, false);
+    CHECK(u1_execute_bytecode(ctx, probe.data(), static_cast<int>(probe.size()), "=t", message,
+                              static_cast<int>(sizeof(message))) < 0);
+    CHECK(std::string(u1_last_error(ctx)).find("not attached") != std::string::npos);
+  }
 
   const std::string chunk = makeLuauChunk(6, {0x00000005u, 0x7F000001u, 0x01020304u}, true);
   std::string out(chunk.size(), '\0');
@@ -1283,6 +1350,7 @@ int main() {
       {"sandbox filesystem", testSandboxFilesystem},
       {"environment", testEnvironment},
       {"script engine real", testScriptEngineReal},
+      {"script engine bytecode", testScriptEngineBytecode},
       {"c api real", testCApiReal},
       {"local server", testLocalServer},
   };

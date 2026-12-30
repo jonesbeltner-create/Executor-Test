@@ -57,6 +57,12 @@ void* InProcessVmBackend::newThread(void* globalState) {
 int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::string_view source) {
   if (!thread || !vm_.api().load) return 3;
   const std::string name(chunkName);
+  if (opcodeMap_ && opcodeMap_->valid()) {
+    if (auto encoded = encodeBytecodeForBuild(source, *opcodeMap_)) {
+      return vm_.api().load(static_cast<LuauVm::State*>(thread), name.c_str(), encoded->data(),
+                            encoded->size(), 0);
+    }
+  }
   return vm_.api().load(static_cast<LuauVm::State*>(thread), name.c_str(), source.data(),
                         source.size(), 0);
 }

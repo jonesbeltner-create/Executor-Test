@@ -1,9 +1,11 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
+#include "unitedone/bytecode.hpp"
 #include "unitedone/export.hpp"
 #include "unitedone/luau.hpp"
 #include "unitedone/status.hpp"
@@ -49,8 +51,15 @@ class InProcessVmBackend : public VmBackend {
   void setIdentity(int identity) override { identity_ = identity; }
   void setGlobalStateOverride(void* state) { globalStateOverride_ = state; }
 
+  // When set, precompiled bytecode handed to load() has its opcodes rewritten
+  // from standard Luau numbering to the build's wire numbering first.
+  void setOpcodeMap(const OpcodeMap& map) { opcodeMap_ = map; }
+  void clearOpcodeMap() { opcodeMap_.reset(); }
+  const std::optional<OpcodeMap>& opcodeMap() const { return opcodeMap_; }
+
  private:
   LuauVm vm_;
+  std::optional<OpcodeMap> opcodeMap_;
   void* globalStateOverride_ = nullptr;
   int identity_ = 2;
   std::string lastError_;

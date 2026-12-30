@@ -91,6 +91,10 @@ U1_API int u1_wait_for_datamodel(u1_context* ctx, int timeout_ms);
 /* ---- Executor ----------------------------------------------------------- */
 U1_API int u1_execute(u1_context* ctx, const char* source, const char* chunk_name,
                       char* out_message, int out_size);
+/* Runs a precompiled Luau bytecode chunk (standard opcodes; encoded with the
+ * loaded opcode map before luau_load). Requires u1_opcode_map_load first. */
+U1_API int u1_execute_bytecode(u1_context* ctx, const void* bytecode, int size,
+                               const char* chunk_name, char* out_message, int out_size);
 U1_API int u1_set_identity(u1_context* ctx, int identity);
 U1_API int u1_get_identity(u1_context* ctx);
 U1_API int u1_set_workspace(u1_context* ctx, const char* directory);

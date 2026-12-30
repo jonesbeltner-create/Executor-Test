@@ -319,6 +319,23 @@ LocalHttpResponse handleServerRequest(u1_context* ctx, const LocalHttpRequest& r
     document.set("hex", Json(toHex(*encoded)));
     return jsonReply(200, document);
   }
+  if (request.method == "POST" && request.path == "/execute-bytecode") {
+    if (!authorized(ctx, request)) return errorReply(401, "missing or invalid X-UnitedOne-Token");
+    char message[2048] = {0};
+    const int rc = u1_execute_bytecode(ctx, request.body.data(), static_cast<int>(request.body.size()),
+                                       "=unitedone", message, static_cast<int>(sizeof(message)));
+    if (rc != 0) {
+      Json document = Json::object();
+      document.set("ok", Json(false));
+      document.set("error",
+                   Json(message[0] ? std::string(message) : std::string(u1_last_error(ctx))));
+      return jsonReply(422, document);
+    }
+    Json document = Json::object();
+    document.set("ok", Json(true));
+    document.set("message", Json(std::string(message)));
+    return jsonReply(200, document);
+  }
   if (request.method == "POST" && request.path == "/execute") {
     if (!authorized(ctx, request)) return errorReply(401, "missing or invalid X-UnitedOne-Token");
     std::string source = request.body;
@@ -547,16 +564,10 @@ int u1_task_job_name(u1_context* ctx, int index, char* out, int out_size) {
   return copyOut(ctx, jobs[static_cast<size_t>(index)].name, out, out_size);
 }
 
-int u1_execute(u1_context* ctx, const char* source, const char* chunk_name, char* out_message,
-               int out_size) {
-  if (!ctx || !ctx->game) return fail(ctx, kNotAttached, "not attached");
-  if (!source) return fail(ctx, kInvalidArgument, "source is null");
-  if (!ctx->engine) {
-    ctx->engine = std::make_unique<executor::ScriptEngine>(
-        std::make_unique<executor::InProcessVmBackend>(ctx->game->luau()));
-  }
-  const std::string chunk = chunk_name && *chunk_name ? chunk_name : "=unitedone";
-  auto result = ctx->engine->execute(source, chunk);
+namespace {
+
+int finishExecution(u1_context* ctx, const Result<executor::ExecutionResult>& result,
+                    char* out_message, int out_size) {
   if (!result) {
     if (out_message && out_size > 0) {
       std::strncpy(out_message, result.error().message.c_str(), static_cast<size_t>(out_size - 1));
@@ -575,6 +586,43 @@ int u1_execute(u1_context* ctx, const char* source, const char* chunk_name, char
   }
   clearError(ctx);
   return U1_OK;
+}
+
+executor::InProcessVmBackend* ensureBackend(u1_context* ctx) {
+  if (!ctx->engine) {
+    ctx->engine = std::make_unique<executor::ScriptEngine>(
+        std::make_unique<executor::InProcessVmBackend>(ctx->game->luau()));
+  }
+  return dynamic_cast<executor::InProcessVmBackend*>(&ctx->engine->backend());
+}
+
+}  // namespace
+
+int u1_execute(u1_context* ctx, const char* source, const char* chunk_name, char* out_message,
+               int out_size) {
+  if (!ctx || !ctx->game) return fail(ctx, kNotAttached, "not attached");
+  if (!source) return fail(ctx, kInvalidArgument, "source is null");
+  ensureBackend(ctx);
+  const std::string chunk = chunk_name && *chunk_name ? chunk_name : "=unitedone";
+  return finishExecution(ctx, ctx->engine->execute(source, chunk), out_message, out_size);
+}
+
+int u1_execute_bytecode(u1_context* ctx, const void* bytecode, int size, const char* chunk_name,
+                        char* out_message, int out_size) {
+  if (!ctx || !ctx->game) return fail(ctx, kNotAttached, "not attached");
+  if (!bytecode || size <= 0) return fail(ctx, kInvalidArgument, "bytecode is empty");
+  if (!ctx->opcodeMap || !ctx->opcodeMap->valid()) {
+    return fail(ctx, kUnsupported, "no opcode map loaded; call u1_opcode_map_load first");
+  }
+  if (executor::InProcessVmBackend* backend = ensureBackend(ctx)) {
+    backend->setOpcodeMap(*ctx->opcodeMap);
+  }
+  const std::string chunk = chunk_name && *chunk_name ? chunk_name : "=unitedone";
+  return finishExecution(
+      ctx,
+      ctx->engine->executeBytecode(
+          std::string_view(static_cast<const char*>(bytecode), static_cast<size_t>(size)), chunk),
+      out_message, out_size);
 }
 
 int u1_set_identity(u1_context* ctx, int identity) {
