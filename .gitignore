@@ -1,0 +1,11 @@
+build/
+build-*/
+*.obj
+*.pdb
+*.lib
+*.exe
+*.dll
+*.so
+*.dylib
+.vs/
+.cache/
