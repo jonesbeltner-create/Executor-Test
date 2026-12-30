@@ -50,6 +50,8 @@ UnitedOne iOS test — 3 steps (about 5 minutes)
 
    You do not need Filza at all. If you are staring at a file list with
    libUnitedOne.dylib and the Roblox IPA, you are at step 2 — pick A, B or C.
+   If Filza shows a menu with "Class Dump / Modify Dependency / HEX Editor",
+   tap Cancel — that is not how you inject the dylib.
 
 3) TEST IT
    - Open Roblox with an ALT account (never your main), join any game
