@@ -1,0 +1,43 @@
+name: ios-simulator-test
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "tools/ios_sim_test/**"
+      - ".github/workflows/ios-simulator-test.yml"
+
+jobs:
+  simtest:
+    runs-on: macos-14
+    steps:
+      - name: Download simulator test app
+        run: |
+          curl -sSL -o app.zip https://github.com/jonesbeltner-create/Executor-Test/releases/download/ios-simtest-v1/UnitedOneSimTest.app.zip
+          unzip -q app.zip
+          ls -la UnitedOneSimTest.app
+
+      - name: Boot simulator, install and launch test app
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone (15|16|17)" | head -1 | grep -oE "[0-9A-F-]{36}")
+          echo "simulator device: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" UnitedOneSimTest.app
+          xcrun simctl launch "$UDID" com.unitedone.simtest
+          sleep 2
+          xcrun simctl io "$UDID" screenshot sim-2s.png
+          sleep 7
+          xcrun simctl io "$UDID" screenshot sim-result.png
+          echo "=== app log:"
+          xcrun simctl spawn "$UDID" log show --last 30s --predicate 'process == "UnitedOneSimTest"' 2>/dev/null | tail -40 || true
+
+      - name: Upload simulator screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-test-screenshots
+          path: |
+            sim-2s.png
+            sim-result.png
+          if-no-files-found: error
