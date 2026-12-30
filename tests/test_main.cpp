@@ -1,0 +1,943 @@
+#include <array>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "unitedone/c_api.h"
+#include "unitedone/local_server.hpp"
+#include "unitedone/game.hpp"
+#include "unitedone/json.hpp"
+#include "unitedone/offsets.hpp"
+#include "unitedone/offsets_pc_0_751_0.hpp"
+#include "unitedone/platform.hpp"
+#include "unitedone/process.hpp"
+#include "unitedone/self_process.hpp"
+#include "unitedone/android_process.hpp"
+#include "unitedone/windows_process.hpp"
+#include "unitedone/executor/environment.hpp"
+#include "unitedone/executor/filesystem.hpp"
+#include "unitedone/executor/script_engine.hpp"
+
+using namespace unitedone;
+
+namespace {
+
+int gFailures = 0;
+int gChecks = 0;
+
+#define CHECK(cond)                                                          \
+  do {                                                                       \
+    ++gChecks;                                                               \
+    if (!(cond)) {                                                           \
+      ++gFailures;                                                           \
+      std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);            \
+      std::fflush(stdout);                                                   \
+    }                                                                        \
+  } while (0)
+
+#define CHECK_EQ(a, b)                                                       \
+  do {                                                                       \
+    ++gChecks;                                                               \
+    const auto& _va = (a);                                                   \
+    const auto& _vb = (b);                                                   \
+    if (!(_va == _vb)) {                                                     \
+      ++gFailures;                                                           \
+      std::printf("FAIL %s:%d: %s == %s\n", __FILE__, __LINE__, #a, #b);     \
+      std::fflush(stdout);                                                   \
+    }                                                                        \
+  } while (0)
+
+void testOffsetsBuiltin() {
+  OffsetTable table = OffsetTable::builtinPc();
+  CHECK_EQ(table.size(), offsets::pc_0_751_0::kSeedCount);
+  CHECK_EQ(table.channel(), std::string("0.751.0.7511608"));
+  CHECK_EQ(table.hash(), std::string("version-dad5a61e875c45b3"));
+  CHECK_EQ(table.platform(), std::string("windows"));
+  CHECK_EQ(table.moduleName(), std::string("RobloxPlayerBeta.dll"));
+  CHECK_EQ(table.find("DataModel.Children").value_or(0), 0x70ull);
+  CHECK_EQ(table.find("Instance.Name").value_or(0), 0x68ull);
+  CHECK_EQ(table.find("Instance.NameString").value_or(0), 0x8ull);
+  CHECK_EQ(table.find("FakeDataModel.RealDataModel").value_or(0), 0x1f8ull);
+  CHECK_EQ(table.find("Luau.luau_load").value_or(0), 0x24e5d10ull);
+  CHECK_EQ(table.find("Luau.lua_resume").value_or(0), 0x2547780ull);
+  CHECK_EQ(table.find("ReflectionType.Max").value_or(0), 0x69ull);
+  CHECK_EQ(table.find("Instance.DescriptorType.Property").value_or(99), 0ull);
+  CHECK_EQ(table.find("Instance.DescriptorType.Callback").value_or(99), 4ull);
+  CHECK_EQ(table.find("Hyperion.cfg.ByteShift").value_or(0), 15ull);
+  CHECK_EQ(table.find("Hyperion.cfg.PageSize").value_or(0), 0x1000ull);
+  CHECK_EQ(table.find("LiveChannel").has_value(), true);
+  CHECK_EQ(table.find("Luau.lua_newthread").has_value(), false);
+
+  const uintptr_t mainBase = 0x10000000;
+  const uintptr_t hyperionBase = 0x30000000;
+  CHECK_EQ(table.resolve("FakeDataModel.Pointer", mainBase, hyperionBase).value_or(0),
+           mainBase + 0x940f410);
+  CHECK_EQ(table.resolve("Hyperion.cfg.address", mainBase, hyperionBase).value_or(0),
+           hyperionBase + 0x191da0);
+  CHECK_EQ(table.resolve("DataModel.Children", mainBase, hyperionBase).value_or(0),
+           static_cast<uintptr_t>(0x70));
+  CHECK(!table.resolve("LiveChannel", mainBase, hyperionBase).has_value());
+  const std::array<std::string_view, 2> requiredPaths = {"DataModel.Children", "Nope.Missing"};
+  CHECK_EQ(table.missing(requiredPaths).size(), 1u);
+  CHECK_EQ(table.entry("FakeDataModel.Pointer")->kind, OffsetKind::Rva);
+  CHECK_EQ(table.entry("Hyperion.cfg.address")->kind, OffsetKind::HyperionRva);
+  CHECK_EQ(table.entry("DataModel.Children")->kind, OffsetKind::Offset);
+  CHECK_EQ(table.entry("LiveChannel")->kind, OffsetKind::String);
+}
+
+void testOffsetsJsonRoundTrip() {
+  OffsetTable builtin = OffsetTable::builtinPc();
+  auto parsed = OffsetTable::fromJson(builtin.toJson());
+  CHECK(parsed.ok());
+  if (!parsed.ok()) return;
+  CHECK_EQ(parsed.value().size(), builtin.size());
+  CHECK_EQ(parsed.value().channel(), builtin.channel());
+  CHECK_EQ(parsed.value().hash(), builtin.hash());
+  CHECK_EQ(parsed.value().find("FakeDataModel.Pointer").value_or(0), 0x940f410ull);
+  CHECK_EQ(parsed.value().find("Hyperion.cfg.address").value_or(0), 0x191da0ull);
+  CHECK_EQ(parsed.value().find("DataModel.Children").value_or(0), 0x70ull);
+  CHECK_EQ(parsed.value().entry("FakeDataModel.Pointer")->kind, OffsetKind::Rva);
+  CHECK_EQ(parsed.value().entry("Hyperion.cfg.address")->kind, OffsetKind::HyperionRva);
+  CHECK_EQ(parsed.value().entry("DataModel.Children")->kind, OffsetKind::Offset);
+  CHECK_EQ(parsed.value().entry("LiveChannel")->text, std::string("0.751.0.7511608"));
+}
+
+void testOffsetsMobileOverride() {
+  OffsetTable table = OffsetTable::builtinPc();
+  const char* iosSet = R"({
+    "schema": "unitedone.offsets/1",
+    "platform": "ios",
+    "module": "RobloxLib",
+    "hyperion_module": "RobloxLib",
+    "channel": "0.751.0.7511608",
+    "hash": "version-ios-test",
+    "entries": {
+      "DataModel.Children": 120,
+      "FakeDataModel.Pointer": {"kind": "rva", "value": 12345},
+      "Luau.lua_newthread": {"kind": "rva", "value": 54321},
+      "ScriptContext.GlobalState": {"kind": "offset", "value": 448},
+      "LiveHash": "version-ios-test"
+    }
+  })";
+  auto status = table.applyJson(iosSet);
+  CHECK(status.ok());
+  CHECK_EQ(table.platform(), std::string("ios"));
+  CHECK_EQ(table.moduleName(), std::string("RobloxLib"));
+  CHECK_EQ(table.find("DataModel.Children").value_or(0), 120ull);
+  CHECK_EQ(table.resolve("FakeDataModel.Pointer", 0x1000, 0x2000).value_or(0),
+           static_cast<uintptr_t>(0x1000 + 12345));
+  CHECK_EQ(table.resolve("Luau.lua_newthread", 0x1000, 0x2000).value_or(0),
+           static_cast<uintptr_t>(0x1000 + 54321));
+  CHECK_EQ(table.find("ScriptContext.GlobalState").value_or(0), 448ull);
+  CHECK_EQ(table.hash(), std::string("version-ios-test"));
+  CHECK_EQ(table.overriddenCount(), 5u);
+  CHECK(table.entry("Luau.lua_newthread") != nullptr);
+  if (table.entry("Luau.lua_newthread")) {
+    CHECK_EQ(table.entry("Luau.lua_newthread")->kind, OffsetKind::Rva);
+  }
+  CHECK(table.entry("ScriptContext.GlobalState") != nullptr);
+  if (table.entry("ScriptContext.GlobalState")) {
+    CHECK_EQ(table.entry("ScriptContext.GlobalState")->kind, OffsetKind::Offset);
+  }
+
+  // Android set can be loaded on top of the same schema.
+  auto androidStatus = table.applyJson(R"({
+    "platform": "android",
+    "module": "libroblox.so",
+    "hyperion_module": "libroblox.so",
+    "entries": {"DataModel.Children": 112}
+  })");
+  CHECK(androidStatus.ok());
+  CHECK_EQ(table.platform(), std::string("android"));
+  CHECK_EQ(table.moduleName(), std::string("libroblox.so"));
+  CHECK_EQ(table.find("DataModel.Children").value_or(0), 112ull);
+  CHECK_EQ(table.find("FakeDataModel.Pointer").value_or(0), 12345ull);
+
+  OffsetTable fresh;
+  auto unknown = fresh.applyJson(R"({"entries": {"Unknown.Path": 5}})");
+  CHECK(!unknown.ok());
+  CHECK_EQ(unknown.error().code, static_cast<int>(kInvalidOffsets));
+  auto badSchema = fresh.applyJson(R"({"schema": "other/2", "entries": {}})");
+  CHECK(!badSchema.ok());
+  auto badKind = fresh.applyJson(R"({"entries": {"X.Y": {"kind": "weird", "value": 1}}})");
+  CHECK(!badKind.ok());
+  auto invalid = OffsetTable::fromJson("{not json");
+  CHECK(!invalid.ok());
+  CHECK_EQ(invalid.error().code, static_cast<int>(kInvalidJson));
+}
+
+void testJson() {
+  auto parsed = Json::parse(R"({"a": 1, "b": [true, null, "x\n"], "c": {"d": 0x}}})");
+  CHECK(!parsed.ok());
+  auto good = Json::parse(R"({"a": 1, "b": [true, null, "x\n"], "c": {"d": 2.5}})");
+  CHECK(good.ok());
+  if (!good.ok()) return;
+  const Json& doc = good.value();
+  CHECK_EQ(doc.find("a")->asUint(), 1ull);
+  CHECK(doc.find("a")->isInteger());
+  CHECK_EQ(doc.find("b")->items().size(), 3u);
+  CHECK(doc.find("b")->items()[0].asBool());
+  CHECK(doc.find("b")->items()[1].isNull());
+  CHECK_EQ(doc.find("b")->items()[2].asString(), std::string("x\n"));
+  CHECK_EQ(doc.find("c")->find("d")->asDouble(), 2.5);
+  auto round = Json::parse(doc.dump(2));
+  CHECK(round.ok());
+  if (round.ok()) CHECK_EQ(round.value().dump(0), doc.dump(0));
+  CHECK(!Json::parse("[1, 2").ok());
+  CHECK(!Json::parse("{\"a\": }").ok());
+}
+
+void testPlatformModules() {
+  CHECK_EQ(platformName(Platform::Ios), std::string_view("ios"));
+  CHECK_EQ(platformName(Platform::Android), std::string_view("android"));
+  CHECK_EQ(parsePlatform("IOS").value_or(Platform::Unknown), Platform::Ios);
+  CHECK(!parsePlatform("plan9").has_value());
+  CHECK_EQ(hostPlatform(), hostPlatform());
+
+  CHECK_EQ(moduleBasename("/data/app/lib/arm64/libroblox.so"), std::string("libroblox.so"));
+  CHECK_EQ(moduleBasename("C:\\Windows\\System32\\kernel32.dll"), std::string("kernel32.dll"));
+  CHECK(moduleNameEquals("RobloxPlayer", "robloxplayer"));
+  CHECK(!moduleNameEquals("", ""));
+
+  const auto modules = listLoadedModules();
+  CHECK(!modules.empty());
+  if (!modules.empty()) {
+    const ModuleInfo& first = modules.front();
+    CHECK(first.base != 0);
+    auto found = findLoadedModule(first.name);
+    CHECK(found.has_value());
+    if (found) CHECK_EQ(found->base, first.base);
+  }
+#if defined(_WIN32)
+  auto kernel = findLoadedModule("kernel32.dll");
+  CHECK(kernel.has_value());
+  if (kernel) CHECK(kernel->base != 0);
+#endif
+}
+
+void testSelfProcess() {
+  SelfProcess self;
+  CHECK(self.isSelf());
+  CHECK(self.isAlive());
+  CHECK_EQ(self.platform(), hostPlatform());
+
+  int value = 0x12345678;
+  auto read = self.read<int>(reinterpret_cast<uintptr_t>(&value));
+  CHECK(read.has_value());
+  if (read) CHECK_EQ(*read, 0x12345678);
+
+  CHECK(self.write<int>(reinterpret_cast<uintptr_t>(&value), 0x0BADF00D));
+  CHECK_EQ(value, 0x0BADF00D);
+
+  char text[] = "real-memory-string";
+  auto cstring = self.readCString(reinterpret_cast<uintptr_t>(text));
+  CHECK(cstring.has_value());
+  if (cstring) CHECK_EQ(*cstring, std::string("real-memory-string"));
+
+  CHECK(self.isReadable(reinterpret_cast<uintptr_t>(&value), sizeof(value)));
+  CHECK(self.isWritable(reinterpret_cast<uintptr_t>(&value), sizeof(value)));
+  CHECK(!self.isReadable(0x10, 1));
+  auto region = self.regionAt(reinterpret_cast<uintptr_t>(&value));
+  CHECK(region.has_value());
+  if (region) CHECK(region->readable());
+
+  const auto regions = self.memoryRegions();
+  CHECK(!regions.empty());
+  bool foundValueRegion = false;
+  for (const MemoryRegion& r : regions) {
+    if (r.contains(reinterpret_cast<uintptr_t>(&value), sizeof(value))) foundValueRegion = true;
+  }
+  CHECK(foundValueRegion);
+
+  const auto modules = self.modules();
+  CHECK(!modules.empty());
+}
+
+void testExternalProcessBackend() {
+#if defined(_WIN32)
+  const int pid = currentProcessId();
+  auto process = WindowsProcess::open(pid);
+  CHECK(process.ok());
+  if (!process.ok()) return;
+  int value = 1234;
+  CHECK(process.value()->isAlive());
+  CHECK(process.value()->readMemory(reinterpret_cast<uintptr_t>(&value), &value, sizeof(value)));
+  CHECK_EQ(value, 1234);
+  const int replacement = 4321;
+  CHECK(process.value()->writeMemory(reinterpret_cast<uintptr_t>(&value), &replacement,
+                                     sizeof(replacement)));
+  CHECK_EQ(value, 4321);
+  CHECK(!process.value()->memoryRegions().empty());
+  const auto modules = process.value()->modules();
+  CHECK(!modules.empty());
+  CHECK(process.value()->module(modules.front().name).has_value());
+
+  auto missing = WindowsProcess::open(0x7FFFFFF0);
+  CHECK(!missing.ok());
+#elif defined(__linux__)
+  const int pid = currentProcessId();
+  auto process = AndroidProcess::open(pid);
+  CHECK(process.ok());
+  if (!process.ok()) return;
+  int value = 1234;
+  CHECK(process.value()->isAlive());
+  CHECK(process.value()->readMemory(reinterpret_cast<uintptr_t>(&value), &value, sizeof(value)));
+  CHECK_EQ(value, 1234);
+  const int replacement = 4321;
+  CHECK(process.value()->writeMemory(reinterpret_cast<uintptr_t>(&value), &replacement,
+                                     sizeof(replacement)));
+  CHECK_EQ(value, 4321);
+  CHECK(!process.value()->memoryRegions().empty());
+  CHECK(!process.value()->modules().empty());
+#endif
+
+  auto self = openProcess(0);
+  CHECK(self.ok());
+  if (self.ok()) CHECK(self.value()->isSelf());
+  auto selfByPid = openProcess(currentProcessId());
+  CHECK(selfByPid.ok());
+  if (selfByPid.ok()) CHECK(selfByPid.value()->isSelf());
+}
+
+void testReadRobloxString() {
+  SelfProcess self;
+
+  // libc++ long layout: [cap<<1|1] [char* data] [size]
+  struct alignas(8) LibCppString {
+    uint64_t header;
+    const char* data;
+    uint64_t size;
+  };
+  char longText[] = "Workspace";
+  LibCppString longString{(static_cast<uint64_t>(sizeof(longText)) << 1) | 1ull, longText,
+                          std::strlen(longText)};
+  auto longRead =
+      readRobloxString(self, reinterpret_cast<uintptr_t>(&longString), 8);
+  CHECK(longRead.has_value());
+  if (longRead) CHECK_EQ(*longRead, std::string("Workspace"));
+
+  // libc++ short layout: [size<<1] [chars...]
+  struct alignas(8) ShortString {
+    uint8_t bytes[24];
+  };
+  ShortString shortString{};
+  const char* shortText = "Baseplate";
+  shortString.bytes[0] = static_cast<uint8_t>(std::strlen(shortText) << 1);
+  std::memcpy(shortString.bytes + 1, shortText, std::strlen(shortText));
+  auto shortRead = readRobloxString(self, reinterpret_cast<uintptr_t>(&shortString), 8);
+  CHECK(shortRead.has_value());
+  if (shortRead) CHECK_EQ(*shortRead, std::string("Baseplate"));
+
+  // MSVC heap layout: [char* data] ... [size @0x10] [capacity @0x18]
+  struct alignas(8) MsvcString {
+    const char* data;
+    uint64_t padding;
+    uint64_t size;
+    uint64_t capacity;
+  };
+  char msvcText[] = "ReplicatedStorage";
+  MsvcString msvcString{msvcText, 0, std::strlen(msvcText), 32};
+  auto msvcRead = readRobloxString(self, reinterpret_cast<uintptr_t>(&msvcString), 8);
+  CHECK(msvcRead.has_value());
+  if (msvcRead) CHECK_EQ(*msvcRead, std::string("ReplicatedStorage"));
+
+  // MSVC SSO layout.
+  struct alignas(8) MsvcSsoString {
+    char buffer[16];
+    uint64_t size;
+    uint64_t capacity;
+  };
+  MsvcSsoString sso{};
+  const char* ssoText = "Players";
+  std::memcpy(sso.buffer, ssoText, std::strlen(ssoText));
+  sso.size = std::strlen(ssoText);
+  sso.capacity = 15;
+  auto ssoRead = readRobloxString(self, reinterpret_cast<uintptr_t>(&sso), 8);
+  CHECK(ssoRead.has_value());
+  if (ssoRead) CHECK_EQ(*ssoRead, std::string("Players"));
+
+  // Pointer-to-string fallback (field holds a pointer to the string object).
+  struct alignas(16) PointerField {
+    const void* pointer;
+    uint64_t zero1;
+    uint64_t zero2;
+  } field{&longString, 0, 0};
+  auto pointerRead = readRobloxString(self, reinterpret_cast<uintptr_t>(&field), 8);
+  CHECK(pointerRead.has_value());
+  if (pointerRead) CHECK_EQ(*pointerRead, std::string("Workspace"));
+
+  CHECK(!readRobloxString(self, 0, 8).has_value());
+  CHECK(!readRobloxString(self, 0x10, 8).has_value());
+}
+
+void testGameAttachRealFailure() {
+  SelfProcess self;
+  const std::string host(platformName(hostPlatform()));
+
+  // Offset set whose platform matches the host, but Roblox is not loaded here.
+  OffsetTable hostTable = OffsetTable::builtinPc();
+  if (host != "windows") {
+    CHECK(hostTable.applyJson("{\"platform\": \"" + host + "\"}").ok());
+  }
+  auto attached = Game::attach(self, hostTable);
+  CHECK(!attached.ok());
+  CHECK_EQ(attached.error().code, static_cast<int>(kModuleNotFound));
+  CHECK(attached.error().message.find("RobloxPlayerBeta.dll") != std::string::npos);
+
+  // An offset set for another platform must be rejected before touching memory.
+  const std::string otherPlatform = host == "ios" ? "android" : "ios";
+  const std::string otherModule = otherPlatform == "ios" ? "RobloxLib" : "libroblox.so";
+  OffsetTable otherTable = OffsetTable::builtinPc();
+  CHECK(otherTable
+            .applyJson("{\"platform\": \"" + otherPlatform + "\", \"module\": \"" + otherModule +
+                       "\", \"hyperion_module\": \"" + otherModule +
+                       "\", \"entries\": {\"DataModel.Children\": 120}}")
+            .ok());
+  auto mismatch = Game::attach(self, otherTable);
+  CHECK(!mismatch.ok());
+  if (!mismatch.ok()) {
+    CHECK_EQ(mismatch.error().code, static_cast<int>(kInvalidOffsets));
+    CHECK(mismatch.error().message.find("targets platform '" + otherPlatform + "'") !=
+          std::string::npos);
+    CHECK(mismatch.error().message.find("'" + host + "'") != std::string::npos);
+  }
+
+  // With the mismatch explicitly allowed, it falls through to module lookup.
+  GameOptions permissive;
+  permissive.allowPlatformMismatch = true;
+  auto otherPermissive = Game::attach(self, otherTable, permissive);
+  CHECK(!otherPermissive.ok());
+  if (!otherPermissive.ok()) {
+    CHECK_EQ(otherPermissive.error().code, static_cast<int>(kModuleNotFound));
+    CHECK(otherPermissive.error().message.find(otherModule) != std::string::npos);
+    CHECK(otherPermissive.error().message.find("mobile offset set") != std::string::npos);
+  }
+}
+
+void testOffsetRangeValidation() {
+  OffsetTable table = OffsetTable::builtinPc();
+  // A small module (like a mobile binary with much lower RVAs) rejects the PC set.
+  auto small = table.validateRanges(0x100000, 0x100000);
+  CHECK(!small.empty());
+  bool mentionsFakeDataModel = false;
+  bool mentionsHyperion = false;
+  for (const std::string& issue : small) {
+    if (issue.find("FakeDataModel.Pointer") != std::string::npos) mentionsFakeDataModel = true;
+    if (issue.find("Hyperion.cfg.address") != std::string::npos) mentionsHyperion = true;
+  }
+  CHECK(mentionsFakeDataModel);
+  CHECK(mentionsHyperion);
+  // The real PC module size (0x10000000) accepts every RVA in the dump.
+  auto large = table.validateRanges(0x10000000, 0x10000000);
+  CHECK(large.empty());
+}
+
+void testSelfTestReportJson() {
+  SelfTestReport report;
+  report.checks.push_back(SelfTestCheck{"module.main", true, "base 0x10000000"});
+  report.checks.push_back(SelfTestCheck{"luau.entrypoints", false, "missing lua_newthread"});
+  report.ok = false;
+  auto parsed = Json::parse(report.toJson().dump(2));
+  CHECK(parsed.ok());
+  if (parsed.ok()) {
+    CHECK_EQ(parsed.value().find("ok")->asBool(true), false);
+    CHECK_EQ(parsed.value().find("checks")->items().size(), 2u);
+    CHECK_EQ(parsed.value().find("checks")->items()[0].find("name")->asString(),
+             std::string("module.main"));
+    CHECK_EQ(parsed.value().find("checks")->items()[1].find("ok")->asBool(true), false);
+  }
+  const std::string summary = report.summary();
+  CHECK(summary.find("[ ok ] module.main") != std::string::npos);
+  CHECK(summary.find("[FAIL] luau.entrypoints") != std::string::npos);
+  CHECK(summary.find("1/2 checks passed") != std::string::npos);
+}
+
+void testPointerAuthHelpers() {
+  const uintptr_t value = 0x1234567890ull;
+  CHECK_EQ(stripPointer(value), value);
+  CHECK_EQ(makeFunctionPointer(value), value);
+  CHECK(!pointerAuthenticationActive());
+}
+
+#if defined(_WIN32)
+#define U1_TEST_WINSOCK 1
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+struct TestHttpResponse {
+  int status = 0;
+  std::string body;
+};
+
+TestHttpResponse testHttpRequest(int port, const std::string& method, const std::string& path,
+                                 const std::string& body = "",
+                                 const std::string& token = "") {
+  TestHttpResponse result;
+#if defined(_WIN32)
+  static const bool winsockReady = [] {
+    WSADATA data{};
+    return WSAStartup(MAKEWORD(2, 2), &data) == 0;
+  }();
+  (void)winsockReady;
+  SOCKET sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (sock == INVALID_SOCKET) return result;
+#else
+  int sock = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (sock < 0) return result;
+#endif
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(static_cast<uint16_t>(port));
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (::connect(sock, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+#if defined(_WIN32)
+    closesocket(sock);
+#else
+    ::close(sock);
+#endif
+    return result;
+  }
+  std::string request = method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\n";
+  if (!token.empty()) request += "X-UnitedOne-Token: " + token + "\r\n";
+  if (!body.empty() || method == "POST") {
+    request += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+  }
+  request += "Connection: close\r\n\r\n" + body;
+  size_t sent = 0;
+  while (sent < request.size()) {
+#if defined(_WIN32)
+    const int wrote = ::send(sock, request.data() + sent, static_cast<int>(request.size() - sent), 0);
+#else
+    const ssize_t wrote = ::send(sock, request.data() + sent, request.size() - sent, 0);
+#endif
+    if (wrote <= 0) break;
+    sent += static_cast<size_t>(wrote);
+  }
+  std::string response;
+  char buffer[4096];
+  while (true) {
+#if defined(_WIN32)
+    const int got = ::recv(sock, buffer, static_cast<int>(sizeof(buffer)), 0);
+#else
+    const ssize_t got = ::recv(sock, buffer, sizeof(buffer), 0);
+#endif
+    if (got <= 0) break;
+    response.append(buffer, static_cast<size_t>(got));
+  }
+#if defined(_WIN32)
+  closesocket(sock);
+#else
+  ::close(sock);
+#endif
+  const size_t headerEnd = response.find("\r\n\r\n");
+  if (headerEnd == std::string::npos) return result;
+  const size_t space = response.find(' ');
+  if (space != std::string::npos) {
+    result.status = std::atoi(response.c_str() + space + 1);
+  }
+  result.body = response.substr(headerEnd + 4);
+  return result;
+}
+
+void testLocalServer() {
+  u1_context* ctx = u1_create();
+  CHECK(ctx != nullptr);
+  if (!ctx) return;
+
+  CHECK(u1_server_port(ctx) == 0);
+  CHECK_EQ(u1_server_start(ctx, 0, "secret-token"), 0);
+  const int port = u1_server_port(ctx);
+  CHECK(port > 0);
+  if (port <= 0) {
+    u1_destroy(ctx);
+    return;
+  }
+
+  // GET / -> Safari test console page
+  auto page = testHttpRequest(port, "GET", "/");
+  CHECK_EQ(page.status, 200);
+  CHECK(page.body.find("UnitedOne Mobile Test Console") != std::string::npos);
+  CHECK(page.body.find("Attach in-process") != std::string::npos);
+
+  // GET /status -> JSON with live state
+  auto status = testHttpRequest(port, "GET", "/status");
+  CHECK_EQ(status.status, 200);
+  auto statusJson = Json::parse(status.body);
+  CHECK(statusJson.ok());
+  if (statusJson.ok()) {
+    CHECK_EQ(statusJson.value().find("ok")->asBool(), true);
+    CHECK_EQ(statusJson.value().find("attached")->asBool(true), false);
+    CHECK_EQ(statusJson.value().find("server_port")->asUint(), static_cast<uint64_t>(port));
+    CHECK_EQ(statusJson.value().find("module")->asString(), std::string("RobloxPlayerBeta.dll"));
+    CHECK_EQ(statusJson.value().find("offset_platform")->asString(), std::string("windows"));
+  }
+
+  // Protected endpoints reject missing/wrong tokens.
+  auto noToken = testHttpRequest(port, "POST", "/attach");
+  CHECK_EQ(noToken.status, 401);
+  auto wrongToken = testHttpRequest(port, "POST", "/attach", "", "wrong");
+  CHECK_EQ(wrongToken.status, 401);
+
+  // /diagnostics requires an attached game.
+  auto diagnostics = testHttpRequest(port, "GET", "/diagnostics");
+  CHECK_EQ(diagnostics.status, 409);
+
+  // /execute requires an attached game.
+  auto execute = testHttpRequest(port, "POST", "/execute", "print('x')", "secret-token");
+  CHECK_EQ(execute.status, 422);
+  auto executeJson = Json::parse(execute.body);
+  CHECK(executeJson.ok());
+  if (executeJson.ok()) {
+    CHECK(executeJson.value().find("error")->asString().find("not attached") != std::string::npos);
+  }
+
+  // Load a real Android offset set through the server, then try to attach.
+  const char* androidSet = R"({
+    "schema": "unitedone.offsets/1",
+    "platform": "android",
+    "module": "libroblox.so",
+    "hyperion_module": "libroblox.so",
+    "entries": {"DataModel.Children": 112}
+  })";
+  auto load = testHttpRequest(port, "POST", "/load-offsets", androidSet, "secret-token");
+  CHECK_EQ(load.status, 200);
+  auto loadJson = Json::parse(load.body);
+  CHECK(loadJson.ok());
+  if (loadJson.ok()) {
+    CHECK_EQ(loadJson.value().find("platform")->asString(), std::string("android"));
+    CHECK_EQ(loadJson.value().find("module")->asString(), std::string("libroblox.so"));
+  }
+
+  auto attach = testHttpRequest(port, "POST", "/attach", "", "secret-token");
+  CHECK_EQ(attach.status, 409);
+  CHECK(attach.body.find("targets platform 'android'") != std::string::npos);
+
+  auto offsets = testHttpRequest(port, "GET", "/offsets");
+  CHECK_EQ(offsets.status, 200);
+  CHECK(offsets.body.find("\"libroblox.so\"") != std::string::npos);
+
+  // Log endpoint: 404 until configured, then serves the file contents.
+  auto noLog = testHttpRequest(port, "GET", "/log");
+  CHECK_EQ(noLog.status, 404);
+  namespace fs = std::filesystem;
+  const fs::path logPath = fs::temp_directory_path() / "unitedone_tests_server.log";
+  {
+    std::ofstream stream(logPath, std::ios::binary | std::ios::trunc);
+    stream << "line one\nline two\n";
+  }
+  CHECK_EQ(u1_set_log_file(ctx, logPath.string().c_str()), 0);
+  auto log = testHttpRequest(port, "GET", "/log");
+  CHECK_EQ(log.status, 200);
+  CHECK_EQ(log.body, std::string("line one\nline two\n"));
+  std::error_code logEc;
+  fs::remove(logPath, logEc);
+
+  auto missing = testHttpRequest(port, "GET", "/does-not-exist");
+  CHECK_EQ(missing.status, 404);
+
+  // Token via query string also works.
+  auto queryToken = testHttpRequest(port, "POST", "/attach?token=secret-token");
+  CHECK_EQ(queryToken.status, 409);
+
+  // Diagnostics / self-test C API without attachment fails cleanly.
+  char report[256] = {0};
+  CHECK(u1_run_self_test(ctx, report, sizeof(report)) < 0);
+  CHECK(std::string(u1_last_error(ctx)).find("not attached") != std::string::npos);
+  CHECK(u1_wait_for_datamodel(ctx, 10) < 0);
+
+  CHECK_EQ(u1_server_stop(ctx), 0);
+  CHECK_EQ(u1_server_port(ctx), 0);
+  u1_destroy(ctx);
+}
+
+void testSandboxFilesystem() {
+  namespace fs = std::filesystem;
+  const fs::path workspace = fs::temp_directory_path() / "unitedone_tests_workspace";
+  std::error_code ec;
+  fs::remove_all(workspace, ec);
+
+  executor::SandboxFilesystem sandbox;
+  CHECK(!sandbox.hasWorkspace());
+  CHECK(!sandbox.readFile("a.txt").ok());
+
+  CHECK(sandbox.setWorkspace(workspace).ok());
+  CHECK(sandbox.hasWorkspace());
+
+  CHECK(sandbox.writeFile("scripts/hello.lua", "print('hi')").ok());
+  auto content = sandbox.readFile("scripts/hello.lua");
+  CHECK(content.ok());
+  if (content.ok()) CHECK_EQ(content.value(), std::string("print('hi')"));
+
+  CHECK(sandbox.writeFile("scripts/hello.lua", "\n-- appended", true).ok());
+  content = sandbox.readFile("scripts/hello.lua");
+  CHECK(content.ok());
+  if (content.ok()) CHECK_EQ(content.value(), std::string("print('hi')\n-- appended"));
+
+  auto exists = sandbox.exists("scripts/hello.lua");
+  CHECK(exists.ok() && exists.value());
+  auto isFolder = sandbox.isFolder("scripts");
+  CHECK(isFolder.ok() && isFolder.value());
+  auto fileIsFolder = sandbox.isFolder("scripts/hello.lua");
+  CHECK(fileIsFolder.ok() && !fileIsFolder.value());
+
+  auto rootList = sandbox.list("");
+  CHECK(rootList.ok());
+  if (rootList.ok()) {
+    CHECK_EQ(rootList.value().size(), 1u);
+    CHECK_EQ(rootList.value()[0], std::string("scripts"));
+  }
+  auto scriptsList = sandbox.list("scripts");
+  CHECK(scriptsList.ok());
+  if (scriptsList.ok()) {
+    CHECK_EQ(scriptsList.value().size(), 1u);
+    CHECK_EQ(scriptsList.value()[0], std::string("scripts/hello.lua"));
+  }
+
+  // Traversal and absolute paths must be rejected.
+  auto traversal = sandbox.readFile("../escape.txt");
+  CHECK(!traversal.ok());
+  if (!traversal.ok()) CHECK_EQ(traversal.error().code, static_cast<int>(kPermissionDenied));
+  CHECK(!sandbox.writeFile("/abs.txt", "x").ok());
+  CHECK(!sandbox.writeFile("C:/abs.txt", "x").ok());
+  CHECK(!sandbox.writeFile("scripts/../../escape.txt", "x").ok());
+
+  CHECK(sandbox.makeFolder("data/nested").ok());
+  CHECK(sandbox.writeFile("data/nested/a.txt", "A").ok());
+  CHECK(sandbox.deleteFile("data/nested/a.txt").ok());
+  CHECK(!sandbox.deleteFile("data/nested/a.txt").ok());
+  CHECK(sandbox.deleteFolder("data").ok());
+  CHECK(!sandbox.deleteFolder("data").ok());
+  CHECK(!sandbox.deleteFolder("").ok());
+  CHECK(!sandbox.list("missing").ok());
+
+  fs::remove_all(workspace, ec);
+}
+
+void testEnvironment() {
+  executor::HookRegistry hooks;
+  executor::HookRecord hook;
+  hook.id = "signal:0x1234.OnClientEvent";
+  hook.target = 0x1234;
+  hook.replacement = 0x5678;
+  hook.original = 0x9abc;
+  hook.active = true;
+  hooks.record(hook);
+  CHECK_EQ(hooks.size(), 1u);
+  CHECK(hooks.find(hook.id).has_value());
+  CHECK(hooks.findByTarget(0x1234).has_value());
+  CHECK(!hooks.find("missing").has_value());
+  CHECK(hooks.restore(hook.id));
+  CHECK(!hooks.restore(hook.id));
+  CHECK(!hooks.find(hook.id)->active);
+
+  executor::Environment env;
+  CHECK_EQ(env.identity(), 2);
+  env.setIdentity(8);
+  CHECK_EQ(env.identity(), 8);
+
+  bool clipboardCalled = false;
+  std::string clipboardSeen;
+  env.setClipboardHandler([&](std::string_view text) {
+    clipboardCalled = true;
+    clipboardSeen = std::string(text);
+    return Result<void>();
+  });
+  CHECK(env.setClipboard("unitedone").ok());
+  CHECK(clipboardCalled);
+  CHECK_EQ(clipboardSeen, std::string("unitedone"));
+  CHECK_EQ(env.clipboard(), std::string("unitedone"));
+
+  executor::HttpRequest request;
+  request.url = "https://example.invalid/ping";
+  auto noHandler = env.http(request);
+  CHECK(!noHandler.ok());
+  CHECK_EQ(noHandler.error().code, static_cast<int>(kUnsupported));
+
+  env.setHttpHandler([](const executor::HttpRequest& req) {
+    executor::HttpResponse response;
+    response.status = 200;
+    response.body = "echo:" + req.method + ":" + req.url;
+    response.headers.emplace_back("content-type", "text/plain");
+    return Result<executor::HttpResponse>(response);
+  });
+  auto withHandler = env.http(request);
+  CHECK(withHandler.ok());
+  if (withHandler.ok()) {
+    CHECK_EQ(withHandler.value().status, 200);
+    CHECK_EQ(withHandler.value().body, std::string("echo:GET:https://example.invalid/ping"));
+  }
+  request.url.clear();
+  auto emptyUrl = env.http(request);
+  CHECK(!emptyUrl.ok());
+
+  int stateToken = 0;
+  int envToken = 0;
+  CHECK(env.globalEnvironment(&stateToken) == nullptr);
+  env.bindGlobalEnvironment(&stateToken, &envToken);
+  CHECK_EQ(env.globalEnvironment(&stateToken), &envToken);
+  CHECK_EQ(env.knownStates().size(), 1u);
+}
+
+void testScriptEngineReal() {
+  LuauVm invalid;
+  CHECK(!invalid.valid());
+  executor::InProcessVmBackend backend(invalid);
+  std::string reason;
+  CHECK(!backend.available(reason));
+  CHECK(!reason.empty());
+  CHECK(backend.globalState() == nullptr);
+  backend.setIdentity(7);
+  CHECK_EQ(backend.identity(), 7);
+
+  executor::ScriptEngine engine(std::make_unique<executor::InProcessVmBackend>(invalid));
+  auto result = engine.execute("print('hello')", "=test");
+  CHECK(!result.ok());
+  if (!result.ok()) CHECK_EQ(result.error().code, static_cast<int>(kUnsupported));
+  engine.backend().setIdentity(7);
+  CHECK_EQ(engine.backend().identity(), 7);
+}
+
+void testCApiReal() {
+  u1_context* ctx = u1_create();
+  CHECK(ctx != nullptr);
+  if (!ctx) return;
+  CHECK_EQ(u1_api_version(), 1);
+  CHECK_EQ(u1_is_attached(ctx), 0);
+  CHECK_EQ(u1_datamodel(ctx), 0ull);
+
+  CHECK_EQ(u1_offset_count(ctx), static_cast<int>(OffsetTable::builtinPc().size()));
+  CHECK_EQ(u1_has_offset(ctx, "DataModel.Children"), 1);
+  CHECK_EQ(u1_has_offset(ctx, "Does.Not.Exist"), 0);
+  int found = 0;
+  CHECK_EQ(u1_offset_value(ctx, "DataModel.Children", &found), 0x70ull);
+  CHECK_EQ(found, 1);
+  CHECK_EQ(u1_offset_value(ctx, "Does.Not.Exist", &found), 0ull);
+  CHECK_EQ(found, 0);
+
+  const char* offsetsJson = u1_offsets_json(ctx);
+  CHECK(offsetsJson != nullptr);
+  CHECK(std::string(offsetsJson).find("\"DataModel.Children\"") != std::string::npos);
+
+  // Loading a mobile offset set before attaching works; invalid JSON fails.
+  CHECK(u1_load_offsets_json(ctx, "{broken") < 0);
+  CHECK(std::string(u1_last_error(ctx)).find("JSON") != std::string::npos);
+  const char* androidSet = R"({
+    "schema": "unitedone.offsets/1",
+    "platform": "android",
+    "module": "libroblox.so",
+    "hyperion_module": "libroblox.so",
+    "channel": "0.751.0.7511608",
+    "hash": "version-android-test",
+    "entries": {
+      "DataModel.Children": 112,
+      "FakeDataModel.Pointer": {"kind": "rva", "value": 777},
+      "Luau.lua_newthread": {"kind": "rva", "value": 888}
+    }
+  })";
+  CHECK_EQ(u1_load_offsets_json(ctx, androidSet), 0);
+  CHECK_EQ(u1_has_offset(ctx, "Luau.lua_newthread"), 1);
+  CHECK_EQ(u1_offset_value(ctx, "DataModel.Children", &found), 112ull);
+  CHECK(std::string(u1_offsets_json(ctx)).find("\"android\"") != std::string::npos);
+
+  // Real attach fails on the host because Roblox is not loaded in this process.
+  CHECK(u1_attach_self(ctx) < 0);
+  CHECK_EQ(u1_is_attached(ctx), 0);
+  CHECK(std::string(u1_last_error(ctx)).find("targets platform 'android'") != std::string::npos);
+  CHECK(std::string(u1_last_error(ctx)).find("'" + std::string(platformName(hostPlatform())) + "'") !=
+        std::string::npos);
+  CHECK(u1_attach_pid(ctx, 0x7FFFFFF0) < 0);
+
+  char message[256] = {0};
+  CHECK(u1_execute(ctx, "print(1)", "=test", message, sizeof(message)) < 0);
+  CHECK(std::string(u1_last_error(ctx)).find("not attached") != std::string::npos);
+  CHECK(u1_process_read(ctx, 0x10, message, 4) < 0);
+  CHECK(u1_find_first_child(ctx, 0x10, "Workspace", 0) == 0);
+
+  // Real filesystem through the C ABI.
+  namespace fs = std::filesystem;
+  const fs::path workspace = fs::temp_directory_path() / "unitedone_tests_capi";
+  std::error_code ec;
+  fs::remove_all(workspace, ec);
+  CHECK_EQ(u1_set_workspace(ctx, workspace.string().c_str()), 0);
+  CHECK_EQ(u1_write_file(ctx, "a.txt", "hello", 0), 0);
+  CHECK_EQ(u1_write_file(ctx, "a.txt", " world", 1), 0);
+
+  char buffer[256] = {0};
+  CHECK_EQ(u1_read_file(ctx, "a.txt", buffer, sizeof(buffer)), 0);
+  CHECK_EQ(std::string(buffer), std::string("hello world"));
+  CHECK_EQ(u1_read_file(ctx, "a.txt", nullptr, 0), 12);  // required size incl. NUL
+  CHECK_EQ(u1_read_file(ctx, "a.txt", buffer, 4), 12);
+  CHECK(u1_read_file(ctx, "../escape.txt", buffer, sizeof(buffer)) < 0);
+
+  int isFolder = 0;
+  CHECK_EQ(u1_file_exists(ctx, "a.txt", &isFolder), 1);
+  CHECK_EQ(isFolder, 0);
+  CHECK_EQ(u1_file_exists(ctx, "missing.txt", &isFolder), 0);
+  CHECK_EQ(u1_make_folder(ctx, "sub/deep"), 0);
+  CHECK_EQ(u1_file_exists(ctx, "sub", &isFolder), 1);
+  CHECK_EQ(isFolder, 1);
+  CHECK_EQ(u1_write_file(ctx, "sub/b.txt", "B", 0), 0);
+  CHECK_EQ(u1_list_files(ctx, "", buffer, sizeof(buffer)), 0);
+  CHECK_EQ(std::string(buffer), std::string("[\"a.txt\",\"sub\"]"));
+  CHECK_EQ(u1_delete_file(ctx, "sub/b.txt"), 0);
+  CHECK_EQ(u1_delete_folder(ctx, "sub"), 0);
+  CHECK(u1_delete_file(ctx, "sub/b.txt") < 0);
+
+  // Clipboard and HTTP.
+  CHECK_EQ(u1_set_clipboard(ctx, "clip-text"), 0);
+  CHECK_EQ(u1_get_clipboard(ctx, buffer, sizeof(buffer)), 0);
+  CHECK_EQ(std::string(buffer), std::string("clip-text"));
+  CHECK(u1_http_request(ctx, "GET", "https://example.invalid", nullptr, nullptr, buffer,
+                        sizeof(buffer)) < 0);
+  CHECK(std::string(u1_last_error(ctx)).find("HTTP handler") != std::string::npos);
+
+  CHECK_EQ(u1_get_identity(ctx), 2);
+  CHECK_EQ(u1_set_identity(ctx, 8), 0);
+  CHECK_EQ(u1_get_identity(ctx), 8);
+
+  u1_destroy(ctx);
+  fs::remove_all(workspace, ec);
+}
+
+}  // namespace
+
+int main() {
+  const struct {
+    const char* name;
+    void (*fn)();
+  } tests[] = {
+      {"offsets builtin", testOffsetsBuiltin},
+      {"offsets json round trip", testOffsetsJsonRoundTrip},
+      {"offsets mobile override", testOffsetsMobileOverride},
+      {"json", testJson},
+      {"platform modules", testPlatformModules},
+      {"self process", testSelfProcess},
+      {"external process backend", testExternalProcessBackend},
+      {"roblox string", testReadRobloxString},
+      {"game attach real failure", testGameAttachRealFailure},
+      {"offset range validation", testOffsetRangeValidation},
+      {"self test report json", testSelfTestReportJson},
+      {"pointer auth helpers", testPointerAuthHelpers},
+      {"sandbox filesystem", testSandboxFilesystem},
+      {"environment", testEnvironment},
+      {"script engine real", testScriptEngineReal},
+      {"c api real", testCApiReal},
+      {"local server", testLocalServer},
+  };
+  for (const auto& test : tests) {
+    std::printf("[test] %s\n", test.name);
+    std::fflush(stdout);
+    test.fn();
+  }
+  std::printf("%d checks, %d failures\n", gChecks, gFailures);
+  return gFailures == 0 ? 0 : 1;
+}

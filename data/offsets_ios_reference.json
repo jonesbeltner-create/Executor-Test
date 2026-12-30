@@ -1,0 +1,413 @@
+{
+  "schema": "unitedone.offsets/1",
+  "platform": "ios",
+  "module": "RobloxLib",
+  "hyperion_module": "RobloxLib",
+  "channel": "REPLACE_WITH_ROBLOX_CHANNEL",
+  "hash": "REPLACE_WITH_DUMP_HASH",
+  "reference_build": "Leeksov/roblox-ios-executor docs/ABI_SPEC.md (late-2026 RobloxLib build)",
+  "reference_source": "https://github.com/Leeksov/roblox-ios-executor (MIT)",
+  "note": "Luau-side reference only. RVAs/struct offsets are tied to the RobloxLib build Leeksov reversed; Roblox reshuffles the Luau ABI every update. Re-verify on your build and add DataModel/Instance/TaskScheduler offsets from a full iOS dump before attaching. On iOS the VM is in RobloxLib.framework/RobloxLib, there is no Hyperion, and luau_load takes bytecode, not source.",
+  "entries": {
+    "Luau.luau_load": {
+      "kind": "rva",
+      "value": 71183592
+    },
+    "Luau.lua_resume": {
+      "kind": "rva",
+      "value": 71073172
+    },
+    "Luau.luaF_newproto": {
+      "kind": "rva",
+      "value": 71075672
+    },
+    "Luau.luaF_newLclosure": {
+      "kind": "rva",
+      "value": 71075804
+    },
+    "Luau.luaH_clone": {
+      "kind": "rva",
+      "value": 71132452
+    },
+    "Luau.luaH_new": {
+      "kind": "rva",
+      "value": 71129116
+    },
+    "Luau.luaD_reallocstack": {
+      "kind": "rva",
+      "value": 71071032
+    },
+    "OpcodeLookupTable": {
+      "kind": "rva",
+      "value": 87889024
+    },
+    "OpcodeDecodeTable": {
+      "kind": "rva",
+      "value": 87889280
+    },
+    "Luau.lua_newthread": {
+      "kind": "rva",
+      "value": 71011276
+    },
+    "Luau.luaE_newthread": {
+      "kind": "rva",
+      "value": 71111816
+    },
+    "Luau.luaD_resume": {
+      "kind": "rva",
+      "value": 71073828
+    },
+    "Luau.luaF_newCclosure": {
+      "kind": "rva",
+      "value": 71076080
+    },
+    "Luau.luaS_newlstr": {
+      "kind": "rva",
+      "value": 71114768
+    },
+    "Luau.luaD_reallocCI": {
+      "kind": "rva",
+      "value": 71071488
+    },
+    "Luau.luaD_reserve": {
+      "kind": "rva",
+      "value": 71010412
+    },
+    "Luau.luaM_newgco": {
+      "kind": "rva",
+      "value": 71104116
+    },
+    "Luau.luaM_new": {
+      "kind": "rva",
+      "value": 71103724
+    },
+    "Luau.getOpLength": {
+      "kind": "rva",
+      "value": 59087388
+    },
+    "Luau.userthread_callback": {
+      "kind": "rva",
+      "value": 24813100
+    },
+    "Luau.lua_getthreaddata": {
+      "kind": "rva",
+      "value": 71023652
+    },
+    "Luau.lua_setthreaddata": {
+      "kind": "rva",
+      "value": 71023660
+    },
+    "Luau.Abi.TValue.value": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Luau.Abi.TValue.tt": {
+      "kind": "offset",
+      "value": 12
+    },
+    "Luau.Abi.lua_State.tt": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Luau.Abi.lua_State.memcat": {
+      "kind": "offset",
+      "value": 1
+    },
+    "Luau.Abi.lua_State.marked": {
+      "kind": "offset",
+      "value": 2
+    },
+    "Luau.Abi.lua_State.status": {
+      "kind": "offset",
+      "value": 3
+    },
+    "Luau.Abi.lua_State.isactive": {
+      "kind": "offset",
+      "value": 6
+    },
+    "Luau.Abi.lua_State.nCcalls": {
+      "kind": "offset",
+      "value": 8
+    },
+    "Luau.Abi.lua_State.baseCcalls": {
+      "kind": "offset",
+      "value": 10
+    },
+    "Luau.Abi.lua_State.stacksize": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.Abi.lua_State.size_ci": {
+      "kind": "offset",
+      "value": 20
+    },
+    "Luau.Abi.lua_State.gclist": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.Abi.lua_State.openupval": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.Abi.lua_State.namecall": {
+      "kind": "offset",
+      "value": 40
+    },
+    "Luau.Abi.lua_State.global": {
+      "kind": "offset",
+      "value": 48
+    },
+    "Luau.Abi.lua_State.base": {
+      "kind": "offset",
+      "value": 56
+    },
+    "Luau.Abi.lua_State.stack": {
+      "kind": "offset",
+      "value": 64
+    },
+    "Luau.Abi.lua_State.stack_last": {
+      "kind": "offset",
+      "value": 72
+    },
+    "Luau.Abi.lua_State.ci": {
+      "kind": "offset",
+      "value": 80
+    },
+    "Luau.Abi.lua_State.top": {
+      "kind": "offset",
+      "value": 88
+    },
+    "Luau.Abi.lua_State.end_ci": {
+      "kind": "offset",
+      "value": 96
+    },
+    "Luau.Abi.lua_State.base_ci": {
+      "kind": "offset",
+      "value": 104
+    },
+    "Luau.Abi.lua_State.gt": {
+      "kind": "offset",
+      "value": 112
+    },
+    "Luau.Abi.lua_State.userdata": {
+      "kind": "offset",
+      "value": 120
+    },
+    "Luau.Abi.lua_State.size": {
+      "kind": "offset",
+      "value": 128
+    },
+    "Luau.Abi.ExtraSpace.size": {
+      "kind": "offset",
+      "value": 176
+    },
+    "Luau.Abi.ExtraSpace.capabilities": {
+      "kind": "offset",
+      "value": 64
+    },
+    "Luau.Abi.ExtraSpace.time": {
+      "kind": "offset",
+      "value": 128
+    },
+    "Luau.Abi.CallInfo.top": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Luau.Abi.CallInfo.func": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.Abi.CallInfo.base": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.Abi.CallInfo.savedpc": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.Abi.CallInfo.flags": {
+      "kind": "offset",
+      "value": 44
+    },
+    "Luau.Abi.CallInfo.size": {
+      "kind": "offset",
+      "value": 48
+    },
+    "Luau.Abi.global_State.callbacks": {
+      "kind": "offset",
+      "value": 1288
+    },
+    "Luau.Abi.global_State.userthread_cb": {
+      "kind": "offset",
+      "value": 1328
+    },
+    "Luau.Abi.Proto.tag": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Luau.Abi.Proto.memcat": {
+      "kind": "offset",
+      "value": 1
+    },
+    "Luau.Abi.Proto.bytebits": {
+      "kind": "offset",
+      "value": 3
+    },
+    "Luau.Abi.Proto.source": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.Abi.Proto.p": {
+      "kind": "offset",
+      "value": 64
+    },
+    "Luau.Abi.Proto.codeentry": {
+      "kind": "offset",
+      "value": 104
+    },
+    "Luau.Abi.Proto.k": {
+      "kind": "offset",
+      "value": 120
+    },
+    "Luau.Abi.Proto.code": {
+      "kind": "offset",
+      "value": 128
+    },
+    "Luau.Abi.Proto.sizep": {
+      "kind": "offset",
+      "value": 148
+    },
+    "Luau.Abi.Proto.sizek": {
+      "kind": "offset",
+      "value": 152
+    },
+    "Luau.Abi.Proto.sizecode": {
+      "kind": "offset",
+      "value": 156
+    },
+    "Luau.Abi.Proto.linedefined": {
+      "kind": "offset",
+      "value": 172
+    },
+    "Luau.Abi.Proto.bytecodeid": {
+      "kind": "offset",
+      "value": 188
+    },
+    "Luau.Abi.Proto.size": {
+      "kind": "offset",
+      "value": 216
+    },
+    "Luau.Abi.Closure.tag": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Luau.Abi.Closure.isC": {
+      "kind": "offset",
+      "value": 3
+    },
+    "Luau.Abi.Closure.nups": {
+      "kind": "offset",
+      "value": 4
+    },
+    "Luau.Abi.Closure.env": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.Abi.Closure.l.p": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.Abi.Closure.l.uprefs": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.Abi.Closure.c.f": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.Abi.Closure.c.cont": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.Abi.Closure.c.debugname": {
+      "kind": "offset",
+      "value": 40
+    },
+    "Luau.Abi.Closure.c.upvals": {
+      "kind": "offset",
+      "value": 56
+    },
+    "Luau.Abi.TString.tag": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Luau.Abi.TString.atom": {
+      "kind": "offset",
+      "value": 4
+    },
+    "Luau.Abi.TString.next": {
+      "kind": "offset",
+      "value": 8
+    },
+    "Luau.Abi.TString.hash": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.Abi.TString.len": {
+      "kind": "offset",
+      "value": 20
+    },
+    "Luau.Abi.TString.data": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.Abi.LuaTable.tag": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Luau.Abi.LuaTable.lsizenode": {
+      "kind": "offset",
+      "value": 4
+    },
+    "Luau.Abi.LuaTable.flags": {
+      "kind": "offset",
+      "value": 5
+    },
+    "Luau.Abi.LuaTable.sizearray": {
+      "kind": "offset",
+      "value": 8
+    },
+    "Luau.Abi.LuaTable.node": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.Abi.LuaTable.array": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.Abi.LuaTable.metatable": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.Abi.LuaTable.gclist": {
+      "kind": "offset",
+      "value": 40
+    },
+    "Luau.Abi.LuaTable.size": {
+      "kind": "offset",
+      "value": 48
+    },
+    "Luau.Abi.Buffer.tag": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Luau.Abi.Buffer.len": {
+      "kind": "offset",
+      "value": 4
+    },
+    "Luau.Abi.Buffer.data": {
+      "kind": "offset",
+      "value": 8
+    }
+  }
+}

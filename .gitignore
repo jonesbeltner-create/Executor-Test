@@ -1,0 +1,13 @@
+build/
+build-*/
+*.obj
+*.pdb
+*.lib
+*.exe
+*.dll
+*.so
+*.dylib
+.vs/
+.cache/
+.capy-managed.json
+dist/

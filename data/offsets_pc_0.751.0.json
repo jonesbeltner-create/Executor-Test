@@ -1,0 +1,1615 @@
+{
+  "schema": "unitedone.offsets/1",
+  "platform": "windows",
+  "module": "RobloxPlayerBeta.dll",
+  "hyperion_module": "RobloxPlayerBeta.dll",
+  "channel": "0.751.0.7511608",
+  "hash": "version-dad5a61e875c45b3",
+  "dump_author": "nick (@skiddingonthescene)",
+  "dump_date": "2026-12-29 22:58:16",
+  "success_rate": "100.0%",
+  "entries": {
+    "LiveChannel": "0.751.0.7511608",
+    "LiveHash": "version-dad5a61e875c45b3",
+    "Hyperion.cfg.address": {
+      "kind": "hyperion_rva",
+      "value": 1645984
+    },
+    "Hyperion.cfg.bitmap": {
+      "kind": "hyperion_rva",
+      "value": 240976
+    },
+    "Hyperion.cfg.fallback": {
+      "kind": "hyperion_rva",
+      "value": 1645856
+    },
+    "Hyperion.cfg.handler": {
+      "kind": "hyperion_rva",
+      "value": 6145088
+    },
+    "Hyperion.cfg.ByteShift": 15,
+    "Hyperion.cfg.PageShift": 12,
+    "Hyperion.cfg.BitMask": 7,
+    "Hyperion.cfg.PageSize": 4096,
+    "Hyperion.cfg.PageMask": 4095,
+    "DataModel.Children": 112,
+    "DataModel.FakeDataModelToDataModel": 504,
+    "DataModel.GameLoaded": 1512,
+    "DataModel.PlaceId": 424,
+    "DataModel.ScriptContext": 1088,
+    "FakeDataModel.RealDataModel": 504,
+    "FakeDataModel.Pointer": {
+      "kind": "rva",
+      "value": 155251728
+    },
+    "TaskScheduler.FrameDelay": 176,
+    "TaskScheduler.JobEnd": 208,
+    "TaskScheduler.JobName": 24,
+    "TaskScheduler.JobStart": 200,
+    "TaskScheduler.JobTypeName": 248,
+    "TaskScheduler.Pointer": {
+      "kind": "rva",
+      "value": 154794632
+    },
+    "TaskScheduler.TargetFps": {
+      "kind": "rva",
+      "value": 141418296
+    },
+    "ScriptContext.IsRobloxScript": 304,
+    "ScriptContext.RequireBypass": 2904,
+    "ScriptContext.ToResume": 2680,
+    "ScriptContext.Resume": {
+      "kind": "rva",
+      "value": 34514448
+    },
+    "ScriptContext.ResumeParallelWaitingScripts": {
+      "kind": "rva",
+      "value": 34548368
+    },
+    "ScriptContext.TaskQueue": {
+      "kind": "rva",
+      "value": 35102496
+    },
+    "BasePart.Overlap": 512,
+    "BasePart.Primitive": 376,
+    "Connection.enabled": 32,
+    "Connection.next": 16,
+    "Connection.slot_wrapper": 48,
+    "Connection.slot_wrapper_self": 56,
+    "Signal.slot": 48,
+    "Signal.slot_wrapper": 56,
+    "Signal.Slot.isOnce": 181,
+    "Signal.Slot.refs": 40,
+    "Signal.Slot.Refs.funcRefId": 52,
+    "Signal.Slot.Refs.luaThread": 40,
+    "Signal.Slot.Refs.luaThreadRefId": 48,
+    "Signal.Slot.Wait.checkPtr": 72,
+    "Signal.Slot.Wait.connRefs": 56,
+    "Signal.Slot.Wait.connRefs2": 64,
+    "Signal.Slot.Wait.connRefs3": 88,
+    "Signal.Slot.Wait.threadRef": 40,
+    "Signal.Slot.Wait.threadRefcon": 24,
+    "Signal.Slot.Wait.threadRefcon2": 8,
+    "Signal.Slot.Wait.threadRefcon3": 16,
+    "Signal.Slot.Wrapper.Ptr": 16,
+    "Signal.Slot.Wrapper.funcid": 48,
+    "Signal.Slot.Wrapper.secPtr": 24,
+    "Signal.Slot.Wrapper.thirdPtr": 56,
+    "Signal.Slot.Wrapper.thread": 40,
+    "Signal.Slot.Wrapper.weak_obj_ref": 160,
+    "Scripts.LocalBytecode": 376,
+    "Scripts.ModuleBytecode": 288,
+    "Bytecode.Pointer": 24,
+    "Bytecode.Size": 40,
+    "Bytecode.native.destroystring": {
+      "kind": "rva",
+      "value": 7797552
+    },
+    "Bytecode.native.key": {
+      "kind": "rva",
+      "value": 112779588
+    },
+    "Bytecode.native.verify": {
+      "kind": "rva",
+      "value": 34626880
+    },
+    "Threads.weak_thread_live": 16,
+    "Threads.weak_thread_live_thread": 40,
+    "Threads.weak_thread_node": 40,
+    "Threads.weak_thread_ref": 8,
+    "RobloxThread.Capabilities": 40,
+    "RobloxThread.GetCapabilities": {
+      "kind": "rva",
+      "value": 31379744
+    },
+    "RobloxThread.GetLuaStateForInstance": {
+      "kind": "rva",
+      "value": 33657488
+    },
+    "RobloxThread.GetTssSlot": {
+      "kind": "rva",
+      "value": 34880
+    },
+    "RobloxThread.IdentityPtr": {
+      "kind": "rva",
+      "value": 145311624
+    },
+    "RobloxThread.KTable": {
+      "kind": "rva",
+      "value": 145115840
+    },
+    "RobloxThread.rbxSpawn": {
+      "kind": "rva",
+      "value": 35279248
+    },
+    "Instance.BucketMask": 496,
+    "Instance.ClassDescriptor": 24,
+    "Instance.Name": 104,
+    "Instance.NameString": 8,
+    "Instance.Overlap": 512,
+    "Instance.Parent": 96,
+    "Instance.Primitive": 376,
+    "Instance.PropEntrySize": 16,
+    "Instance.Properties": 40,
+    "Instance.PropertyDescriptorBitFlags": 180,
+    "Instance.PropertyMap": 520,
+    "Instance.PropertyMapOffset": 488,
+    "Instance.TypeInfo": 112,
+    "Instance.get_set": 184,
+    "Instance.CastArgs": {
+      "kind": "rva",
+      "value": 32929888
+    },
+    "Instance.GetModuleFromVMStateMap": {
+      "kind": "rva",
+      "value": 34943120
+    },
+    "Instance.GetProperty": {
+      "kind": "rva",
+      "value": 31372432
+    },
+    "Instance.GetValues": {
+      "kind": "rva",
+      "value": 32920016
+    },
+    "Instance.HashLookup": {
+      "kind": "rva",
+      "value": 55541744
+    },
+    "Instance.InternPropertyName": {
+      "kind": "rva",
+      "value": 55540896
+    },
+    "Instance.LookupPropertyName": {
+      "kind": "rva",
+      "value": 55541936
+    },
+    "Instance.NameManagerPtr": {
+      "kind": "rva",
+      "value": 145740936
+    },
+    "Instance.OperatorDelete": {
+      "kind": "rva",
+      "value": 83446272
+    },
+    "Instance.ParseQueryDescendantsFilter": {
+      "kind": "rva",
+      "value": 22294528
+    },
+    "Instance.Push": {
+      "kind": "rva",
+      "value": 33545296
+    },
+    "Instance.SetParent": {
+      "kind": "rva",
+      "value": 31430064
+    },
+    "Instance.ValueGetUnavailable": {
+      "kind": "rva",
+      "value": 13249776
+    },
+    "Instance.ValueSetUnavailable": {
+      "kind": "rva",
+      "value": 8362448
+    },
+    "Instance.WaitForChild": {
+      "kind": "rva",
+      "value": 22297248
+    },
+    "Instance.DescriptorType.Property": 0,
+    "Instance.DescriptorType.Event": 1,
+    "Instance.DescriptorType.Function": 2,
+    "Instance.DescriptorType.YieldFunction": 3,
+    "Instance.DescriptorType.Callback": 4,
+    "Instance.TypeInfos.Name": 8,
+    "Instance.TypeInfos.TypeNum": 48,
+    "RbxTransport.payloadLenOff": 48,
+    "RbxTransport.rawPayloadDataOff": 16,
+    "RbxTransport.recvSlot": 22,
+    "RbxTransport.sendRawSlot": 6,
+    "RbxTransport.sendSlot": 7,
+    "RbxTransport.slotCount": 29,
+    "RbxTransport.Decrypt": {
+      "kind": "rva",
+      "value": 41006064
+    },
+    "RbxTransport.Encrypt": {
+      "kind": "rva",
+      "value": 41006384
+    },
+    "RbxTransport.FailureFallback": {
+      "kind": "rva",
+      "value": 141691056
+    },
+    "RbxTransport.Use": {
+      "kind": "rva",
+      "value": 141510248
+    },
+    "RbxTransport.App.Destructor": {
+      "kind": "rva",
+      "value": 40176624
+    },
+    "RbxTransport.App.RTTI": {
+      "kind": "rva",
+      "value": 130964424
+    },
+    "RbxTransport.App.Receive": {
+      "kind": "rva",
+      "value": 40154336
+    },
+    "RbxTransport.App.ReceiveMaxBytes": {
+      "kind": "rva",
+      "value": 40156704
+    },
+    "RbxTransport.App.Send": {
+      "kind": "rva",
+      "value": 40153456
+    },
+    "RbxTransport.App.VTable": {
+      "kind": "rva",
+      "value": 123168704
+    },
+    "RbxTransport.Client.InterfaceSlotCount": 11,
+    "RbxTransport.Client.InterfaceVPtrOff": 152,
+    "RbxTransport.Client.OnReceiveSlot": 2,
+    "RbxTransport.Client.OwnerConnOff": 3960,
+    "RbxTransport.Client.OwnerConnScanLimit": 4608,
+    "RbxTransport.Client.InterfaceVTable": {
+      "kind": "rva",
+      "value": 124200144
+    },
+    "RbxTransport.Client.MainVTable": {
+      "kind": "rva",
+      "value": 124201048
+    },
+    "RbxTransport.Client.OnReceive": {
+      "kind": "rva",
+      "value": 80891616
+    },
+    "RbxTransport.Connection.ChannelConfig": {
+      "kind": "rva",
+      "value": 73322160
+    },
+    "RbxTransport.Connection.Destructor": {
+      "kind": "rva",
+      "value": 73322672
+    },
+    "RbxTransport.Connection.RTTI": {
+      "kind": "rva",
+      "value": 131645664
+    },
+    "RbxTransport.Connection.Send": {
+      "kind": "rva",
+      "value": 73323696
+    },
+    "RbxTransport.Connection.VTable": {
+      "kind": "rva",
+      "value": 123843256
+    },
+    "RbxTransport.Stream.Append": {
+      "kind": "rva",
+      "value": 40239984
+    },
+    "RbxTransport.Stream.Create": {
+      "kind": "rva",
+      "value": 93250592
+    },
+    "RbxTransport.Stream.Destroy": {
+      "kind": "rva",
+      "value": 39921696
+    },
+    "Raknet.JobNameRecv": "Net PacketReceive",
+    "Raknet.JobNameSend": "Net Peer Send",
+    "Raknet.rakpeer": 480,
+    "Raknet.send_idx": 25,
+    "Raknet.Encrypt": {
+      "kind": "rva",
+      "value": 52838940
+    },
+    "Raknet.HandleConnectionState": {
+      "kind": "rva",
+      "value": 82226672
+    },
+    "Raknet.LogPacketTrace": {
+      "kind": "rva",
+      "value": 52602416
+    },
+    "Raknet.ProcessNetworkPacket": {
+      "kind": "rva",
+      "value": 52723728
+    },
+    "Raknet.Receive": {
+      "kind": "rva",
+      "value": 52812384
+    },
+    "Raknet.RecvFromLoop": {
+      "kind": "rva",
+      "value": 52726736
+    },
+    "Raknet.ReportNetworkError": {
+      "kind": "rva",
+      "value": 82212928
+    },
+    "Raknet.Send": {
+      "kind": "rva",
+      "value": 52673328
+    },
+    "Raknet.convertItemEnumToString": {
+      "kind": "rva",
+      "value": 81471216
+    },
+    "Raknet.RakPeer.recvSlot": 30,
+    "Raknet.RakPeer.sendSlot": 25,
+    "Raknet.RakPeer.slotCount": 128,
+    "Raknet.RakPeer.OnOpenConnectionReply1": {
+      "kind": "rva",
+      "value": 52735216
+    },
+    "Raknet.RakPeer.Receive": {
+      "kind": "rva",
+      "value": 52637104
+    },
+    "Raknet.RakPeer.SendPacketsToSelf": {
+      "kind": "rva",
+      "value": 52630160
+    },
+    "Raknet.RakPeer.VTable": {
+      "kind": "rva",
+      "value": 123415168
+    },
+    "Raknet.RakPeer.setServerMachineAddress": {
+      "kind": "rva",
+      "value": 52760032
+    },
+    "FFlags.BooleanType": {
+      "kind": "rva",
+      "value": 124238480
+    },
+    "FFlags.BooleanValueType": {
+      "kind": "rva",
+      "value": 124239880
+    },
+    "FFlags.GetFFlag": {
+      "kind": "rva",
+      "value": 83697856
+    },
+    "FFlags.IntegerType": {
+      "kind": "rva",
+      "value": 124239320
+    },
+    "FFlags.IntegerValueType": {
+      "kind": "rva",
+      "value": 124239600
+    },
+    "FFlags.Registry": {
+      "kind": "rva",
+      "value": 145775448
+    },
+    "FFlags.SetFFlag": {
+      "kind": "rva",
+      "value": 83695040
+    },
+    "FFlags.ValueGetSetChannelVftable": {
+      "kind": "rva",
+      "value": 124239040
+    },
+    "FFlags.ValueGetSetStringVftable": {
+      "kind": "rva",
+      "value": 124238760
+    },
+    "FFlags.Reg.Buckets": 24,
+    "FFlags.Reg.EntrySnapshot": 40,
+    "FFlags.Reg.EntryStorage": 32,
+    "FFlags.Reg.ListHead": 8,
+    "FFlags.Reg.Mask": 48,
+    "FFlags.Reg.MaxFlags": 65536,
+    "FFlags.Reg.NodeEntry": 48,
+    "FFlags.Reg.NodeKey": 16,
+    "FFlags.Reg.NodeNext": 0,
+    "FFlags.Reg.NodePrevLink": 8,
+    "vft.vftFuncScriptSlot0": {
+      "kind": "rva",
+      "value": 123105056
+    },
+    "vft.vftFuncScriptSlot1": {
+      "kind": "rva",
+      "value": 123105440
+    },
+    "vft.vftMessageScriptSlot": {
+      "kind": "rva",
+      "value": 123104976
+    },
+    "vft.vftNetworkStream": {
+      "kind": "rva",
+      "value": 123086712
+    },
+    "vft.vftSingleSurfaceApp": {
+      "kind": "rva",
+      "value": 122887120
+    },
+    "vft.vftWaitScriptSlot": {
+      "kind": "rva",
+      "value": 123104768
+    },
+    "Luau.InitFunctions": {
+      "kind": "rva",
+      "value": 38264272
+    },
+    "Luau.SaltFlag": {
+      "kind": "rva",
+      "value": 141740576
+    },
+    "Luau.call_binTM": {
+      "kind": "rva",
+      "value": 39158704
+    },
+    "Luau.currfuncname": {
+      "kind": "rva",
+      "value": 32877472
+    },
+    "Luau.deletegco": {
+      "kind": "rva",
+      "value": 38671184
+    },
+    "Luau.dumpgco": {
+      "kind": "rva",
+      "value": 39103760
+    },
+    "Luau.dumpobj": {
+      "kind": "rva",
+      "value": 39102560
+    },
+    "Luau.f_luaopen": {
+      "kind": "rva",
+      "value": 38592320
+    },
+    "Luau.freeblock": {
+      "kind": "rva",
+      "value": 39114128
+    },
+    "Luau.freeclasspage": {
+      "kind": "rva",
+      "value": 39115616
+    },
+    "Luau.freeobj": {
+      "kind": "rva",
+      "value": 38669680
+    },
+    "Luau.gcstep": {
+      "kind": "rva",
+      "value": 38675552
+    },
+    "Luau.getfunc": {
+      "kind": "rva",
+      "value": 35285024
+    },
+    "Luau.luaA_toobject": {
+      "kind": "rva",
+      "value": 38541712
+    },
+    "Luau.luaB_assert": {
+      "kind": "rva",
+      "value": 38892688
+    },
+    "Luau.luaB_error": {
+      "kind": "rva",
+      "value": 38872992
+    },
+    "Luau.luaB_gcinfo": {
+      "kind": "rva",
+      "value": 38884464
+    },
+    "Luau.luaB_getfenv": {
+      "kind": "rva",
+      "value": 38879920
+    },
+    "Luau.luaB_getmetatable": {
+      "kind": "rva",
+      "value": 38876896
+    },
+    "Luau.luaB_newproxy": {
+      "kind": "rva",
+      "value": 38895760
+    },
+    "Luau.luaB_next": {
+      "kind": "rva",
+      "value": 38889968
+    },
+    "Luau.luaB_print": {
+      "kind": "rva",
+      "value": 38871888
+    },
+    "Luau.luaB_rawequal": {
+      "kind": "rva",
+      "value": 38880672
+    },
+    "Luau.luaB_rawget": {
+      "kind": "rva",
+      "value": 38880944
+    },
+    "Luau.luaB_rawlen": {
+      "kind": "rva",
+      "value": 38884304
+    },
+    "Luau.luaB_rawset": {
+      "kind": "rva",
+      "value": 38882352
+    },
+    "Luau.luaB_select": {
+      "kind": "rva",
+      "value": 38892864
+    },
+    "Luau.luaB_setfenv": {
+      "kind": "rva",
+      "value": 38880112
+    },
+    "Luau.luaB_setmetatable": {
+      "kind": "rva",
+      "value": 38877296
+    },
+    "Luau.luaB_tonumber": {
+      "kind": "rva",
+      "value": 38872080
+    },
+    "Luau.luaB_tostring": {
+      "kind": "rva",
+      "value": 38895664
+    },
+    "Luau.luaB_type": {
+      "kind": "rva",
+      "value": 38884496
+    },
+    "Luau.luaB_typeof": {
+      "kind": "rva",
+      "value": 38887232
+    },
+    "Luau.luaC_barrierback": {
+      "kind": "rva",
+      "value": 38677856
+    },
+    "Luau.luaC_barrierf": {
+      "kind": "rva",
+      "value": 38677760
+    },
+    "Luau.luaC_barriertable": {
+      "kind": "rva",
+      "value": 38677808
+    },
+    "Luau.luaC_dump": {
+      "kind": "rva",
+      "value": 34803728
+    },
+    "Luau.luaC_fullgc": {
+      "kind": "rva",
+      "value": 38677120
+    },
+    "Luau.luaC_step": {
+      "kind": "rva",
+      "value": 38676176
+    },
+    "Luau.luaD_growstack": {
+      "kind": "rva",
+      "value": 38543024
+    },
+    "Luau.luaD_preparefinalize": {
+      "kind": "rva",
+      "value": 38573344
+    },
+    "Luau.luaD_rawrunprotected": {
+      "kind": "rva",
+      "value": 38566704
+    },
+    "Luau.luaD_reallocstack": {
+      "kind": "rva",
+      "value": 38542144
+    },
+    "Luau.luaD_runfinalizers": {
+      "kind": "rva",
+      "value": 38573488
+    },
+    "Luau.luaD_throw": {
+      "kind": "rva",
+      "value": 38566752
+    },
+    "Luau.luaF_close": {
+      "kind": "rva",
+      "value": 39137376
+    },
+    "Luau.luaF_findupval": {
+      "kind": "rva",
+      "value": 39136896
+    },
+    "Luau.luaF_freeproto": {
+      "kind": "rva",
+      "value": 39137616
+    },
+    "Luau.luaF_newLclosure": {
+      "kind": "rva",
+      "value": 39136416
+    },
+    "Luau.luaF_newproto": {
+      "kind": "rva",
+      "value": 39133824
+    },
+    "Luau.luaG_aritherror": {
+      "kind": "rva",
+      "value": 38678880
+    },
+    "Luau.luaG_concaterror": {
+      "kind": "rva",
+      "value": 38678800
+    },
+    "Luau.luaG_forerrorL": {
+      "kind": "rva",
+      "value": 38678736
+    },
+    "Luau.luaG_indexerror": {
+      "kind": "rva",
+      "value": 38679168
+    },
+    "Luau.luaG_methoderror": {
+      "kind": "rva",
+      "value": 38679424
+    },
+    "Luau.luaG_missingmembererror": {
+      "kind": "rva",
+      "value": 38679312
+    },
+    "Luau.luaG_ordererror": {
+      "kind": "rva",
+      "value": 38679040
+    },
+    "Luau.luaG_pusherror": {
+      "kind": "rva",
+      "value": 38679536
+    },
+    "Luau.luaG_readonlyerror": {
+      "kind": "rva",
+      "value": 38679488
+    },
+    "Luau.luaG_runerrorL": {
+      "kind": "rva",
+      "value": 38682256
+    },
+    "Luau.luaG_typeerrorL": {
+      "kind": "rva",
+      "value": 38678672
+    },
+    "Luau.luaH_clone": {
+      "kind": "rva",
+      "value": 39126432
+    },
+    "Luau.luaH_dummynode": {
+      "kind": "rva",
+      "value": 113365472
+    },
+    "Luau.luaH_getn": {
+      "kind": "rva",
+      "value": 39126048
+    },
+    "Luau.luaH_new": {
+      "kind": "rva",
+      "value": 39122688
+    },
+    "Luau.luaH_resizearray": {
+      "kind": "rva",
+      "value": 39121200
+    },
+    "Luau.luaH_setnum": {
+      "kind": "rva",
+      "value": 39125456
+    },
+    "Luau.luaL_addlstring": {
+      "kind": "rva",
+      "value": 38645456
+    },
+    "Luau.luaL_addvalue": {
+      "kind": "rva",
+      "value": 38645552
+    },
+    "Luau.luaL_argerrorL": {
+      "kind": "rva",
+      "value": 38601712
+    },
+    "Luau.luaL_error": {
+      "kind": "rva",
+      "value": 38605840
+    },
+    "Luau.luaL_getmetafield": {
+      "kind": "rva",
+      "value": 38616432
+    },
+    "Luau.luaL_prepbuffsize": {
+      "kind": "rva",
+      "value": 38644528
+    },
+    "Luau.luaL_requiref": {
+      "kind": "rva",
+      "value": 38623168
+    },
+    "Luau.luaL_tolstring": {
+      "kind": "rva",
+      "value": 38651568
+    },
+    "Luau.luaL_typeerrorL": {
+      "kind": "rva",
+      "value": 38601840
+    },
+    "Luau.luaL_typename": {
+      "kind": "rva",
+      "value": 38641696
+    },
+    "Luau.luaL_where": {
+      "kind": "rva",
+      "value": 38602128
+    },
+    "Luau.luaM_freearray": {
+      "kind": "rva",
+      "value": 39114320
+    },
+    "Luau.luaM_freegco": {
+      "kind": "rva",
+      "value": 39114496
+    },
+    "Luau.luaM_toobig": {
+      "kind": "rva",
+      "value": 39114032
+    },
+    "Luau.luaM_visitgco": {
+      "kind": "rva",
+      "value": 39114992
+    },
+    "Luau.luaM_visitpage": {
+      "kind": "rva",
+      "value": 39114816
+    },
+    "Luau.luaO_chunkid": {
+      "kind": "rva",
+      "value": 39231984
+    },
+    "Luau.luaO_nilobject": {
+      "kind": "rva",
+      "value": 113365800
+    },
+    "Luau.luaO_pushvfstring": {
+      "kind": "rva",
+      "value": 39228704
+    },
+    "Luau.luaR_defaultcreateobject": {
+      "kind": "rva",
+      "value": 39200912
+    },
+    "Luau.luaR_tryconstructobject": {
+      "kind": "rva",
+      "value": 39201488
+    },
+    "Luau.luaS_resize": {
+      "kind": "rva",
+      "value": 39232624
+    },
+    "Luau.luaT_eventname": {
+      "kind": "rva",
+      "value": 113365616
+    },
+    "Luau.luaT_gettm": {
+      "kind": "rva",
+      "value": 39178208
+    },
+    "Luau.luaT_objtypename": {
+      "kind": "rva",
+      "value": 39178736
+    },
+    "Luau.luaT_objtypenamestr": {
+      "kind": "rva",
+      "value": 39178336
+    },
+    "Luau.luaT_typenames": {
+      "kind": "rva",
+      "value": 113365504
+    },
+    "Luau.luaVM_load": {
+      "kind": "rva",
+      "value": 33609824
+    },
+    "Luau.luaV_buildlazyproto": {
+      "kind": "rva",
+      "value": 38723632
+    },
+    "Luau.luaV_concat": {
+      "kind": "rva",
+      "value": 39162144
+    },
+    "Luau.luaV_doarithimpl_TM_ADD": {
+      "kind": "rva",
+      "value": 39168768
+    },
+    "Luau.luaV_doarithimpl_TM_DIV": {
+      "kind": "rva",
+      "value": 39170368
+    },
+    "Luau.luaV_doarithimpl_TM_IDIV": {
+      "kind": "rva",
+      "value": 39171008
+    },
+    "Luau.luaV_doarithimpl_TM_MOD": {
+      "kind": "rva",
+      "value": 39171776
+    },
+    "Luau.luaV_doarithimpl_TM_MUL": {
+      "kind": "rva",
+      "value": 39169728
+    },
+    "Luau.luaV_doarithimpl_TM_POW": {
+      "kind": "rva",
+      "value": 39172208
+    },
+    "Luau.luaV_doarithimpl_TM_SUB": {
+      "kind": "rva",
+      "value": 39169248
+    },
+    "Luau.luaV_doarithimpl_TM_UNM": {
+      "kind": "rva",
+      "value": 39172640
+    },
+    "Luau.luaV_dolen": {
+      "kind": "rva",
+      "value": 39165728
+    },
+    "Luau.luaV_equalval": {
+      "kind": "rva",
+      "value": 39161696
+    },
+    "Luau.luaV_gettable": {
+      "kind": "rva",
+      "value": 39151504
+    },
+    "Luau.luaV_lessequal": {
+      "kind": "rva",
+      "value": 39160480
+    },
+    "Luau.luaV_lessthan": {
+      "kind": "rva",
+      "value": 39159744
+    },
+    "Luau.luaV_prepareFORN": {
+      "kind": "rva",
+      "value": 39166368
+    },
+    "Luau.luaV_releaselazychunk": {
+      "kind": "rva",
+      "value": 38710272
+    },
+    "Luau.luaV_settable": {
+      "kind": "rva",
+      "value": 39155360
+    },
+    "Luau.luaV_tonumber": {
+      "kind": "rva",
+      "value": 39138624
+    },
+    "Luau.luaV_tostring": {
+      "kind": "rva",
+      "value": 39138720
+    },
+    "Luau.lua_checkstack": {
+      "kind": "rva",
+      "value": 38541936
+    },
+    "Luau.lua_clock": {
+      "kind": "rva",
+      "value": 39113872
+    },
+    "Luau.lua_error": {
+      "kind": "rva",
+      "value": 38558656
+    },
+    "Luau.lua_exception": {
+      "kind": "rva",
+      "value": 38566352
+    },
+    "Luau.lua_newstate": {
+      "kind": "rva",
+      "value": 38600496
+    },
+    "Luau.lua_pushfstringL": {
+      "kind": "rva",
+      "value": 38546992
+    },
+    "Luau.lua_pushthread": {
+      "kind": "rva",
+      "value": 38547200
+    },
+    "Luau.lua_pushvfstring": {
+      "kind": "rva",
+      "value": 38546880
+    },
+    "Luau.lua_resume": {
+      "kind": "rva",
+      "value": 39090048
+    },
+    "Luau.lua_setthreadfinalizer": {
+      "kind": "rva",
+      "value": 38557024
+    },
+    "Luau.luai_num2str": {
+      "kind": "rva",
+      "value": 39235648
+    },
+    "Luau.luau_execute": {
+      "kind": "rva",
+      "value": 38765168
+    },
+    "Luau.luau_execute_false": {
+      "kind": "rva",
+      "value": 38819376
+    },
+    "Luau.luau_execute_true": {
+      "kind": "rva",
+      "value": 38767312
+    },
+    "Luau.luau_load": {
+      "kind": "rva",
+      "value": 38690064
+    },
+    "Luau.luau_load_dtc": {
+      "kind": "rva",
+      "value": 34623808
+    },
+    "Luau.markroot": {
+      "kind": "rva",
+      "value": 38672992
+    },
+    "Luau.newblock": {
+      "kind": "rva",
+      "value": 39115776
+    },
+    "Luau.newclasspage": {
+      "kind": "rva",
+      "value": 39118496
+    },
+    "Luau.newpage": {
+      "kind": "rva",
+      "value": 39116096
+    },
+    "Luau.printf": {
+      "kind": "rva",
+      "value": 31096080
+    },
+    "Luau.propagatemark": {
+      "kind": "rva",
+      "value": 38666592
+    },
+    "Luau.pseudo2addr": {
+      "kind": "rva",
+      "value": 38541504
+    },
+    "Luau.pushfstring_nocheck": {
+      "kind": "rva",
+      "value": 39231936
+    },
+    "Luau.raiseerror": {
+      "kind": "rva",
+      "value": 83575152
+    },
+    "Luau.tag_error": {
+      "kind": "rva",
+      "value": 38602080
+    },
+    "Task.cancel": {
+      "kind": "rva",
+      "value": 35312768
+    },
+    "Task.defer": {
+      "kind": "rva",
+      "value": 35308800
+    },
+    "Task.spawn": {
+      "kind": "rva",
+      "value": 35310048
+    },
+    "Task.wait": {
+      "kind": "rva",
+      "value": 35312112
+    },
+    "Actor.ParallelFlag": 1421,
+    "Actor.Parent": 96,
+    "Actor.WriteLock": 1840,
+    "Actor.desynchronize": {
+      "kind": "rva",
+      "value": 35305440
+    },
+    "Actor.synchronize": {
+      "kind": "rva",
+      "value": 35304096
+    },
+    "Signals.signature": 96,
+    "Signals.FireAllClients": {
+      "kind": "rva",
+      "value": 66997248
+    },
+    "Signals.FireMouseClick": {
+      "kind": "rva",
+      "value": 74653520
+    },
+    "Signals.FireProximityPrompt": {
+      "kind": "rva",
+      "value": 62248064
+    },
+    "Signals.FireRightMouseClick": {
+      "kind": "rva",
+      "value": 74653936
+    },
+    "Signals.FireServer": {
+      "kind": "rva",
+      "value": 66996304
+    },
+    "Signals.FireTouchInterest": {
+      "kind": "rva",
+      "value": 22410704
+    },
+    "Signals.InvokeClient": {
+      "kind": "rva",
+      "value": 67486272
+    },
+    "Signals.InvokeServer": {
+      "kind": "rva",
+      "value": 67485520
+    },
+    "Signals.IsLegalSendEvent": {
+      "kind": "rva",
+      "value": 82709360
+    },
+    "Signals.TouchInterest": {
+      "kind": "rva",
+      "value": 11924256
+    },
+    "Signals.SignalSlot.connection": 8,
+    "Signals.SignalSlot.disconnected": 32,
+    "Signals.SignalSlot.isOnce": 181,
+    "Signals.SignalSlot.isSubmitTask": 180,
+    "Signals.SignalSlot.onceFired": 182,
+    "Signals.SignalSlot.Refs.functionRefId": 52,
+    "Signals.SignalSlot.Refs.luaThreadRefId": 48,
+    "FlowEvents.Pool": 24,
+    "FlowEvents.VTableHolder": 16,
+    "FlowEvents.ManagerPtr": {
+      "kind": "rva",
+      "value": 153816944
+    },
+    "RenderJob.FakeDataModel": 56,
+    "RenderJob.RealDataModel": 504,
+    "RenderView.DeviceD3D11": 16,
+    "RenderView.VisualEngine": 32,
+    "VisualEngine.Dimensions": 2832,
+    "VisualEngine.FakeDataModel": 2800,
+    "VisualEngine.RenderView": 3152,
+    "VisualEngine.ViewMatrix": 432,
+    "VisualEngine.Pointer": {
+      "kind": "rva",
+      "value": 147945528
+    },
+    "WaitingHybridScriptsJob.destructorSlot": 7,
+    "WaitingHybridScriptsJob.slotCount": 10,
+    "WaitingHybridScriptsJob.stepSlot": 8,
+    "WaitingHybridScriptsJob.Step": {
+      "kind": "rva",
+      "value": 34477376
+    },
+    "WaitingHybridScriptsJob.VTable": {
+      "kind": "rva",
+      "value": 123141816
+    },
+    "slot_wrapper.function_id": 48,
+    "slot_wrapper.function_id_fallback": 52,
+    "slot_wrapper.thread": 40,
+    "slot_wrapper.weak_object_ref": 160,
+    "slot_wrapper.weak_object_ref_fallback": 144,
+    "slot_wrapper.weak_object_ref_legacy": 104,
+    "coroutine.create": {
+      "kind": "rva",
+      "value": 39073648
+    },
+    "coroutine.running": {
+      "kind": "rva",
+      "value": 39075760
+    },
+    "coroutine.status": {
+      "kind": "rva",
+      "value": 39068688
+    },
+    "coroutine.wrap": {
+      "kind": "rva",
+      "value": 39075040
+    },
+    "coroutine.yield": {
+      "kind": "rva",
+      "value": 39075664
+    },
+    "coroutine.isyieldable": {
+      "kind": "rva",
+      "value": 39075872
+    },
+    "coroutine.finally": {
+      "kind": "rva",
+      "value": 39081024
+    },
+    "bit32.arshift": {
+      "kind": "rva",
+      "value": 39097808
+    },
+    "bit32.band": {
+      "kind": "rva",
+      "value": 39096304
+    },
+    "bit32.bnot": {
+      "kind": "rva",
+      "value": 39096992
+    },
+    "bit32.bor": {
+      "kind": "rva",
+      "value": 39096480
+    },
+    "bit32.bxor": {
+      "kind": "rva",
+      "value": 39096736
+    },
+    "bit32.btest": {
+      "kind": "rva",
+      "value": 39096352
+    },
+    "bit32.extract": {
+      "kind": "rva",
+      "value": 39098864
+    },
+    "bit32.lrotate": {
+      "kind": "rva",
+      "value": 39098336
+    },
+    "bit32.lshift": {
+      "kind": "rva",
+      "value": 39097280
+    },
+    "bit32.replace": {
+      "kind": "rva",
+      "value": 39099056
+    },
+    "bit32.rrotate": {
+      "kind": "rva",
+      "value": 39098464
+    },
+    "bit32.rshift": {
+      "kind": "rva",
+      "value": 39097536
+    },
+    "bit32.countlz": {
+      "kind": "rva",
+      "value": 39099376
+    },
+    "bit32.countrz": {
+      "kind": "rva",
+      "value": 39099712
+    },
+    "bit32.byteswap": {
+      "kind": "rva",
+      "value": 39100048
+    },
+    "utf8.offset": {
+      "kind": "rva",
+      "value": 38922720
+    },
+    "utf8.codepoint": {
+      "kind": "rva",
+      "value": 38918688
+    },
+    "utf8.len": {
+      "kind": "rva",
+      "value": 38917952
+    },
+    "utf8.codes": {
+      "kind": "rva",
+      "value": 38924080
+    },
+    "buffer.create": {
+      "kind": "rva",
+      "value": 39043920
+    },
+    "buffer.fromstring": {
+      "kind": "rva",
+      "value": 39044096
+    },
+    "buffer.tostring": {
+      "kind": "rva",
+      "value": 39044304
+    },
+    "buffer.readi8": {
+      "kind": "rva",
+      "value": 39053424
+    },
+    "buffer.readu8": {
+      "kind": "rva",
+      "value": 39053776
+    },
+    "buffer.readi16": {
+      "kind": "rva",
+      "value": 39054128
+    },
+    "buffer.readu16": {
+      "kind": "rva",
+      "value": 39054480
+    },
+    "buffer.readi32": {
+      "kind": "rva",
+      "value": 39054832
+    },
+    "buffer.readu32": {
+      "kind": "rva",
+      "value": 39055184
+    },
+    "buffer.readf32": {
+      "kind": "rva",
+      "value": 39055536
+    },
+    "buffer.readf64": {
+      "kind": "rva",
+      "value": 39055904
+    },
+    "buffer.writei8": {
+      "kind": "rva",
+      "value": 39056256
+    },
+    "buffer.writeu8": {
+      "kind": "rva",
+      "value": 39056256
+    },
+    "buffer.writei16": {
+      "kind": "rva",
+      "value": 39056640
+    },
+    "buffer.writeu16": {
+      "kind": "rva",
+      "value": 39056640
+    },
+    "buffer.writei32": {
+      "kind": "rva",
+      "value": 39057024
+    },
+    "buffer.writeu32": {
+      "kind": "rva",
+      "value": 39057024
+    },
+    "buffer.writef32": {
+      "kind": "rva",
+      "value": 39057408
+    },
+    "buffer.writef64": {
+      "kind": "rva",
+      "value": 39057808
+    },
+    "buffer.readstring": {
+      "kind": "rva",
+      "value": 39046864
+    },
+    "buffer.writestring": {
+      "kind": "rva",
+      "value": 39049808
+    },
+    "buffer.len": {
+      "kind": "rva",
+      "value": 39050480
+    },
+    "buffer.copy": {
+      "kind": "rva",
+      "value": 39050656
+    },
+    "buffer.fill": {
+      "kind": "rva",
+      "value": 39051408
+    },
+    "buffer.readbits": {
+      "kind": "rva",
+      "value": 39052000
+    },
+    "buffer.writebits": {
+      "kind": "rva",
+      "value": 39052576
+    },
+    "os.clock": {
+      "kind": "rva",
+      "value": 38930384
+    },
+    "os.date": {
+      "kind": "rva",
+      "value": 38940272
+    },
+    "os.difftime": {
+      "kind": "rva",
+      "value": 38942592
+    },
+    "os.time": {
+      "kind": "rva",
+      "value": 38942064
+    },
+    "string.byte": {
+      "kind": "rva",
+      "value": 38951264
+    },
+    "string.find": {
+      "kind": "rva",
+      "value": 38961552
+    },
+    "string.format": {
+      "kind": "rva",
+      "value": 38971776
+    },
+    "string.gmatch": {
+      "kind": "rva",
+      "value": 38962560
+    },
+    "string.gsub": {
+      "kind": "rva",
+      "value": 38969264
+    },
+    "string.len": {
+      "kind": "rva",
+      "value": 38943024
+    },
+    "string.lower": {
+      "kind": "rva",
+      "value": 38948224
+    },
+    "string.match": {
+      "kind": "rva",
+      "value": 38961568
+    },
+    "string.rep": {
+      "kind": "rva",
+      "value": 38948896
+    },
+    "string.reverse": {
+      "kind": "rva",
+      "value": 38947888
+    },
+    "string.sub": {
+      "kind": "rva",
+      "value": 38943200
+    },
+    "string.upper": {
+      "kind": "rva",
+      "value": 38948560
+    },
+    "string.split": {
+      "kind": "rva",
+      "value": 38973200
+    },
+    "string.pack": {
+      "kind": "rva",
+      "value": 38987136
+    },
+    "string.packsize": {
+      "kind": "rva",
+      "value": 38989536
+    },
+    "string.unpack": {
+      "kind": "rva",
+      "value": 38990416
+    },
+    "vector.create": {
+      "kind": "rva",
+      "value": 39004800
+    },
+    "vector.magnitude": {
+      "kind": "rva",
+      "value": 39005232
+    },
+    "vector.normalize": {
+      "kind": "rva",
+      "value": 39005472
+    },
+    "vector.cross": {
+      "kind": "rva",
+      "value": 39005696
+    },
+    "vector.dot": {
+      "kind": "rva",
+      "value": 39005904
+    },
+    "vector.angle": {
+      "kind": "rva",
+      "value": 39006160
+    },
+    "vector.floor": {
+      "kind": "rva",
+      "value": 39006816
+    },
+    "vector.ceil": {
+      "kind": "rva",
+      "value": 39006976
+    },
+    "vector.abs": {
+      "kind": "rva",
+      "value": 39007136
+    },
+    "vector.sign": {
+      "kind": "rva",
+      "value": 39007248
+    },
+    "vector.clamp": {
+      "kind": "rva",
+      "value": 39007440
+    },
+    "vector.max": {
+      "kind": "rva",
+      "value": 39008096
+    },
+    "vector.min": {
+      "kind": "rva",
+      "value": 39007808
+    },
+    "vector.lerp": {
+      "kind": "rva",
+      "value": 39008784
+    },
+    "debug.info": {
+      "kind": "rva",
+      "value": 39059520
+    },
+    "debug.traceback": {
+      "kind": "rva",
+      "value": 39068192
+    },
+    "OpcodeLookupTable": {
+      "kind": "rva",
+      "value": 125741664
+    },
+    "OpcodeDecodeTable": {
+      "kind": "rva",
+      "value": 125755360
+    },
+    "FLogHookPtr": {
+      "kind": "rva",
+      "value": 145784328
+    },
+    "CrashPadPtr": {
+      "kind": "rva",
+      "value": 145258704
+    },
+    "CrashPtr": {
+      "kind": "rva",
+      "value": 145784008
+    },
+    "RobloxLogCrash": {
+      "kind": "rva",
+      "value": 83563152
+    },
+    "ConnectionDisconnect": {
+      "kind": "rva",
+      "value": 33392624
+    },
+    "ReflectionType.Void": 0,
+    "ReflectionType.Bool": 1,
+    "ReflectionType.Int": 2,
+    "ReflectionType.Int64": 3,
+    "ReflectionType.Float": 4,
+    "ReflectionType.Double": 5,
+    "ReflectionType.String": 6,
+    "ReflectionType.ProtectedString": 7,
+    "ReflectionType.Instance": 8,
+    "ReflectionType.Instances": 9,
+    "ReflectionType.Ray": 10,
+    "ReflectionType.Vector2": 11,
+    "ReflectionType.Vector3": 12,
+    "ReflectionType.Vector2Int16": 13,
+    "ReflectionType.Vector3Int16": 14,
+    "ReflectionType.Rect2d": 15,
+    "ReflectionType.CoordinateFrame": 16,
+    "ReflectionType.Color3": 17,
+    "ReflectionType.Color3uint8": 18,
+    "ReflectionType.UDim": 19,
+    "ReflectionType.UDim2": 20,
+    "ReflectionType.Faces": 21,
+    "ReflectionType.Axes": 22,
+    "ReflectionType.Region3": 23,
+    "ReflectionType.Region3Int16": 24,
+    "ReflectionType.CellId": 25,
+    "ReflectionType.GuidData": 26,
+    "ReflectionType.PhysicalProperties": 27,
+    "ReflectionType.BrickColor": 28,
+    "ReflectionType.SystemAddress": 29,
+    "ReflectionType.BinaryString": 30,
+    "ReflectionType.Surface": 31,
+    "ReflectionType.CollectionHandle": 32,
+    "ReflectionType.Enum": 33,
+    "ReflectionType.Property": 34,
+    "ReflectionType.Tuple": 35,
+    "ReflectionType.ValueArray": 36,
+    "ReflectionType.ValueTable": 37,
+    "ReflectionType.ValueMap": 38,
+    "ReflectionType.Variant": 39,
+    "ReflectionType.GenericFunction": 40,
+    "ReflectionType.WeakFunctionRef": 41,
+    "ReflectionType.ColorSequence": 42,
+    "ReflectionType.ColorSequenceKeypoint": 43,
+    "ReflectionType.NumberRange": 44,
+    "ReflectionType.NumberSequence": 45,
+    "ReflectionType.NumberSequenceKeypoint": 46,
+    "ReflectionType.InputObject": 47,
+    "ReflectionType.Connection": 48,
+    "ReflectionType.ContentId": 49,
+    "ReflectionType.DescribedBase": 50,
+    "ReflectionType.RefType": 51,
+    "ReflectionType.QFont": 52,
+    "ReflectionType.QDir": 53,
+    "ReflectionType.EventInstance": 54,
+    "ReflectionType.TweenInfo": 55,
+    "ReflectionType.DockWidgetPluginGuiInfo": 56,
+    "ReflectionType.PluginDrag": 57,
+    "ReflectionType.Random": 58,
+    "ReflectionType.PathWaypoint": 59,
+    "ReflectionType.FloatCurveKey": 60,
+    "ReflectionType.RotationCurveKey": 61,
+    "ReflectionType.ValueCurveKey": 62,
+    "ReflectionType.SharedString": 63,
+    "ReflectionType.DateTime": 64,
+    "ReflectionType.RaycastParams": 65,
+    "ReflectionType.RaycastResult": 66,
+    "ReflectionType.OverlapParams": 67,
+    "ReflectionType.LazyTable": 68,
+    "ReflectionType.DebugTable": 69,
+    "ReflectionType.CatalogSearchParams": 70,
+    "ReflectionType.OptionalCoordinateFrame": 71,
+    "ReflectionType.CSGPropertyData": 72,
+    "ReflectionType.UniqueId": 73,
+    "ReflectionType.Font": 74,
+    "ReflectionType.SharedTable": 75,
+    "ReflectionType.SharedTableIterator": 76,
+    "ReflectionType.AnimationMask": 77,
+    "ReflectionType.AnimationPose": 78,
+    "ReflectionType.ClipEvaluator": 79,
+    "ReflectionType.OpenCloudModel": 80,
+    "ReflectionType.InstanceRef": 81,
+    "ReflectionType.SecurityCapabilities": 82,
+    "ReflectionType.ArticulatedJoint": 83,
+    "ReflectionType.AnimationContext": 84,
+    "ReflectionType.Secret": 85,
+    "ReflectionType.Buffer": 86,
+    "ReflectionType.Path2DControlPoint": 87,
+    "ReflectionType.ReplicationPV": 88,
+    "ReflectionType.FacsReplicationData": 89,
+    "ReflectionType.AnimationMaskModifier": 90,
+    "ReflectionType.Content": 91,
+    "ReflectionType.NetAssetHandle": 92,
+    "ReflectionType.NetAssetRef": 93,
+    "ReflectionType.Object": 94,
+    "ReflectionType.AdReward": 95,
+    "ReflectionType.AssetContentMap": 96,
+    "ReflectionType.SlimReplicationData": 97,
+    "ReflectionType.User": 98,
+    "ReflectionType.WebViewParams": 99,
+    "ReflectionType.AnimTrackPlayState": 100,
+    "ReflectionType.AnimTrackMetadata": 101,
+    "ReflectionType.AnimTrackWeight": 102,
+    "ReflectionType.ScopedInstanceIdentity": 103,
+    "ReflectionType.ReplicatingVectorView": 104,
+    "ReflectionType.Max": 105
+  }
+}

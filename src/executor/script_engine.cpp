@@ -1,0 +1,135 @@
+#include "unitedone/executor/script_engine.hpp"
+
+namespace unitedone::executor {
+
+InProcessVmBackend::InProcessVmBackend(LuauVm vm, void* globalStateOverride)
+    : vm_(std::move(vm)), globalStateOverride_(globalStateOverride) {}
+
+bool InProcessVmBackend::available(std::string& reason) const {
+  if (!vm_.valid()) {
+    reason = "no game attached";
+    return false;
+  }
+  if (!vm_.isInProcess()) {
+    reason = "in-process Luau backend requires UnitedOne to be loaded inside the Roblox process";
+    return false;
+  }
+  std::string missing;
+  const auto need = [&](void* pointer, const char* name) {
+    if (pointer) return;
+    if (!missing.empty()) missing += ", ";
+    missing += name;
+  };
+  need(reinterpret_cast<void*>(vm_.api().newthread), "lua_newthread");
+  need(reinterpret_cast<void*>(vm_.api().load), "luau_load");
+  if (!vm_.api().pcall && !vm_.api().resume) {
+    need(nullptr, "lua_pcall (or lua_resume)");
+  }
+  need(reinterpret_cast<void*>(vm_.api().tolstring), "luaL_tolstring");
+  if (!missing.empty()) {
+    reason = "missing Luau entry points: " + missing +
+             " (add them to the runtime offset set, e.g. \"Luau.lua_newthread\": "
+             "{ \"kind\": \"rva\", \"value\": ... })";
+    return false;
+  }
+  const auto invalid = vm_.invalidEntryPoints();
+  if (!invalid.empty()) {
+    reason = "Luau entry points do not point into executable memory:";
+    for (const std::string& name : invalid) reason += " " + name;
+    reason += " (the offset set does not match this binary)";
+    return false;
+  }
+  reason.clear();
+  return true;
+}
+
+void* InProcessVmBackend::globalState() {
+  if (globalStateOverride_) return globalStateOverride_;
+  auto state = vm_.globalState();
+  return state ? *state : nullptr;
+}
+
+void* InProcessVmBackend::newThread(void* globalState) {
+  if (!globalState || !vm_.api().newthread) return nullptr;
+  return vm_.api().newthread(static_cast<LuauVm::State*>(globalState));
+}
+
+int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::string_view source) {
+  if (!thread || !vm_.api().load) return 3;
+  const std::string name(chunkName);
+  return vm_.api().load(static_cast<LuauVm::State*>(thread), name.c_str(), source.data(),
+                        source.size(), 0);
+}
+
+int InProcessVmBackend::resume(void* thread, void* from, int argCount) {
+  if (!thread) return 2;
+  // Prefer lua_pcall (the loaded closure sits on top of the thread stack);
+  // fall back to lua_resume when a build only provides that entry point.
+  if (vm_.api().pcall) {
+    return vm_.api().pcall(static_cast<LuauVm::State*>(thread), argCount, 0, 0);
+  }
+  if (!vm_.api().resume) return 2;
+  return vm_.api().resume(static_cast<LuauVm::State*>(thread),
+                          static_cast<LuauVm::State*>(from), argCount);
+}
+
+std::string InProcessVmBackend::lastError(void* thread) {
+  if (!thread || !vm_.api().tolstring) return {};
+  const char* message =
+      vm_.api().tolstring(static_cast<LuauVm::State*>(thread), -1, nullptr);
+  return message ? std::string(message) : std::string();
+}
+
+ScriptEngine::ScriptEngine(std::unique_ptr<VmBackend> backend) : backend_(std::move(backend)) {}
+
+Result<ExecutionResult> ScriptEngine::executeBytecode(std::string_view bytecode,
+                                                      std::string_view chunkName) {
+  return execute(bytecode, chunkName);
+}
+
+Result<ExecutionResult> ScriptEngine::execute(std::string_view source,
+                                              std::string_view chunkName) {
+  ExecutionResult result;
+  result.chunkName = std::string(chunkName);
+  if (!backend_) {
+    return Result<ExecutionResult>::failure(kUnsupported, "no VM backend configured");
+  }
+  std::string reason;
+  if (!backend_->available(reason)) {
+    return Result<ExecutionResult>::failure(kUnsupported,
+                                            reason.empty() ? "VM backend unavailable" : reason);
+  }
+  void* global = backend_->globalState();
+  if (!global) {
+    return Result<ExecutionResult>::failure(
+        kExecutionError,
+        "global Lua state is not available; add \"ScriptContext.GlobalState\" (field offset) "
+        "to the runtime offset set");
+  }
+  void* thread = backend_->newThread(global);
+  if (!thread) {
+    return Result<ExecutionResult>::failure(kExecutionError, "lua_newthread failed");
+  }
+  const int loadStatus = backend_->load(thread, chunkName, source);
+  if (loadStatus != 0) {
+    result.status = loadStatus;
+    result.success = false;
+    result.message = backend_->lastError(thread);
+    return result;
+  }
+  const int status = backend_->resume(thread, nullptr, 0);
+  result.status = status;
+  if (status == 0) {
+    result.success = true;
+  } else if (status == 1) {
+    result.success = true;
+    result.yielded = true;
+    result.message = "script yielded";
+  } else {
+    result.success = false;
+    result.message = backend_->lastError(thread);
+  }
+  return result;
+}
+
+}  // namespace unitedone::executor

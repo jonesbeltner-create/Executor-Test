@@ -1,0 +1,128 @@
+{
+  "schema": "unitedone.offsets/1",
+  "platform": "ios",
+  "module": "RobloxLib",
+  "hyperion_module": "RobloxLib",
+  "channel": "REPLACE_WITH_ROBLOX_CHANNEL",
+  "hash": "REPLACE_WITH_DUMP_HASH",
+  "entries": {
+    "DataModel.Children": 0,
+    "DataModel.FakeDataModelToDataModel": 0,
+    "DataModel.GameLoaded": 0,
+    "DataModel.PlaceId": 0,
+    "DataModel.ScriptContext": 0,
+    "FakeDataModel.RealDataModel": 0,
+    "FakeDataModel.Pointer": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Instance.Name": 0,
+    "Instance.NameString": 0,
+    "Instance.Parent": 0,
+    "Instance.ClassDescriptor": 0,
+    "TaskScheduler.Pointer": {
+      "kind": "rva",
+      "value": 0
+    },
+    "TaskScheduler.JobStart": 0,
+    "TaskScheduler.JobEnd": 0,
+    "TaskScheduler.JobName": 0,
+    "TaskScheduler.JobTypeName": 0,
+    "TaskScheduler.TargetFps": {
+      "kind": "rva",
+      "value": 0
+    },
+    "FFlags.GetFFlag": {
+      "kind": "rva",
+      "value": 0
+    },
+    "FFlags.SetFFlag": {
+      "kind": "rva",
+      "value": 0
+    },
+    "FFlags.Registry": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.luau_load": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.lua_resume": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.luaL_tolstring": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.lua_newthread": {
+      "kind": "rva",
+      "value": 0
+    },
+    "ScriptContext.GlobalState": {
+      "kind": "offset",
+      "value": 0
+    },
+    "ClassDescriptor.Name": {
+      "kind": "offset",
+      "value": 0
+    },
+    "ClassDescriptor.SuperClass": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Luau.lua_pcall": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.luaD_resume": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.luaF_newCclosure": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.luaS_newlstr": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.luaD_reallocCI": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.luaE_newthread": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.luaM_newgco": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.luaM_new": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.userthread_callback": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.opcode_wire_to_internal": {
+      "kind": "rva",
+      "value": 0
+    },
+    "Luau.opcode_internal_to_standard": {
+      "kind": "rva",
+      "value": 0
+    },
+    "OpcodeLookupTable": {
+      "kind": "rva",
+      "value": 0
+    },
+    "OpcodeDecodeTable": {
+      "kind": "rva",
+      "value": 0
+    }
+  }
+}

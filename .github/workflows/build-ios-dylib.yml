@@ -1,0 +1,64 @@
+name: build-ios-dylib
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "include/**"
+      - "src/**"
+      - "ios/**"
+      - "CMakeLists.txt"
+      - "docs/IOS_TESTING.md"
+      - "data/unitedone_offsets_ios.json"
+      - ".github/workflows/build-ios-dylib.yml"
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (arm64 iOS)
+        run: >
+          cmake -B build-ios -G Xcode
+          -DCMAKE_SYSTEM_NAME=iOS
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          -DUNITEDONE_BUILD_TESTS=OFF
+          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO
+
+      - name: Build libUnitedOne.dylib
+        run: cmake --build build-ios --config Release
+
+      - name: Verify architecture
+        run: file build-ios/Release-iphoneos/libUnitedOne.dylib
+
+      - name: Upload libUnitedOne.dylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: libUnitedOne.dylib
+          path: build-ios/Release-iphoneos/libUnitedOne.dylib
+          if-no-files-found: error
+
+      - name: Assemble tester bundle (dylib + guide)
+        run: |
+          mkdir -p dist/unitedone-ios-tester
+          cp build-ios/Release-iphoneos/libUnitedOne.dylib dist/unitedone-ios-tester/
+          cp docs/IOS_TESTING.md dist/unitedone-ios-tester/
+          if [ -f data/unitedone_offsets_ios.json ]; then
+            cp data/unitedone_offsets_ios.json dist/unitedone-ios-tester/
+          fi
+          echo "UnitedOne iOS tester bundle" > dist/unitedone-ios-tester/VERSION.txt
+          echo "Built: $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> dist/unitedone-ios-tester/VERSION.txt
+          echo "Commit: $GITHUB_SHA" >> dist/unitedone-ios-tester/VERSION.txt
+          if [ ! -f data/unitedone_offsets_ios.json ]; then
+            echo "Add unitedone_offsets_ios.json (from an iOS dump of the target Roblox build) before sharing." >> dist/unitedone-ios-tester/VERSION.txt
+          fi
+          ls -la dist/unitedone-ios-tester
+
+      - name: Upload tester bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: unitedone-ios-tester-bundle
+          path: dist/unitedone-ios-tester/
