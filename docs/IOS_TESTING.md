@@ -11,11 +11,29 @@ word, every file, and every tap. Follow it top to bottom.
 
 ## Testers — get `libUnitedOne.dylib` (no Mac needed)
 
-You have two ways. **Way 1** is fastest when a build already exists.
-**Way 2** makes the dylib yourself in about **7 minutes**, for free, in your
-browser — no Mac, no Xcode, no terminal.
+**Fastest — direct download from Releases** (no GitHub account, no build,
+works in Safari on the iPhone):
 
-### Way 1 — Download the ready dylib (1 minute)
+1. Open **https://github.com/jonesbeltner-create/Executor-Test/releases/latest**
+2. Under **Assets** tap:
+   - **`unitedone-ios-tester-bundle.zip`** — the full tester pack:
+     `libUnitedOne.dylib` + `IOS_TESTING.md` + `VERSION.txt`
+   - **`libUnitedOne.dylib`** — only the dylib
+3. Unzip (iPhone: Files app → tap the zip). Inside is **`libUnitedOne.dylib`** —
+   the file you inject in Part 2.
+
+If the download does not work for you, there are three more ways:
+
+- **Way 1** — download the build artifact from GitHub Actions (needs a free
+  GitHub login).
+- **Way 2** — make the dylib yourself on GitHub (fork → Actions →
+  **build-ios-dylib** → Run workflow → wait ~7 minutes → download artifact).
+- **Way 3** — make the dylib yourself on your Windows/Linux PC with WSL
+  (about **1 minute**, no Mac, no GitHub account):
+  `wsl bash tools/ios_cross/build_ios_dylib_wsl.sh` → `dist/libUnitedOne.dylib`
+  (see `tools/ios_cross/README.md`).
+
+### Way 1 — Download the build artifact from GitHub Actions (1 minute)
 
 1. Open **https://github.com/jonesbeltner-create/Executor-Test/actions**
    in any browser (iPhone Safari works). Sign in with a free GitHub account
@@ -60,6 +78,21 @@ Anyone with a free GitHub account can build the dylib from the source:
    `data/unitedone_offsets_ios.json` (see Part 1.2) and run the workflow
    again — the bundle will include them automatically.
 
+### Way 3 — Make the dylib on your own PC with WSL (~1 minute, no Mac)
+
+If you have Windows with WSL (Ubuntu/Debian) or a Linux PC:
+
+```bash
+wsl bash tools/ios_cross/build_ios_dylib_wsl.sh
+# -> dist/libUnitedOne.dylib
+```
+
+The script downloads `clang-18`, `ld64.lld` and the theos iPhoneOS 16.5 SDK
+into `~/.cache/unitedone-ios` automatically (no `sudo` needed), compiles all
+sources including the Objective-C++ bootstrap, and links
+`dist/libUnitedOne.dylib` (Mach-O 64-bit arm64, iOS 15.0+). It takes about
+30–60 seconds after the first download. Details: `tools/ios_cross/README.md`.
+
 ---
 
 ## Builder — one-time repo setup, then build the dylib in 5 clicks (no Mac)
@@ -79,6 +112,12 @@ generic `ios.yml` starter workflow and the misplaced files in
 whole project folder and keep only `.github/workflows/build-ios-dylib.yml`.
 
 ### Build and publish the dylib (5 clicks)
+
+> A ready dylib is already published at
+> **https://github.com/jonesbeltner-create/Executor-Test/releases/latest**
+> (`unitedone-ios-tester-bundle.zip` + `libUnitedOne.dylib`). Use this
+> section only to rebuild after changing the code, or use
+> `tools/ios_cross/build_ios_dylib_wsl.sh` locally.
 
 1. Open the repository → **Actions** tab.
 2. In the left sidebar click **build-ios-dylib**.

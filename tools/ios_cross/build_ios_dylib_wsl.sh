@@ -20,7 +20,7 @@ REPO="$PWD"
 CACHE="${U1_IOS_CACHE:-$HOME/.cache/unitedone-ios}"
 SDK_VERSION="16.5"
 SDK_URL="https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS${SDK_VERSION}.sdk.tar.xz"
-DEBS=(clang-18 lld-18 libclang-cpp18 libllvm18 libclang-common-18-dev libzstd1 libedit2 libxml2 libffi8 libncursesw6 libtinfo6)
+DEBS=(clang-18 lld-18 libclang-cpp18 libllvm18 libclang-common-18-dev libzstd1 libedit2 libxml2 libffi8 libncursesw6 libtinfo6 llvm-18)
 
 if [ "${1:-}" = "--clean" ]; then
   rm -rf "$CACHE/obj" "$REPO/dist/libUnitedOne.dylib"
