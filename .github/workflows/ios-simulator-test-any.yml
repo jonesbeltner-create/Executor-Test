@@ -1,0 +1,64 @@
+name: ios-simulator-test-any
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/ios-simulator-test-any.yml"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Runner probe
+        run: |
+          echo "ubuntu runner started at $(date -u +%H:%M:%S)"
+
+  simtest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Download simulator test app
+        run: |
+          set -euo pipefail
+          curl -sSL -o app.zip https://github.com/jonesbeltner-create/Executor-Test/releases/download/ios-simtest-v1/UnitedOneSimTest.app.zip
+          unzip -q app.zip
+          ls -la UnitedOneSimTest.app
+
+      - name: Boot simulator, install and launch test app
+        run: |
+          set -uo pipefail
+          echo "xcodebuild: $(xcodebuild -version | tr '\n' ' ')"
+          xcrun simctl list runtimes || true
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone (15|16|17)" | head -1 | grep -oE "[0-9A-F-]{36}" || true)
+          if [ -z "$UDID" ]; then
+            UDID=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | grep -oE "[0-9A-F-]{36}" || true)
+          fi
+          echo "simulator device: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b || true
+          xcrun simctl install "$UDID" UnitedOneSimTest.app
+          echo "install rc=$?"
+          xcrun simctl launch "$UDID" com.unitedone.simtest
+          echo "launch rc=$?"
+          sleep 2
+          xcrun simctl io "$UDID" screenshot sim-2s.png || true
+          sleep 8
+          xcrun simctl io "$UDID" screenshot sim-result.png || true
+          echo "=== app log:"
+          xcrun simctl spawn "$UDID" log show --last 40s --predicate 'process == "UnitedOneSimTest"' 2>/dev/null | tail -60 || true
+          echo "=== crash reports:"
+          ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | tail -5 || true
+
+      - name: Upload simulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-test-screenshots-${{ matrix.os }}
+          path: |
+            sim-2s.png
+            sim-result.png
+          if-no-files-found: warn
