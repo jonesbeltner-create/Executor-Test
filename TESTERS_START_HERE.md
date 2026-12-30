@@ -1,7 +1,6 @@
 # UnitedOne iOS test — message to copy-paste to testers
 
-Copy everything in the box below into Discord (or your group chat). It is the
-whole thing testers need right now.
+Copy the box below into Discord (or your group chat).
 
 ```text
 UnitedOne iOS test — 3 steps (about 5 minutes)
@@ -17,15 +16,29 @@ UnitedOne iOS test — 3 steps (about 5 minutes)
    "libUnitedOne.dylib" for the next step.
 
 2) PUT THE DYLIB INSIDE ROBLOX
-   Easiest on the phone: ESign or Feather
-   - Import your decrypted Roblox IPA (the one that matches your Roblox version)
-   - Tap the IPA -> Sign -> turn on "Inject dylib" -> pick libUnitedOne.dylib
-   - Sign + Install with your certificate
-   - Settings -> General -> VPN & Device Management -> Trust your certificate
-   - iOS 16+: Settings -> Privacy & Security -> Developer Mode -> ON -> restart
+   You do NOT tap or install libUnitedOne.dylib. You inject it into Roblox.
+   Pick ONE of these:
 
-   On a PC instead: Sideloadly -> drag the Roblox IPA -> Advanced -> Add dylib
-   -> choose libUnitedOne.dylib -> Start.
+   A) TROLLSTORE (no certificate needed)
+      - Install TrollFools from TrollStore (it is a TrollStore app)
+      - Open TrollFools -> tap Roblox -> tap "+" -> choose libUnitedOne.dylib
+      - Done. Open Roblox.
+
+   B) ESIGN / FEATHER (asks for a certificate — that is normal)
+      - You need a signing certificate in the app (a .p12 + profile, or your
+        Apple ID if the app offers Apple ID sign-in)
+      - Import your decrypted Roblox IPA
+      - Tap the IPA -> Sign -> turn on "Inject dylib" -> choose libUnitedOne.dylib
+      - Sign + Install -> Settings -> General -> VPN & Device Management -> Trust
+      - iOS 16+: Settings -> Privacy & Security -> Developer Mode -> ON -> restart
+
+   C) SIDELOADLY ON A PC (no certificate, uses your free Apple ID)
+      - Drag the Roblox IPA into Sideloadly
+      - Advanced -> Add dylib -> choose libUnitedOne.dylib
+      - Enter your Apple ID -> Start
+
+   You do not need Filza at all. If you are staring at a file list with
+   libUnitedOne.dylib and the Roblox IPA, you are at step 2 — pick A, B or C.
 
 3) TEST IT
    - Open Roblox with an ALT account (never your main), join any game
@@ -37,7 +50,7 @@ UnitedOne iOS test — 3 steps (about 5 minutes)
 WHAT TO SEND BACK (even if it worked):
    - iPhone model + iOS version (Settings -> General -> About)
    - Roblox version you installed
-   - Which app you used (ESign / Feather / Sideloadly / TrollStore)
+   - Which method you used (TrollFools / ESign / Feather / Sideloadly)
    - Screenshot of the Safari page (or the exact error)
 
 NOTE: The "Attach" button will show an error for now — that is expected.
@@ -45,15 +58,20 @@ The offsets for this Roblox version are not ready yet. Today we only need to
 know that the console page opens on your phone. Don't use your main account.
 ```
 
-## Why the Files app shows "Error" on the 3 files
+## Stuck on a page? Quick answers
 
-That screenshot is **normal**, not a broken download:
-
-- iOS has no app that can open a `.dylib` or a `.md` file, so tapping them in
-  Files shows "Error". Testers should **never** tap those files — they only
-  need `libUnitedOne.dylib` to be picked inside ESign/Feather/Sideloadly.
-- The cloud icon with "Error" means iCloud Drive could not sync them. Saving
-  the zip to **On My iPhone** instead of iCloud Drive avoids that.
+- **"Files / Filza shows libUnitedOne.dylib and Roblox.ipa — now what?"**
+  You are at step 2. The dylib is not an app; tapping it does nothing.
+  Use TrollFools (TrollStore), ESign/Feather (needs a certificate), or
+  Sideloadly on a PC.
+- **"It asks for a certificate"** — normal for ESign/Feather. Use a
+  certificate (`.p12` + profile) or Apple ID there, or use TrollFools
+  (TrollStore) / Sideloadly (free Apple ID) which need no certificate file.
+- **Files app shows "Error" on the 3 files** — normal. iOS can't open
+  `.dylib` / `.md`. Don't tap them.
+- **Safari cannot open `127.0.0.1:38470`** — the dylib wasn't injected (you
+  opened the unpatched Roblox), or you didn't wait 10 seconds after joining
+  a game. Re-do step 2.
 
 ## What testers can and cannot do today
 
@@ -61,8 +79,8 @@ That screenshot is **normal**, not a broken download:
 |---|---|
 | Console page opens in Safari (`http://127.0.0.1:38470/`) | Yes |
 | Load an offset JSON in the console | Yes |
-| **Attach** | Not yet — needs an iOS offset set for the exact Roblox build (not dumped yet) |
+| **Attach** | Not yet — needs an iOS offset set for the exact Roblox build |
 | **Execute** | Not yet — needs the iOS bytecode pipeline |
 
-So the only goal of this tester round is: **patched Roblox launches, and the
-console page opens in Safari.** Everything else comes in the next round.
+The only goal of this tester round is: **patched Roblox launches, and the
+console page opens in Safari.**
