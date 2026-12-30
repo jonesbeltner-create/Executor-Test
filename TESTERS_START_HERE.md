@@ -7,8 +7,11 @@ whole thing testers need right now.
 UnitedOne iOS test — 3 steps (about 5 minutes)
 
 1) DOWNLOAD
-   Open: https://github.com/jonesbeltner-create/Executor-Test/releases/latest
-   Tap "unitedone-ios-tester-bundle.zip" -> Save to Files -> On My iPhone.
+   Page: https://github.com/jonesbeltner-create/Executor-Test/releases/latest
+   Full pack (zip): https://github.com/jonesbeltner-create/Executor-Test/releases/download/ios-dylib-v0.1.0/unitedone-ios-tester-bundle.zip
+   Dylib only:      https://github.com/jonesbeltner-create/Executor-Test/releases/download/ios-dylib-v0.1.0/libUnitedOne.dylib
+
+   Open the zip link on your iPhone -> "Download" -> Save to Files -> On My iPhone.
    Tap the zip once to unzip it. You will see 3 files. Do NOT tap them —
    iPhone can't open .dylib or .md, that's normal. You only need
    "libUnitedOne.dylib" for the next step.
