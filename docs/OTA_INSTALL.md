@@ -1,0 +1,150 @@
+# OTA install of the patched IPA (QR code, no cable)
+
+This is the cable-free pipeline for putting a patched IPA onto an iPhone over
+the air (`itms-services://`), using only free tools on Windows/WSL:
+
+```
+tools/ios_cross/build_ios_dylib_wsl.sh        # 1. arm64 iOS dylib   -> dist/libUnitedOne.dylib
+tools/ios_device_test/build_device_test_wsl.sh # 2. device test app  -> dist/test_app.ipa
+tools/patch_ipa.py                             # 3. inject dylib     -> dist/patched.ipa (unsigned)
+tools/ota/sign_ipa.sh                          # 4. zsign with .p12 + .mobileprovision -> dist/patched_signed.ipa
+tools/ota/ota_install.py                       # 5. manifest.plist + HTTPS host + QR code
+```
+
+Everything runs in WSL/Linux without a Mac. zsign (v1.1.3 linux-x86_64) and
+LIEF are installed in `~/.cache/unitedone-ios/zsign/` and the WSL Python
+environment respectively.
+
+## 1. Dylib
+
+```bash
+wsl bash tools/ios_cross/build_ios_dylib_wsl.sh
+```
+
+Output: `dist/libUnitedOne.dylib` (Mach-O arm64, iOS 15.0+, LC_BUILD_VERSION
+platform 2, 55 exported `u1_*` symbols, `__mod_init_func` constructor that
+starts the console on `127.0.0.1:38470` three seconds after load).
+
+## 2. Device test app
+
+```bash
+wsl bash tools/ios_device_test/build_device_test_wsl.sh
+```
+
+Output: `dist/test_app.ipa` (9.7 KB). The app (`com.unitedone.devicetest`)
+does **not** link the dylib: it is the injection target. On launch it checks
+`dlsym(RTLD_DEFAULT, "u1_api_version")`, calls `u1_api_version()` /
+`u1_create()` / `u1_offset_count()`, then polls `http://127.0.0.1:38470/status`
+and `/` and prints `RESULT: dylib loaded + console reachable on this iPhone`
+on screen and in `NSLog` (`U1TEST:` lines in the device console).
+
+## 3. Inject the dylib (`patch_ipa.py`)
+
+```bash
+wsl python3 tools/patch_ipa.py --ipa dist/test_app.ipa --dylib dist/libUnitedOne.dylib --out dist/patched.ipa
+```
+
+`patch_ipa.py` (LIEF):
+- unzips the IPA, finds `Payload/<App>.app`
+- copies the dylib to `<App>.app/Frameworks/libUnitedOne.dylib`
+- adds `LC_LOAD_DYLIB @executable_path/Frameworks/libUnitedOne.dylib` to the
+  main Mach-O (every slice) and strips its old code signature
+- removes `_CodeSignature/` and `embedded.mobileprovision`
+- optionally rewrites `CFBundleIdentifier` (`--bundle-id`),
+  `CFBundleShortVersionString` (`--bundle-version`), `CFBundleVersion`
+  (`--bundle-build`), `CFBundleDisplayName` (`--display-name`)
+- re-zips to `dist/patched.ipa` (unsigned, executable bits preserved)
+
+It also works on the decrypted Roblox IPA
+(`com.roblox.robloxmobile_v2.751.1608_und3fined.ipa`, 101 MB) if you want to
+patch Roblox itself instead of the test app; use `--bundle-id` when the
+provisioning profile is not a wildcard.
+
+## 4. Sign with zsign (`tools/ota/sign_ipa.sh`)
+
+Needs a `.p12` (certificate + private key) and a `.mobileprovision` profile
+that allows the bundle id and the iPhone's UDID:
+
+```bash
+wsl bash tools/ota/sign_ipa.sh /path/cert.p12 'p12-password' /path/profile.mobileprovision \
+     dist/patched.ipa dist/patched_signed.ipa
+```
+
+Optional env: `BUNDLE_ID=com.yourname.unitedone` (change bundle id while
+signing), `BUNDLE_NAME="UnitedOne"`. The script verifies the output IPA has
+`_CodeSignature/CodeResources` and `embedded.mobileprovision`.
+
+Without a certificate you can only make an ad-hoc signature for a quick check:
+
+```bash
+wsl ~/.cache/unitedone-ios/zsign/zsign -a -o dist/patched_adhoc.ipa dist/patched.ipa
+```
+
+Ad-hoc signed IPAs install only on jailbroken devices; a normal iPhone needs
+a real certificate/profile.
+
+## 5. OTA hosting + QR (`tools/ota/ota_install.py`)
+
+### GitHub Pages (recommended: stable HTTPS, PC can be off)
+
+```bash
+python tools/ota/ota_install.py --ipa dist/patched_signed.ipa --mode pages
+```
+
+Pushes `patched.ipa`, `manifest.plist`, `icon.png`, `index.html` to the
+`gh-pages` branch, enables GitHub Pages on the repo and prints the install
+link + QR code for:
+
+```
+itms-services://?action=download-manifest&url=https%3A%2F%2Fjonesbeltner-create.github.io%2FExecutor-Test%2Fmanifest.plist
+```
+
+Live URL: https://jonesbeltner-create.github.io/Executor-Test/manifest.plist
+(GitHub Pages limit: file < 100 MB, so the small test app fits; the 101 MB
+Roblox IPA does not - use tunnel mode for that.)
+
+### cloudflared quick tunnel (local server, any IPA size)
+
+```bash
+python tools/ota/ota_install.py --ipa dist/patched_signed.ipa --mode tunnel --port 8000
+```
+
+Starts a local HTTP server on `127.0.0.1:8000`, runs
+`cloudflared tunnel --url http://localhost:8000` (auto-downloads
+`cloudflared.exe` into `~/.cache/unitedone-ota/`), parses the
+`https://<random>.trycloudflare.com` URL, writes `manifest.plist` with the
+tunnel URLs and prints the QR code. Keep the window open while installing.
+
+### manifest.plist
+
+```xml
+<dict>
+  <key>items</key><array><dict>
+    <key>assets</key><array>
+      <dict><key>kind</key><string>software-package</string>
+            <key>url</key><string>https://.../patched.ipa</string></dict>
+      <dict><key>kind</key><string>display-image</string><key>needs-shine</key><false/>
+            <key>url</key><string>https://.../icon.png</string></dict>
+      <dict><key>kind</key><string>full-size-image</string><key>needs-shine</key><false/>
+            <key>url</key><string>https://.../icon.png</string></dict>
+    </array>
+    <key>metadata</key><dict>
+      <key>bundle-identifier</key><string>com.unitedone.devicetest</string>
+      <key>bundle-version</key><string>1.0</string>
+      <key>kind</key><string>software</string>
+      <key>title</key><string>UnitedOne Device Test</string>
+    </dict>
+  </dict></array>
+</dict>
+```
+
+The QR code encodes
+`itms-services://?action=download-manifest&url=<url-encoded manifest.plist URL>`.
+Scan it with the iPhone Camera app, tap Install, then open the app.
+
+## What the user still has to provide
+
+- `cert.p12` + its password, and `profile.mobileprovision` (a development or
+  distribution certificate whose provisioning profile includes the iPhone
+  UDID and the bundle id). Put them in `C:\Users\rayan\unitedone-signing\`
+  and the pipeline can be finished in one command.

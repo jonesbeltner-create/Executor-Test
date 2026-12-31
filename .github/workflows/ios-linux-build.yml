@@ -1,0 +1,47 @@
+name: ios-linux-build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "tools/ios_cross/**"
+      - "tools/ios_device_test/**"
+      - "tools/patch_ipa.py"
+      - "tools/ota/**"
+      - ".github/workflows/ios-linux-build.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build arm64 iOS dylib (Linux cross-compile, no Mac)
+        run: bash tools/ios_cross/build_ios_dylib_wsl.sh
+
+      - name: Build device test app IPA (arm64 iPhoneOS)
+        run: bash tools/ios_device_test/build_device_test_wsl.sh
+
+      - name: Install LIEF and inject dylib into test_app.ipa
+        run: |
+          python3 -m pip install --user lief
+          python3 tools/patch_ipa.py --ipa dist/test_app.ipa --dylib dist/libUnitedOne.dylib --out dist/patched.ipa
+
+      - name: Ad-hoc zsign check
+        run: |
+          mkdir -p "$HOME/.cache/unitedone-ios/zsign"
+          cd "$HOME/.cache/unitedone-ios/zsign"
+          curl -sSL -o zsign.tar.gz https://github.com/zhlynn/zsign/releases/download/v1.1.3/zsign-linux-x86_64.tar.gz
+          tar xzf zsign.tar.gz
+          chmod +x zsign
+          cd "$GITHUB_WORKSPACE"
+          "$HOME/.cache/unitedone-ios/zsign/zsign" -a -o dist/patched_adhoc.ipa dist/patched.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-linux-build
+          path: |
+            dist/libUnitedOne.dylib
+            dist/test_app.ipa
+            dist/patched.ipa
+            dist/patched_adhoc.ipa
