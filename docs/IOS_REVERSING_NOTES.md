@@ -184,7 +184,7 @@ cross-checked against live memory of the running app; values are RVAs in
 | `TaskScheduler.Pointer` | `rva 0x68c5920` | Global `TaskScheduler*` singleton (0x2c6be6c `operator new(0x208)` + ctor 0x2c6de64, `str x20,[x21,#0x920]` with x21 = 0x68c5000). |
 | `TaskScheduler.JobStart` / `JobEnd` | `0xd0` / `0xd8` | `TaskSchedulerImpl` keeps `std::vector<std::shared_ptr<Job>>` at +0xd0; push_back 0x2c6fcb4, iteration 0x2c6d3b0 (`ldp x21,x22,[x20,#0xd0]`, stride 0x10). |
 | `TaskScheduler.JobName` | `0x18` | `TaskScheduler::Job` constructor 0x2c70ef0 builds a libc++ string from the name argument at `[job+0x18]`; `Job::start` (0x2c7136c) logs it from `job+0x18`. |
-| `ScriptContext.GlobalStateXor` | `0x3e8` | `[sc+0x3e8]` holds the VM's `lua_State*` XOR-obfuscated with the low 32 bits of the field address: `stored_lo = lo32(L) ^ key`, `stored_hi = hi32(L) ^ key`, `key = low32(sc+0x3e8)`. Live (in-game): decodes to `0x1135040d0`, `tt == 9`, `global` at `L+0x90`. A second obfuscated `lua_State*` sits at `sc+0x708` (decoded `0x11352e0d0`, a separate VM); `0x3e8` is the game VM used for execution. Both fields are 0 on the home screen — the VM is created when a game is joined. |
+| `ScriptContext.GlobalStateXor` | `0x3e8` | `[sc+0x3e8]` holds the VM's `lua_State*` XOR-obfuscated with the low 32 bits of the field address: `stored_lo = lo32(L) ^ key`, `stored_hi = hi32(L) ^ key`, `key = low32(sc+0x3e8)`. Live (in-game): decodes to `0x1135040d0`, `tt == 9`, `global` at `L+0x90`. A second obfuscated `lua_State*` sits at `sc+0x708` (a separate VM, also `tt == 9`); `0x3e8` is the VM used for execution. Both fields are populated on the home screen (`LuaApp` VM) and in-game (game VM) — the field at `0x3e8` is replaced when a game is joined. |
 | `Luau.luau_load` | `rva 0x20dffbc` | Bytecode-only loader (`readFunction`/`loadProto` at 0x20e0e00, `checkHeader` 0x20e0afc accepts versions 3..14, type versions 1..3). |
 | `Luau.lua_newthread` | `rva 0x20bcbb8` | Coroutine `luaL_Reg` table entry `create`; allocates a 0x88-byte thread (`tt = 9`). |
 | `Luau.lua_resume` | `rva 0x20cc330` | 3-argument `lua_resume(L, from, nargs)`. No `lua_pcall` exists in this build. |
@@ -256,6 +256,13 @@ over USB, in a live experience (place `132335197074703`):
   - `print("unitedone live test")` → `ok: true` (globals of the game VM)
   - `error("unitedone_probe")` → `ok: false, error: "unitedone_probe"`
     (`luaL_tolstring` error path)
+- Re-verified on the rebuilt dylib (commit `9d19e5b`, DataModel name check
+  relaxed to any readable name) after a fresh `isidecli device install`:
+  `/diagnostics` passes every check except `fflags.registry` at the home
+  screen too (`luau.globalstate` at `0x116c980d0`, `datamodel.name 'LuaApp'`),
+  and `/execute-bytecode` runs `return 1 + 1`, a loop/table chunk, the
+  `error("unitedone_probe")` error path and the `/execute` bytecode route on
+  the home-screen `LuaApp` VM.
 - Execution currently runs from the console thread (no VM-thread dispatch
   yet); the VM was not corrupted across repeated runs, but scheduling through
   the game thread remains the next hardening step.
