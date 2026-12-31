@@ -473,6 +473,26 @@ Live verification on the installed build (pid 1011, iPhone19,3, iOS 27.2.1 24B15
 
 Host suite: 1127 checks, 0 failures.
 
+### HTTP — `request` / `http_request` via NSURLSession (verified live 2026-12-31)
+
+`LuauEnvironment` now installs 42 globals (`http_request` aliases `request`, `toclipboard` aliases `setclipboard` — the alias shares the same C closure through `lua_getfield` + `lua_setfield`, so `request == http_request`).
+
+- **`request(options)`**: `options` must be a table with a string `Url` (missing/non-string raises `request: Url must be a string`). `Method` is uppercased (default `GET`), `Body` is read as a byte string, `Headers` is iterated with `lua_next` (`key`/`value` strings only). The call is dispatched to `LuauEnvironment::Platform::httpRequest` (injected in `InProcessVmBackend::prepare` on Apple) and returns `{Success = status 2xx, StatusCode = status, Body = string, Headers = table}`; transport failures raise `request: <message>`; a missing platform handler raises `request: HTTP is not available on this platform`.
+- **iOS transport**: `u1_ios_http_request` in `ios/UnitedOne.mm` builds an `NSMutableURLRequest` (method, `
+`-separated `Name: Value` header lines, body bytes, timeout), runs `[[NSURLSession sharedSession] dataTaskWithRequest:completionHandler:]` and waits on a `dispatch_semaphore` (timeout + 5 s); response header names are lowercased, the body is copied into a `malloc`'d buffer (`u1_ios_http_free`). `script_engine.cpp` parses the returned `Name: Value
+...` header lines into `HttpResponse::headers`.
+- Blocking the VM thread for the duration of the request is the trade-off: scripts that wait on slow endpoints exceed the console's 2 s dispatch timeout (the HTTP call reports `timed out waiting for the game's script thread` while the script keeps running and completes afterwards).
+
+Live verification on the installed build (pid 1024, iPhone19,3, iOS 27.2.1 24B156, place `123974602339071`), 8/8 v4 checks:
+
+- `type(request), type(http_request), request == http_request` → `function,function,true`.
+- GET `https://example.com` → `Success=true, StatusCode=200`, body contains `Example Domain`, `Headers` is a table.
+- POST `https://postman-echo.com/post` with `Method="post"`, `Headers = {["X-U1-Test"]="yes", ["Content-Type"]="text/plain"}`, `Body="u1-body-payload"` → 200, echo contains the body and `x-u1-test`, response `Headers["content-type"]` is a string (lowercased name).
+- `https://postman-echo.com/status/404` → `Success=false, StatusCode=404`.
+- `https://127.0.0.1:1/` → raises, error contains `request:`; missing `Url` → raises with `Url`; non-table argument → raises with `table`.
+
+Host suite: 1172 checks, 0 failures.
+
 ### lua_State layout in 2.751.1608
 
 `sizeof(lua_State) = 0x88`; `+0x00` tt (9 = thread), `+0x18` top, `+0x20`

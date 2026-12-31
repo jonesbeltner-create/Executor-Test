@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1538,6 +1539,10 @@ struct FakeLuauVm {
   std::string checkString = "abc";
   std::vector<std::string> argStrings;
   std::vector<std::string> upvalueNames;
+  std::map<std::string, std::pair<int, std::string>> fields;
+  bool modelTables = false;
+  std::vector<std::pair<std::string, std::string>> headerPairs;
+  size_t nextIndex = 0;
   int checkInts[2] = {3, 4};
   const char* typeName = "number";
   int loadStatus = 0;
@@ -1639,6 +1644,13 @@ void fakeCheckType(LuauVm::State*, int index, int expected) {
 const char* fakeTypename(LuauVm::State*, int) { return g_fakeLuau.typeName; }
 int fakeType(LuauVm::State*, int index) {
   if (index < 0) {
+    if (g_fakeLuau.modelTables) {
+      if (g_fakeLuau.stack.empty()) return 0;
+      const int kind = g_fakeLuau.stack.back().kind;
+      if (kind == 0) return 5;
+      if (kind == 1) return 6;
+      return 0;
+    }
     // Negative indices only appear in the environment's library wrappers: the
     // fetched library table is a table, its members are functions.
     const std::string& key = g_fakeLuau.lastGetFieldKey;
@@ -1737,6 +1749,17 @@ void fakeGetField(LuauVm::State*, int index, const char* key) {
   ++g_fakeLuau.getFieldCalls;
   g_fakeLuau.lastGetFieldKey = key ? key : "";
   g_fakeLuau.ops.push_back("getfield:" + std::to_string(index) + ":" + g_fakeLuau.lastGetFieldKey);
+  if (!g_fakeLuau.modelTables) return;
+  const auto found = g_fakeLuau.fields.find(g_fakeLuau.lastGetFieldKey);
+  if (found == g_fakeLuau.fields.end()) {
+    g_fakeLuau.stack.push_back({2, "", -1});
+  } else if (found->second.first == 5) {
+    g_fakeLuau.stack.push_back({0, found->second.second, -1});
+  } else if (found->second.first == 6) {
+    g_fakeLuau.stack.push_back({1, "", -1});
+  } else {
+    g_fakeLuau.stack.push_back({2, "", -1});
+  }
 }
 int fakeSetFenv(LuauVm::State*, int index) {
   ++g_fakeLuau.setFenvCalls;
@@ -1747,6 +1770,11 @@ int fakeGetTop(LuauVm::State*) { return g_fakeLuau.getTopValue; }
 void fakeSetTop(LuauVm::State*, int index) {
   g_fakeLuau.setTopValue = index;
   g_fakeLuau.ops.push_back("settop:" + std::to_string(index));
+  if (!g_fakeLuau.modelTables) return;
+  const int size = static_cast<int>(g_fakeLuau.stack.size());
+  int newTop = index < 0 ? size + index + 1 : index;
+  if (newTop < 0) newTop = 0;
+  if (newTop < size) g_fakeLuau.stack.resize(static_cast<size_t>(newTop));
 }
 void fakeRemove(LuauVm::State*, int index) {
   g_fakeLuau.ops.push_back("remove:" + std::to_string(index));
@@ -1766,6 +1794,26 @@ void fakeCloneFunction(LuauVm::State*, int index) {
   ++g_fakeLuau.cloneFunctionCalls;
   g_fakeLuau.ops.push_back("clonefunction:" + std::to_string(index));
   g_fakeLuau.lastPushedPointer = &g_fakeClonedClosureObject;
+}
+const char* fakeToString(LuauVm::State*, int index, size_t* length) {
+  g_fakeLuau.ops.push_back("tostring:" + std::to_string(index));
+  const int size = static_cast<int>(g_fakeLuau.stack.size());
+  const int absolute = index < 0 ? size + index : index - 1;
+  if (absolute < 0 || absolute >= size) {
+    if (length) *length = 0;
+    return nullptr;
+  }
+  const std::string& text = g_fakeLuau.stack[static_cast<size_t>(absolute)].text;
+  if (length) *length = text.size();
+  return text.c_str();
+}
+int fakeNext(LuauVm::State*, int index) {
+  g_fakeLuau.ops.push_back("next:" + std::to_string(index));
+  if (g_fakeLuau.nextIndex >= g_fakeLuau.headerPairs.size()) return 0;
+  const auto& pair = g_fakeLuau.headerPairs[g_fakeLuau.nextIndex++];
+  g_fakeLuau.stack.push_back({0, pair.first, -1});
+  g_fakeLuau.stack.push_back({0, pair.second, -1});
+  return 1;
 }
 const char* fakeGetUpvalue(LuauVm::State*, int index, int n) {
   g_fakeLuau.ops.push_back("getupvalue:" + std::to_string(index) + ":" + std::to_string(n));
@@ -1830,6 +1878,8 @@ void testLuauEnvironment() {
   api.clonefunction = fakeCloneFunction;
   api.getupvalue = fakeGetUpvalue;
   api.setupvalue = fakeSetupValue;
+  api.tostring = fakeToString;
+  api.next = fakeNext;
 
   int fakeState = 0;
   executor::LuauEnvironment env(api);
@@ -1843,7 +1893,7 @@ void testLuauEnvironment() {
   const char* const* names = executor::LuauEnvironment::globalNames();
   size_t nameCount = 0;
   while (names[nameCount]) ++nameCount;
-  CHECK_EQ(nameCount, size_t(40));
+  CHECK_EQ(nameCount, size_t(42));
   CHECK_EQ(g_fakeLuau.globals.size(), nameCount);
   for (size_t i = 0; i < g_fakeLuau.globals.size() && i < nameCount; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
@@ -1854,12 +1904,15 @@ void testLuauEnvironment() {
     }
     return static_cast<size_t>(-1);
   };
-  // Every global is backed by a registered closure; the five coroutine/task
-  // library wrappers are registered while the environment table is built.
+  // Every global is backed by a registered closure or aliases one; the
+  // coroutine/task/debug wrappers are registered while the environment table
+  // is built.
   for (size_t i = 0; i < nameCount; ++i) {
+    const std::string name = names[i];
+    if (name == "toclipboard" || name == "http_request") continue;
     CHECK(registeredIndex(names[i]) != static_cast<size_t>(-1));
   }
-  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 8);
+  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 6);
   CHECK_EQ(g_fakeLuau.registered.size(), g_fakeLuau.functions.size());
   CHECK_EQ(g_fakeLuau.closurePointers.size(), g_fakeLuau.functions.size());
   // getgenv table: __index wired to the game globals, anchored in the globals;
@@ -2390,7 +2443,7 @@ void testLuauEnvironment() {
   CHECK_EQ(fn("getclipboard")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.strings.back(), std::string("from clipboard"));
   g_fakeLuau.argStrings = {"via toclipboard"};
-  CHECK_EQ(fn("toclipboard")(&fakeState), 0);
+  CHECK_EQ(fn("setclipboard")(&fakeState), 0);
   CHECK_EQ(clipboard, std::string("via toclipboard"));
   clipboardOk = false;
   g_fakeLuau.errorCount = 0;
@@ -2456,6 +2509,131 @@ void testLuauEnvironment() {
   }
   g_fakeLuau.upvalueNames.clear();
   g_fakeLuau.checkInts[1] = 4;
+
+  // request through the injected platform HTTP handler (http_request aliases it).
+  executor::HttpRequest capturedRequest;
+  executor::HttpResponse cannedResponse;
+  cannedResponse.status = 200;
+  cannedResponse.body = "hello body";
+  cannedResponse.headers = {{"content-type", "text/plain"}, {"x-test", "1"}};
+  bool httpOk = true;
+  int httpCalls = 0;
+  executor::LuauEnvironment::Platform httpPlatform;
+  httpPlatform.httpRequest = [&](const executor::HttpRequest& request,
+                                 executor::HttpResponse& response, std::string& error) {
+    ++httpCalls;
+    capturedRequest = request;
+    if (!httpOk) {
+      error = "connection refused";
+      return false;
+    }
+    response = cannedResponse;
+    return true;
+  };
+  env.setPlatform(httpPlatform);
+  g_fakeLuau.modelTables = true;
+  g_fakeLuau.fields = {
+      {"Url", {5, "https://example.test/api"}},
+      {"Method", {5, "post"}},
+      {"Body", {5, "payload"}},
+      {"Headers", {6, ""}},
+  };
+  g_fakeLuau.headerPairs = {{"Content-Type", "application/json"}, {"X-Custom", "abc"}};
+  g_fakeLuau.nextIndex = 0;
+  g_fakeLuau.stack.clear();
+  g_fakeLuau.tables.clear();
+  g_fakeLuau.integers.clear();
+  g_fakeLuau.booleans.clear();
+  g_fakeLuau.strings.clear();
+  g_fakeLuau.fieldSets.clear();
+  g_fakeLuau.ops.clear();
+  CHECK_EQ(fn("request")(&fakeState), 1);
+  CHECK_EQ(httpCalls, 1);
+  CHECK_EQ(capturedRequest.url, std::string("https://example.test/api"));
+  CHECK_EQ(capturedRequest.method, std::string("POST"));
+  CHECK_EQ(capturedRequest.body, std::string("payload"));
+  CHECK_EQ(capturedRequest.headers.size(), size_t(2));
+  if (capturedRequest.headers.size() == 2) {
+    CHECK_EQ(capturedRequest.headers[0].first, std::string("Content-Type"));
+    CHECK_EQ(capturedRequest.headers[0].second, std::string("application/json"));
+    CHECK_EQ(capturedRequest.headers[1].first, std::string("X-Custom"));
+    CHECK_EQ(capturedRequest.headers[1].second, std::string("abc"));
+  }
+  CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+  CHECK_EQ(g_fakeLuau.integers.back(), 200);
+  bool sawSuccess = false;
+  bool sawStatus = false;
+  bool sawBody = false;
+  bool sawHeaders = false;
+  bool sawContentType = false;
+  bool sawXTest = false;
+  for (const auto& field : g_fakeLuau.fieldSets) {
+    if (field.second == "Success") sawSuccess = true;
+    if (field.second == "StatusCode") sawStatus = true;
+    if (field.second == "Body") sawBody = true;
+    if (field.second == "Headers") sawHeaders = true;
+    if (field.second == "content-type") sawContentType = true;
+    if (field.second == "x-test") sawXTest = true;
+  }
+  CHECK(sawSuccess);
+  CHECK(sawStatus);
+  CHECK(sawBody);
+  CHECK(sawHeaders);
+  CHECK(sawContentType);
+  CHECK(sawXTest);
+  bool sawBodyText = false;
+  bool sawHeaderValue = false;
+  for (const auto& text : g_fakeLuau.strings) {
+    if (text == "hello body") sawBodyText = true;
+    if (text == "text/plain") sawHeaderValue = true;
+  }
+  CHECK(sawBodyText);
+  CHECK(sawHeaderValue);
+  // Non-2xx statuses are successful requests with Success = false.
+  cannedResponse.status = 404;
+  g_fakeLuau.nextIndex = 0;
+  g_fakeLuau.booleans.clear();
+  CHECK_EQ(fn("request")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+  CHECK_EQ(g_fakeLuau.integers.back(), 404);
+  cannedResponse.status = 200;
+  // Transport failures raise with the handler's message.
+  httpOk = false;
+  g_fakeLuau.errorCount = 0;
+  g_fakeLuau.strings.clear();
+  g_fakeLuau.nextIndex = 0;
+  CHECK_EQ(fn("request")(&fakeState), 0);
+  CHECK_EQ(g_fakeLuau.errorCount, 1);
+  CHECK(g_fakeLuau.strings.back().find("request: connection refused") != std::string::npos);
+  httpOk = true;
+  // Defaults: GET, no body, no headers.
+  g_fakeLuau.fields = {{"Url", {5, "https://example.test/"}}};
+  g_fakeLuau.nextIndex = 0;
+  capturedRequest = executor::HttpRequest{};
+  CHECK_EQ(fn("request")(&fakeState), 1);
+  CHECK_EQ(capturedRequest.method, std::string("GET"));
+  CHECK_EQ(capturedRequest.url, std::string("https://example.test/"));
+  CHECK(capturedRequest.body.empty());
+  CHECK(capturedRequest.headers.empty());
+  // A missing Url raises before calling the handler.
+  g_fakeLuau.fields = {{"Method", {5, "get"}}};
+  g_fakeLuau.errorCount = 0;
+  g_fakeLuau.strings.clear();
+  CHECK_EQ(fn("request")(&fakeState), 0);
+  CHECK_EQ(g_fakeLuau.errorCount, 1);
+  CHECK(g_fakeLuau.strings.back().find("Url") != std::string::npos);
+  // Without a platform handler the closure raises.
+  env.setPlatform(executor::LuauEnvironment::Platform{});
+  g_fakeLuau.fields = {{"Url", {5, "https://example.test/"}}};
+  g_fakeLuau.errorCount = 0;
+  g_fakeLuau.strings.clear();
+  CHECK_EQ(fn("request")(&fakeState), 0);
+  CHECK_EQ(g_fakeLuau.errorCount, 1);
+  CHECK(g_fakeLuau.strings.back().find("not available") != std::string::npos);
+  g_fakeLuau.modelTables = false;
+  g_fakeLuau.fields.clear();
+  g_fakeLuau.headerPairs.clear();
+  g_fakeLuau.stack.clear();
 
   // coroutine.create/wrap and task.spawn/defer/delay wrappers.
   const size_t createIndex = registeredIndex("create");
@@ -2604,8 +2782,8 @@ void testLuauEnvironment() {
   int thirdState = 0;
   executor::LuauEnvironment noFs(noFilesystem);
   CHECK(noFs.install(&thirdState, &reason));
-  // Missing luaL_error also disables loadfile/dofile and the clipboard group.
-  CHECK_EQ(g_fakeLuau.globals.size(), nameCount - 16);
+  // Missing luaL_error also disables loadfile/dofile, the clipboard group and request.
+  CHECK_EQ(g_fakeLuau.globals.size(), nameCount - 18);
   bool hasReadfile = false;
   bool hasClipboard = false;
   for (const auto& name : g_fakeLuau.globals) {

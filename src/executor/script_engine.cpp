@@ -10,6 +10,10 @@ int u1_ios_clipboard_set(const char* text);
 char* u1_ios_clipboard_get(void);
 void u1_ios_clipboard_free(char* text);
 int u1_ios_is_active(void);
+int u1_ios_http_request(const char* method, const char* url, const char* headers, const char* body,
+                        size_t bodyLength, int timeoutMs, int* status, char** responseHeaders,
+                        char** responseBody, size_t* responseBodyLength, char** error);
+void u1_ios_http_free(char* text);
 }
 #endif
 
@@ -87,6 +91,56 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
     return u1_ios_clipboard_set(owned.c_str()) != 0;
   };
   platform.isActive = []() -> bool { return u1_ios_is_active() != 0; };
+  platform.httpRequest = [](const HttpRequest& request, HttpResponse& response,
+                            std::string& error) -> bool {
+    std::string headerLines;
+    for (const auto& header : request.headers) {
+      headerLines += header.first;
+      headerLines += ": ";
+      headerLines += header.second;
+      headerLines += "\n";
+    }
+    int status = 0;
+    char* responseHeaders = nullptr;
+    char* responseBody = nullptr;
+    size_t responseBodyLength = 0;
+    char* errorText = nullptr;
+    const int rc = u1_ios_http_request(
+        request.method.c_str(), request.url.c_str(), headerLines.c_str(), request.body.data(),
+        request.body.size(), request.timeoutMs, &status, &responseHeaders, &responseBody,
+        &responseBodyLength, &errorText);
+    if (rc != 0) {
+      error = errorText ? std::string(errorText) : std::string("request failed");
+      if (errorText) u1_ios_http_free(errorText);
+      return false;
+    }
+    response.status = status;
+    if (responseBody) response.body.assign(responseBody, responseBodyLength);
+    if (responseHeaders) {
+      const std::string lines(responseHeaders);
+      size_t start = 0;
+      while (start <= lines.size()) {
+        size_t end = lines.find('\n', start);
+        if (end == std::string::npos) end = lines.size();
+        const std::string line = lines.substr(start, end - start);
+        const size_t colon = line.find(':');
+        if (colon != std::string::npos) {
+          std::string name = line.substr(0, colon);
+          std::string value = line.substr(colon + 1);
+          while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
+            value.erase(value.begin());
+          }
+          while (!value.empty() && value.back() == '\r') value.pop_back();
+          if (!name.empty()) response.headers.emplace_back(std::move(name), std::move(value));
+        }
+        if (end == lines.size()) break;
+        start = end + 1;
+      }
+    }
+    if (responseHeaders) u1_ios_http_free(responseHeaders);
+    if (responseBody) u1_ios_http_free(responseBody);
+    return true;
+  };
   environment_->setPlatform(std::move(platform));
 #endif
   return environment_->install(globalState, reason);

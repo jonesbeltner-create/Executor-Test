@@ -312,3 +312,92 @@ extern "C" int u1_ios_is_active(void) {
   });
   return active ? 1 : 0;
 }
+
+extern "C" int u1_ios_http_request(const char *method, const char *url, const char *headers,
+                                   const char *body, size_t bodyLength, int timeoutMs,
+                                   int *outStatus, char **outHeaders, char **outBody,
+                                   size_t *outBodyLength, char **outError) {
+  @autoreleasepool {
+    if (!method || !url) {
+      if (outError) *outError = strdup("invalid request");
+      return -1;
+    }
+    NSString *urlString = [NSString stringWithUTF8String:url];
+    NSURL *nsurl = urlString.length ? [NSURL URLWithString:urlString] : nil;
+    if (!nsurl) {
+      if (outError) *outError = strdup("invalid URL");
+      return -1;
+    }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:nsurl];
+    request.HTTPMethod = [NSString stringWithUTF8String:method];
+    request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    const int timeout = timeoutMs > 0 ? timeoutMs : 15000;
+    request.timeoutInterval = timeout / 1000.0;
+    if (headers && *headers) {
+      NSString *all = [NSString stringWithUTF8String:headers];
+      NSCharacterSet *trim = [NSCharacterSet whitespaceCharacterSet];
+      for (NSString *line in [all componentsSeparatedByString:@"\n"]) {
+        NSRange colon = [line rangeOfString:@":"];
+        if (colon.location == NSNotFound) continue;
+        NSString *name = [[line substringToIndex:colon.location] stringByTrimmingCharactersInSet:trim];
+        NSString *value =
+            [[line substringFromIndex:colon.location + 1] stringByTrimmingCharactersInSet:trim];
+        if (name.length) [request setValue:value forHTTPHeaderField:name];
+      }
+    }
+    if (body && bodyLength > 0) request.HTTPBody = [NSData dataWithBytes:body length:bodyLength];
+
+    __block NSData *responseData = nil;
+    __block NSHTTPURLResponse *httpResponse = nil;
+    __block NSError *requestError = nil;
+    dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession]
+        dataTaskWithRequest:request
+                  completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+                    responseData = data;
+                    requestError = error;
+                    if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
+                      httpResponse = (NSHTTPURLResponse *)response;
+                    }
+                    dispatch_semaphore_signal(semaphore);
+                  }];
+    [task resume];
+    const long waited = dispatch_semaphore_wait(
+        semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout + 5000) * NSEC_PER_MSEC));
+    if (waited != 0) {
+      [task cancel];
+      if (outError) *outError = strdup("request timed out");
+      return -1;
+    }
+    if (requestError || !httpResponse) {
+      NSString *message = requestError.localizedDescription ?: @"request failed";
+      if (outError) *outError = strdup(message.UTF8String ?: "request failed");
+      return -1;
+    }
+    if (outStatus) *outStatus = (int)httpResponse.statusCode;
+    if (outHeaders) {
+      NSMutableArray<NSString *> *lines = [NSMutableArray array];
+      [httpResponse.allHeaderFields enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *stop) {
+        (void)stop;
+        NSString *name = [[key description] lowercaseString];
+        [lines addObject:[NSString stringWithFormat:@"%@: %@", name, [value description]]];
+      }];
+      NSString *joined = [lines componentsJoinedByString:@"\n"];
+      *outHeaders = strdup(joined.UTF8String ?: "");
+    }
+    if (outBody) {
+      const size_t length = responseData.length;
+      char *buffer = (char *)malloc(length ? length : 1);
+      if (length && buffer) memcpy(buffer, responseData.bytes, length);
+      *outBody = buffer;
+      if (outBodyLength) *outBodyLength = length;
+    } else if (outBodyLength) {
+      *outBodyLength = 0;
+    }
+    return 0;
+  }
+}
+
+extern "C" void u1_ios_http_free(char *text) {
+  free(text);
+}

@@ -8,6 +8,7 @@
 
 #include "unitedone/bytecode.hpp"
 #include "unitedone/export.hpp"
+#include "unitedone/executor/environment.hpp"
 #include "unitedone/executor/filesystem.hpp"
 #include "unitedone/luau.hpp"
 
@@ -47,12 +48,15 @@ class LuauEnvironment {
   void setFilesystem(SandboxFilesystem* filesystem) { filesystem_ = filesystem; }
   SandboxFilesystem* filesystem() const { return filesystem_; }
 
-  // Platform integrations for setclipboard/getclipboard/isrbxactive. Empty
-  // handlers mean the capability is unavailable and the closure raises.
+  // Platform integrations for setclipboard/getclipboard/isrbxactive/request.
+  // Empty handlers mean the capability is unavailable and the closure raises.
   struct Platform {
     std::function<std::string()> readClipboard;
     std::function<bool(std::string_view)> writeClipboard;
     std::function<bool()> isActive;
+    // Performs an HTTP request; returns false and fills *error on transport
+    // failure (non-2xx statuses are still successful requests).
+    std::function<bool(const HttpRequest&, HttpResponse&, std::string&)> httpRequest;
   };
   void setPlatform(Platform platform) { platform_ = std::move(platform); }
   const Platform& platform() const { return platform_; }

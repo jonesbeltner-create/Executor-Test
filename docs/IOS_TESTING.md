@@ -87,6 +87,13 @@ attached and executed against the live game:
   compile with full debug info (line numbers, function and upvalue names).
   Verified live in-game (place `123974602339071`): 25/25 + 35/35 + 15/15 live
   checks + 30/30 stress requests in 1.19 s (39.6 ms/req), no new crash reports.
+- Latest install (2026-12-31, HTTP): `request`/`http_request` (same closure,
+  42 globals installed) perform real HTTP requests through `NSURLSession`
+  (`u1_ios_http_request`), returning `{Success, StatusCode, Body, Headers}`;
+  `toclipboard` now shares the `setclipboard` closure. Verified live: GET
+  `https://example.com` → 200 with `Example Domain`, POST echo with body and
+  custom header, `/status/404` → `Success=false, StatusCode=404`, transport
+  error raises `request: ...`.
 
 Note for free-account testers: iOS blocks **OTA** (`itms-services://`) installs
 of apps signed with a free-account profile (`LocalProvision = true`) — the

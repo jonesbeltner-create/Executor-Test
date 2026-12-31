@@ -1,5 +1,6 @@
 #include "unitedone/executor/luau_env.hpp"
 
+#include <cctype>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -20,6 +21,7 @@ constexpr int kUpvalue1 = kGlobalsIndex - 1;  // lua_upvalueindex(1)
 // Lua type tags (lua.h).
 constexpr int kTypeNil = 0;
 constexpr int kTypeBoolean = 1;
+constexpr int kTypeString = 5;
 constexpr int kTypeTable = 6;
 constexpr int kTypeFunction = 7;
 
@@ -38,6 +40,12 @@ void registerGlobal(State* L, LuauVm::CFunc function, const char* name) {
   g_api->pushcclosurek(L, function, name, 0, nullptr);
   if (g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
   g_api->setfield(L, kGlobalsIndex, name);
+}
+
+// Binds `alias` to the same closure as `name` so `alias == name` holds.
+void aliasGlobal(State* L, const char* name, const char* alias) {
+  g_api->getfield(L, kGlobalsIndex, name);
+  g_api->setfield(L, kGlobalsIndex, alias);
 }
 
 int u1Version(State* L) {
@@ -532,6 +540,78 @@ int u1GetUpvalues(State* L) {
   return 1;
 }
 
+int u1Request(State* L) {
+  g_api->checktype(L, 1, kTypeTable);
+  if (!g_env || !g_env->platform().httpRequest) {
+    return raise(L, "request: HTTP is not available on this platform");
+  }
+  HttpRequest request;
+  g_api->getfield(L, 1, "Url");
+  if (g_api->type(L, -1) != kTypeString) {
+    g_api->settop(L, -2);
+    return raise(L, "request: Url must be a string");
+  }
+  {
+    size_t length = 0;
+    const char* url = g_api->tostring(L, -1, &length);
+    request.url.assign(url ? url : "", length);
+  }
+  g_api->settop(L, -2);
+  g_api->getfield(L, 1, "Method");
+  if (g_api->type(L, -1) == kTypeString) {
+    size_t length = 0;
+    const char* method = g_api->tostring(L, -1, &length);
+    request.method.assign(method ? method : "", length);
+    for (char& c : request.method) {
+      c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+  }
+  g_api->settop(L, -2);
+  if (request.method.empty()) request.method = "GET";
+  g_api->getfield(L, 1, "Body");
+  if (g_api->type(L, -1) == kTypeString) {
+    size_t length = 0;
+    const char* body = g_api->tostring(L, -1, &length);
+    request.body.assign(body ? body : "", length);
+  }
+  g_api->settop(L, -2);
+  g_api->getfield(L, 1, "Headers");
+  if (g_api->type(L, -1) == kTypeTable) {
+    g_api->pushnil(L);
+    while (g_api->next(L, -2)) {
+      if (g_api->type(L, -2) == kTypeString && g_api->type(L, -1) == kTypeString) {
+        size_t keyLength = 0;
+        size_t valueLength = 0;
+        const char* key = g_api->tostring(L, -2, &keyLength);
+        const char* value = g_api->tostring(L, -1, &valueLength);
+        request.headers.emplace_back(std::string(key ? key : "", keyLength),
+                                     std::string(value ? value : "", valueLength));
+      }
+      g_api->settop(L, -2);
+    }
+  }
+  g_api->settop(L, -2);
+  HttpResponse response;
+  std::string error;
+  if (!g_env->platform().httpRequest(request, response, error)) {
+    return raise(L, "request: " + (error.empty() ? std::string("request failed") : error));
+  }
+  g_api->createtable(L, 0, 4);
+  g_api->pushboolean(L, response.status >= 200 && response.status < 300 ? 1 : 0);
+  g_api->setfield(L, -2, "Success");
+  g_api->pushinteger(L, response.status);
+  g_api->setfield(L, -2, "StatusCode");
+  g_api->pushlstring(L, response.body.data(), response.body.size());
+  g_api->setfield(L, -2, "Body");
+  g_api->createtable(L, 0, 0);
+  for (const auto& header : response.headers) {
+    g_api->pushlstring(L, header.second.data(), header.second.size());
+    g_api->setfield(L, -2, header.first.c_str());
+  }
+  g_api->setfield(L, -2, "Headers");
+  return 1;
+}
+
 struct GlobalBinding {
   const char* name;
   LuauVm::CFunc function;
@@ -592,13 +672,19 @@ bool hasLoadFileApi(const LuauVm::Api& api) {
 }
 
 bool hasClipboardApi(const LuauVm::Api& api) {
-  return api.checklstring && api.pushlstring && api.pushboolean && api.error;
+  return api.checklstring && api.pushlstring && api.pushboolean && api.error && api.getfield;
 }
 
 bool hasUpvalueApi(const LuauVm::Api& api) {
   return api.getupvalue && api.setupvalue && api.checktype && api.checkinteger && api.checkany &&
          api.pushvalue && api.pushstring && api.pushnil && api.createtable && api.rawseti &&
          api.insert;
+}
+
+bool hasRequestApi(const LuauVm::Api& api) {
+  return api.checktype && api.getfield && api.type && api.tostring && api.next && api.pushnil &&
+         api.settop && api.pushboolean && api.pushinteger && api.pushlstring && api.createtable &&
+         api.setfield && api.error;
 }
 
 // Wraps coroutine.create/wrap and task.spawn/defer/delay in the executor
@@ -727,7 +813,7 @@ const char* const* LuauEnvironment::globalNames() {
       "newcclosure",       "clonefunction",     "setclipboard",    "getclipboard",
       "toclipboard",       "isrbxactive",       "isgameactive",    "identifyexecutor",
       "getexecutorname",   "getupvalue",        "setupvalue",      "getupvalues",
-      nullptr,
+      "request",           "http_request",      nullptr,
   };
   return names;
 }
@@ -791,7 +877,7 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
   if (hasClipboardApi(api_)) {
     registerGlobal(L, u1SetClipboard, "setclipboard");
     registerGlobal(L, u1GetClipboard, "getclipboard");
-    registerGlobal(L, u1SetClipboard, "toclipboard");
+    aliasGlobal(L, "setclipboard", "toclipboard");
     registerGlobal(L, u1IsActive, "isrbxactive");
     registerGlobal(L, u1IsActive, "isgameactive");
   }
@@ -801,6 +887,10 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1GetUpvalue, "getupvalue");
     registerGlobal(L, u1SetUpvalue, "setupvalue");
     registerGlobal(L, u1GetUpvalues, "getupvalues");
+  }
+  if (hasRequestApi(api_)) {
+    registerGlobal(L, u1Request, "request");
+    aliasGlobal(L, "request", "http_request");
   }
   installedState_ = globalState;
   return true;
