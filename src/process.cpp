@@ -123,6 +123,38 @@ bool isPrintableName(std::string_view text) {
 
 std::optional<std::string> readLibCppString(const Process& process, uintptr_t address,
                                             uintptr_t dataPointerOffset, size_t maxLength) {
+  // libc++ alternate layout used by recent Roblox iOS builds (LLVM 18+):
+  //   long:  [char* data] [size] [capacity | 1<<63]
+  //   short: [chars inline, 22 bytes] [size, bit 7 = is_long]
+  // The is_long flag lives in the top bit of the last byte (+0x17).
+  if (auto lastByte = process.read<uint8_t>(address + 23)) {
+    if ((*lastByte & 0x80u) != 0) {
+      auto data = process.read<uintptr_t>(address);
+      auto size = process.read<uint64_t>(address + 8);
+      if (data && size && *data != 0 && *size != 0 && *size <= maxLength) {
+        auto text = process.readBytes(*data, static_cast<size_t>(*size));
+        if (text && isPrintableName(*text)) return text;
+      }
+    } else {
+      const size_t size = static_cast<size_t>(*lastByte & 0x7Fu);
+      if (size == 0) {
+        auto zeroes = process.readBytes(address, 24);
+        if (zeroes) {
+          bool allZero = true;
+          for (const char ch : *zeroes) {
+            if (ch != '\0') {
+              allZero = false;
+              break;
+            }
+          }
+          if (allZero) return std::string();
+        }
+      } else if (size <= 22) {
+        auto text = process.readBytes(address, size);
+        if (text && isPrintableName(*text)) return text;
+      }
+    }
+  }
   auto first = process.read<uint8_t>(address);
   if (!first) return std::nullopt;
   const uint8_t byte0 = *first;

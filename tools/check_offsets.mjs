@@ -56,12 +56,25 @@ const executeRequired = [
   "Luau.lua_newthread",
 ];
 const callEntryKeys = ["Luau.lua_pcall", "Luau.lua_resume"];
-const globalStateKeys = ["ScriptContext.GlobalState", "DataModel.GlobalState"];
+const globalStateKeys = [
+  "ScriptContext.GlobalState",
+  "DataModel.GlobalState",
+  "ScriptContext.GlobalStateXor",
+];
 const validKinds = new Set(["offset", "rva", "hyperion_rva", "string"]);
 const requiredPaths = new Set([...attachRequired, ...executeRequired]);
 
 function isPlaceholder(path, kind, value) {
   if (value !== 0) return false;
+  // 0 is a real value here: the FakeDataModel.Pointer slot holds the DataModel
+  // directly (iOS DataModelServices::currentDataModel), no second hop.
+  if (path === "FakeDataModel.RealDataModel") return false;
+  // 0 means the build has no direct DataModel field for the service; the
+  // backend locates the ScriptContext child by its instance name instead.
+  if (path === "DataModel.ScriptContext") return false;
+  // 0 is valid for the libc++ alternate string layout where the long-string
+  // data pointer sits at +0 (short strings keep their chars inline at +0).
+  if (path === "Instance.NameString") return false;
   if (kind === "rva" || kind === "hyperion_rva") return true;
   if (requiredPaths.has(path)) return true;
   return referenceNonZero.has(path);
@@ -163,7 +176,7 @@ lines.push(`Entries: ${entryCount} (schema has ${referenceKinds.size} known path
 if (missingAttach.length > 0) lines.push(`Missing for Attach (${missingAttach.length}): ${missingAttach.join(", ")}`);
 if (missingExecute.length > 0) lines.push(`Missing for Execute (${missingExecute.length}): ${missingExecute.join(", ")}`);
 if (!hasCallEntry) lines.push(`Missing call entry point: add "Luau.lua_pcall" (preferred) or "Luau.lua_resume"`);
-if (!hasGlobalState) lines.push(`Missing global state field: add "ScriptContext.GlobalState" (or "DataModel.GlobalState")`);
+if (!hasGlobalState) lines.push(`Missing global state field: add "ScriptContext.GlobalState" (or "ScriptContext.GlobalStateXor" / "DataModel.GlobalState")`);
 if (placeholders.length > 0) lines.push(`Placeholder zeros (${placeholders.length}): ${placeholders.slice(0, 12).join(", ")}${placeholders.length > 12 ? ", ..." : ""}`);
 for (const warning of warnings) lines.push(`WARNING: ${warning}`);
 for (const error of errors) lines.push(`ERROR: ${error}`);

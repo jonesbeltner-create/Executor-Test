@@ -46,7 +46,9 @@ class LuauVm {
   std::vector<std::string> invalidEntryPoints() const;
 
   // Global Lua state discovery. Uses optional field offsets
-  // "ScriptContext.GlobalState" (preferred) or "DataModel.GlobalState".
+  // "ScriptContext.GlobalState" (preferred), "ScriptContext.GlobalStateXor"
+  // (pointer XOR-obfuscated with the low 32 bits of its own address) or
+  // "DataModel.GlobalState".
   std::optional<State*> globalState() const;
 
  private:

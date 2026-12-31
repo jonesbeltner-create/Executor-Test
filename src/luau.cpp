@@ -66,6 +66,22 @@ std::optional<LuauVm::State*> LuauVm::globalState() const {
         if (*state != 0 && process.isReadable(*state, 1)) return reinterpret_cast<State*>(*state);
       }
     }
+    // iOS builds store the lua_State* XOR-obfuscated with the low 32 bits of
+    // the field address: [ctx+off] = (lo32(L) ^ key) | ((hi32(L) ^ key) << 32).
+    if (auto offset = game_->field("ScriptContext.GlobalStateXor")) {
+      const uintptr_t fieldAddress = *context + static_cast<uintptr_t>(*offset);
+      if (auto raw = process.read<uint64_t>(fieldAddress)) {
+        const uint32_t key = static_cast<uint32_t>(fieldAddress);
+        const uint64_t low = static_cast<uint32_t>(*raw) ^ key;
+        const uint64_t high = static_cast<uint32_t>(*raw >> 32) ^ key;
+        const uintptr_t state = static_cast<uintptr_t>(low | (high << 32));
+        if (state != 0 && (state & 7u) == 0 && process.isReadable(state, 0x88)) {
+          if (auto tag = process.read<uint8_t>(state); tag && *tag == 9) {
+            return reinterpret_cast<State*>(state);
+          }
+        }
+      }
+    }
   }
   if (auto dataModel = game_->dataModel()) {
     if (auto offset = game_->field("DataModel.GlobalState")) {

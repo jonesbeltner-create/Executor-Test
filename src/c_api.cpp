@@ -255,6 +255,57 @@ LocalHttpResponse handleServerRequest(u1_context* ctx, const LocalHttpRequest& r
     if (!ctx->game) return errorReply(409, "not attached");
     return jsonReply(200, ctx->game->runSelfTest().toJson());
   }
+  if (request.method == "GET" && request.path == "/modules") {
+    Json document = Json::object();
+    document.set("ok", Json(true));
+    Json modules = Json::array();
+    for (const ModuleInfo& module : listLoadedModules()) {
+      Json item = Json::object();
+      item.set("name", Json(module.name));
+      item.set("path", Json(module.path));
+      item.set("base", Json(static_cast<uint64_t>(module.base)));
+      item.set("size", Json(static_cast<uint64_t>(module.size)));
+      modules.push(std::move(item));
+    }
+    document.set("modules", std::move(modules));
+    return jsonReply(200, document);
+  }
+  if (request.method == "POST" && request.path == "/detach") {
+    if (!authorized(ctx, request)) return errorReply(401, "missing or invalid X-UnitedOne-Token");
+    resetAttachment(ctx);
+    Json document = Json::object();
+    document.set("ok", Json(true));
+    return jsonReply(200, document);
+  }
+  if (request.method == "POST" && request.path == "/memory/read") {
+    if (!authorized(ctx, request)) return errorReply(401, "missing or invalid X-UnitedOne-Token");
+    if (!ctx->process) return errorReply(409, "not attached");
+    auto parsed = Json::parse(request.body);
+    if (!parsed || !parsed.value().isObject()) {
+      return errorReply(400, "body must be a JSON object with 'address' and 'size'");
+    }
+    const Json* addressValue = parsed.value().find("address");
+    const Json* sizeValue = parsed.value().find("size");
+    if (!addressValue || !addressValue->isNumber() || !addressValue->isInteger() || !sizeValue ||
+        !sizeValue->isNumber() || !sizeValue->isInteger()) {
+      return errorReply(400, "'address' and 'size' must be integers");
+    }
+    const uint64_t address = addressValue->asUint();
+    const uint64_t size = sizeValue->asUint();
+    if (size == 0 || size > 1024 * 1024) {
+      return errorReply(400, "'size' must be between 1 and 1048576 bytes");
+    }
+    std::string bytes(static_cast<size_t>(size), '\0');
+    if (!ctx->process->readMemory(static_cast<uintptr_t>(address), bytes.data(), bytes.size())) {
+      return errorReply(422, "memory read failed (address not readable)");
+    }
+    Json document = Json::object();
+    document.set("ok", Json(true));
+    document.set("address", Json(address));
+    document.set("size", Json(size));
+    document.set("hex", Json(toHex(bytes)));
+    return jsonReply(200, document);
+  }
   if (request.method == "POST" && request.path == "/load-offsets") {
     if (!authorized(ctx, request)) return errorReply(401, "missing or invalid X-UnitedOne-Token");
     const int rc = u1_load_offsets_json(ctx, request.body.c_str());

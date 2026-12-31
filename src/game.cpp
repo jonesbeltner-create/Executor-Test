@@ -208,15 +208,20 @@ std::optional<uintptr_t> Game::visualEngine() const {
 }
 
 std::optional<uintptr_t> Game::dataModel() const {
+  // RealDataModel == 0 means the FakeDataModel.Pointer slot already holds the
+  // DataModel itself (iOS keeps it in DataModelServices::currentDataModel as a
+  // shared_ptr<DataModel>, there is no FakeDataModel object to walk through).
   const auto realOffset = field("FakeDataModel.RealDataModel")
                               .value_or(field("DataModel.FakeDataModelToDataModel").value_or(0x1f8));
   if (auto fake = fakeDataModel()) {
+    if (realOffset == 0) return *fake;
     auto real = process_->readPointer(*fake + static_cast<uintptr_t>(realOffset));
     if (real && *real != 0) {
       const uintptr_t pointer = stripPointer(*real);
       if (process_->isReadable(pointer, 1)) return pointer;
     }
   }
+  if (realOffset == 0) return std::nullopt;
   // Fallback: VisualEngine -> FakeDataModel -> RealDataModel.
   if (auto engine = visualEngine()) {
     if (auto fakeOffset = field("VisualEngine.FakeDataModel")) {
@@ -238,13 +243,21 @@ std::optional<uintptr_t> Game::dataModel() const {
 
 std::optional<uintptr_t> Game::scriptContext() const {
   auto dm = dataModel();
-  auto offset = field("DataModel.ScriptContext");
-  if (!dm || !offset) return std::nullopt;
-  auto context = process_->readPointer(*dm + static_cast<uintptr_t>(*offset));
-  if (!context || *context == 0) return std::nullopt;
-  const uintptr_t pointer = stripPointer(*context);
-  if (!process_->isReadable(pointer, 1)) return std::nullopt;
-  return pointer;
+  if (!dm) return std::nullopt;
+  // DataModel.ScriptContext == 0 means the build keeps no direct field for the
+  // service; locate it through the DataModel children by instance name.
+  if (auto offset = field("DataModel.ScriptContext"); offset && *offset != 0) {
+    if (auto context = process_->readPointer(*dm + static_cast<uintptr_t>(*offset))) {
+      if (*context != 0) {
+        const uintptr_t pointer = stripPointer(*context);
+        if (process_->isReadable(pointer, 1)) return pointer;
+      }
+    }
+  }
+  for (const char* name : {"Script Context", "ScriptContext"}) {
+    if (auto service = this->service(name)) return service->address();
+  }
+  return std::nullopt;
 }
 
 std::optional<uintptr_t> Game::taskSchedulerAddress() const {
@@ -442,7 +455,8 @@ SelfTestReport Game::runSelfTest() const {
   auto state = vm.globalState();
   add("luau.globalstate", state.has_value(),
       state ? "global lua_State at " + hexString(reinterpret_cast<uintptr_t>(*state))
-            : "ScriptContext.GlobalState / DataModel.GlobalState missing or unreadable");
+            : "ScriptContext.GlobalState (or GlobalStateXor) / DataModel.GlobalState missing or "
+              "unreadable");
 
   add("pointer.auth", true,
       pointerAuthenticationActive() ? "arm64e pointer authentication active (pointers stripped/signed)"
@@ -479,7 +493,11 @@ bool Game::executionReady(std::string* reason) const {
     return false;
   }
   if (!vm.globalState().has_value()) {
-    if (reason) *reason = "global Lua state not available (add ScriptContext.GlobalState to the offset set)";
+    if (reason) {
+      *reason =
+          "global Lua state not available (add ScriptContext.GlobalState or "
+          "ScriptContext.GlobalStateXor to the offset set)";
+    }
     return false;
   }
   return true;

@@ -27,6 +27,17 @@ std::optional<OffsetKind> parseOffsetKind(std::string_view name) {
 
 OffsetTable::OffsetTable() = default;
 
+namespace {
+
+const OffsetSeed* findBuiltinSeed(std::string_view path) {
+  for (const OffsetSeed& seed : offsets::pc_0_751_0::kSeeds) {
+    if (seed.path == path) return &seed;
+  }
+  return nullptr;
+}
+
+}  // namespace
+
 OffsetTable OffsetTable::builtinPc() {
   OffsetTable table;
   table.platform_ = std::string(offsets::pc_0_751_0::kPlatform);
@@ -83,6 +94,7 @@ Result<void> OffsetTable::applyJsonValue(const Json& document) {
                                    "unsupported offset set schema (expected unitedone.offsets/1)");
     }
   }
+  const std::string previousPlatform = platform_;
   const auto applyString = [&](const char* key, std::string& target) -> Result<void> {
     const Json* value = document.find(key);
     if (!value) return Result<void>();
@@ -94,6 +106,14 @@ Result<void> OffsetTable::applyJsonValue(const Json& document) {
     return Result<void>();
   };
   if (auto status = applyString("platform", platform_); !status) return status;
+  // Values from another platform's table (e.g. the built-in PC dump) must not
+  // leak into a document for a different platform: their RVAs point at a
+  // different binary. Keep only the schema (path -> kind) for bare numbers.
+  if (platform_ != previousPlatform) {
+    entries_.clear();
+    order_.clear();
+    overridden_ = 0;
+  }
   if (auto status = applyString("module", module_); !status) return status;
   if (auto status = applyString("hyperion_module", hyperionModule_); !status) return status;
   if (const Json* value = document.find("channel")) {
@@ -125,6 +145,9 @@ Result<void> OffsetTable::applyJsonValue(const Json& document) {
       value = raw.asUint();
       if (const OffsetEntry* known = entry(path)) {
         kind = known->kind;
+      } else if (const OffsetSeed* seed = findBuiltinSeed(path)) {
+        kind = seed->kind;
+        explicitKind = true;
       } else {
         return Result<void>::failure(
             kInvalidOffsets,

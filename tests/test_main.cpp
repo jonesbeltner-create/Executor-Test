@@ -216,7 +216,7 @@ void testOffsetsMobileOverride() {
     CHECK_EQ(table.entry("ScriptContext.GlobalState")->kind, OffsetKind::Offset);
   }
 
-  // Android set can be loaded on top of the same schema.
+  // An Android set must not inherit iOS values (different binary, different RVAs).
   auto androidStatus = table.applyJson(R"({
     "platform": "android",
     "module": "libroblox.so",
@@ -227,7 +227,15 @@ void testOffsetsMobileOverride() {
   CHECK_EQ(table.platform(), std::string("android"));
   CHECK_EQ(table.moduleName(), std::string("libroblox.so"));
   CHECK_EQ(table.find("DataModel.Children").value_or(0), 112ull);
-  CHECK_EQ(table.find("FakeDataModel.Pointer").value_or(0), 12345ull);
+  CHECK(!table.contains("FakeDataModel.Pointer"));
+  CHECK_EQ(table.size(), 1u);
+
+  // Same-platform overrides still merge into the existing table.
+  auto samePlatform = table.applyJson(R"({"entries": {"DataModel.PlaceId": 200}})");
+  CHECK(samePlatform.ok());
+  CHECK_EQ(table.find("DataModel.Children").value_or(0), 112ull);
+  CHECK_EQ(table.find("DataModel.PlaceId").value_or(0), 200ull);
+  CHECK_EQ(table.size(), 2u);
 
   OffsetTable fresh;
   auto unknown = fresh.applyJson(R"({"entries": {"Unknown.Path": 5}})");
@@ -441,6 +449,32 @@ void testReadRobloxString() {
   auto pointerRead = readRobloxString(self, reinterpret_cast<uintptr_t>(&field), 8);
   CHECK(pointerRead.has_value());
   if (pointerRead) CHECK_EQ(*pointerRead, std::string("Workspace"));
+
+  // libc++ alternate layout (LLVM 18+, Roblox iOS): is_long flag in bit 7 of
+  // byte +0x17; long: data@+0, size@+8; short: chars@+0, size in last byte.
+  struct alignas(8) NewLibCppShort {
+    char data[23];
+    uint8_t size;
+  };
+  NewLibCppShort newShort{};
+  const char* newShortText = "Script Context";
+  std::memcpy(newShort.data, newShortText, std::strlen(newShortText));
+  newShort.size = static_cast<uint8_t>(std::strlen(newShortText));
+  auto newShortRead = readRobloxString(self, reinterpret_cast<uintptr_t>(&newShort), 0);
+  CHECK(newShortRead.has_value());
+  if (newShortRead) CHECK_EQ(*newShortRead, std::string("Script Context"));
+
+  struct alignas(8) NewLibCppLong {
+    const char* data;
+    uint64_t size;
+    uint64_t capacity;
+  };
+  char newLongText[] = "NonReplicatedCSGDictionaryService";
+  NewLibCppLong newLong{newLongText, std::strlen(newLongText),
+                        (static_cast<uint64_t>(std::strlen(newLongText)) + 1) | (1ull << 63)};
+  auto newLongRead = readRobloxString(self, reinterpret_cast<uintptr_t>(&newLong), 0);
+  CHECK(newLongRead.has_value());
+  if (newLongRead) CHECK_EQ(*newLongRead, std::string("NonReplicatedCSGDictionaryService"));
 
   CHECK(!readRobloxString(self, 0, 8).has_value());
   CHECK(!readRobloxString(self, 0x10, 8).has_value());
