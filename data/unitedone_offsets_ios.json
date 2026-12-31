@@ -1,0 +1,78 @@
+{
+  "schema": "unitedone.offsets/1",
+  "platform": "ios",
+  "module": "RobloxLib",
+  "hyperion_module": "RobloxLib",
+  "channel": "0.751.0.7511608",
+  "hash": "version-ios-2.751.1608",
+  "entries": {
+    "FakeDataModel.Pointer": {
+      "kind": "rva",
+      "value": 107399672
+    },
+    "FakeDataModel.RealDataModel": 504,
+    "DataModel.Children": 152,
+    "DataModel.PlaceId": 400,
+    "DataModel.GameLoaded": 1064,
+    "DataModel.ScriptContext": 0,
+    "DataModel.UniverseId": {
+      "kind": "offset",
+      "value": 392
+    },
+    "Instance.Name": 104,
+    "Instance.NameString": 0,
+    "Instance.Parent": 96,
+    "Instance.Children": {
+      "kind": "offset",
+      "value": 152
+    },
+    "Instance.ClassDescriptor": 24,
+    "TaskScheduler.Pointer": {
+      "kind": "rva",
+      "value": 109861152
+    },
+    "TaskScheduler.JobStart": 208,
+    "TaskScheduler.JobEnd": 216,
+    "TaskScheduler.JobName": 24,
+    "ScriptContext.GlobalStateXor": {
+      "kind": "offset",
+      "value": 664
+    },
+    "Luau.luau_load": {
+      "kind": "rva",
+      "value": 34471868
+    },
+    "Luau.lua_newthread": {
+      "kind": "rva",
+      "value": 34327480
+    },
+    "Luau.luaL_tolstring": {
+      "kind": "rva",
+      "value": 34350920
+    },
+    "Luau.lua_resume": {
+      "kind": "rva",
+      "value": 34390832
+    },
+    "Luau.lua_checkstack": {
+      "kind": "rva",
+      "value": 34326624
+    },
+    "Luau.luaD_rawrunprotected": {
+      "kind": "rva",
+      "value": 34388064
+    },
+    "Luau.lua_newstate": {
+      "kind": "rva",
+      "value": 34432796
+    },
+    "OpcodeLookupTable": {
+      "kind": "rva",
+      "value": 86078152
+    },
+    "OpcodeDecodeTable": {
+      "kind": "rva",
+      "value": 86078408
+    }
+  }
+}

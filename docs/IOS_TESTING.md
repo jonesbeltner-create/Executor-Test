@@ -891,7 +891,7 @@ REPORT (always send)
 | POST | `/opcodes/load` | yes | Reads `OpcodeLookupTable` + `OpcodeDecodeTable` from the attached module and builds the standard↔wire opcode map |
 | POST | `/bytecode/encode` | yes | Body = raw Luau bytecode chunk; returns `{"ok":true,"version":N,"types_version":N,"protos":N,"size":N,"hex":"..."}` with every instruction opcode rewritten to the build's wire numbering |
 | POST | `/execute-bytecode` | yes | Body = raw Luau bytecode chunk (standard opcodes); encodes it with the loaded opcode map and runs it through `luau_load` on the attached process |
-| POST | `/execute` | yes | Body = Luau source, or `{"source":"...","chunk":"=name"}` (on iOS `luau_load` expects bytecode — see `ScriptEngine::executeBytecode`; pipeline pending) |
+| POST | `/execute` | yes | Body = Luau source or compiled bytecode chunk (`luau-compile --binary`, version 14); compiled chunks are re-encoded with the loaded opcode map and run via `luau_load` + `lua_resume`. On iOS `luau_load` only accepts bytecode — source text fails at load time |
 
 Token is sent as header `X-UnitedOne-Token: <token>` or query `?token=<token>`.
 The server binds `127.0.0.1` only.

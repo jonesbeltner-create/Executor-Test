@@ -73,9 +73,9 @@ What UnitedOne already has for this:
 | `ScriptEngine::executeBytecode` entry point | Done |
 | iOS reference RVAs + struct ABI (`data/offsets_ios_reference.json`, 100 entries) | Done |
 | Offset validator (`tools/check_offsets.mjs`) | Done |
-| Bytecode compiler + opcode re-encoder | Not started |
+| Bytecode compiler + opcode re-encoder | Done — upstream Luau `release/751` `luau-compile --binary` emits v14 bytecode, opcodes re-encoded with the build's tables (see §7) |
 | `luau_load` capture hook / VM-thread dispatch | Not started |
-| Full iOS dump (DataModel, Instance, TaskScheduler, FFlags, Signals) | Not started — needs a real iOS dump |
+| Full iOS dump (DataModel, Instance, TaskScheduler, FFlags, Signals) | Done for 2.751.1608 — `data/offsets_ios_2_751_1608.json` (see §7) |
 
 ## 5. Reference values (Leeksov ABI_SPEC, late-2026 RobloxLib build)
 
@@ -159,3 +159,58 @@ build. Do not mix them with the reference values above.
   by @ra1nbolt).
 - **Leeksov/roblox-ios-research** — https://github.com/Leeksov/roblox-ios-research
 - **shiedless/roblox-ios-luau-vm-notes** — https://github.com/shiedless/roblox-ios-luau-vm-notes
+
+
+## 7. 2.751.1608 (channel 0.751.0.7511608) — derived offsets
+
+`data/offsets_ios_2_751_1608.json` is the real iOS offset set for the decrypted
+IPA `com.roblox.robloxmobile_v2.751.1608_und3fined.ipa` (RobloxLib 0x7044000
+bytes mapped, arm64). Everything below was derived from the binary itself and
+cross-checked against live memory of the running app; values are RVAs in
+`RobloxLib` unless noted.
+
+| Entry | Value | Evidence |
+|---|---|---|
+| `FakeDataModel.Pointer` | `rva 0x666c9f8` | `DataModelServices::getDataModelServices()` (0x4d2e0) returns the static service object at RVA 0x666c9f0; the `shared_ptr<DataModel>` lives at `+0x8`. Live: holds a pointer whose vtable RTTI is `N3RBX9DataModelE`. |
+| `FakeDataModel.RealDataModel` | `0x1f8` | `[outer+0x1f8]` is the aliasing `shared_ptr<Instance>` to the DataModel's `Instance` subobject (inner = outer + 0x1f0). Same offset as the PC 0.751 dump. |
+| `DataModel.Children` | `0x98` | inner+0x98 = `{begin,end,cap}` vector of `shared_ptr<Instance>` (stride 16); live: 390 children incl. `ContextActionService`, `Workspace`, `Players`, `Script Context`. |
+| `Instance.Name` / `Instance.NameString` | `0x68` / `0` | +0x68 holds a pointer to a 24-byte libc++ string object; iOS uses the LLVM 18+ libc++ layout (`is_long` = bit 7 of byte +0x17; long: data@+0, size@+8; short: chars@+0, size in last byte), so the char pointer offset is 0. |
+| `Instance.Parent` | `0x60` | live: every service's +0x60 points back to the DataModel inner object. |
+| `Instance.ClassDescriptor` | `0x18` | live: points to a runtime `RBX::Reflection::ClassDescriptor` (in `__DATA` bss, so its name field is not usable from the file). |
+| `DataModel.PlaceId` | `0x190` | `DataModel::setPlaceId(int64)` at 0x3e7bf50 stores to `[dm+0x380]`; `DataModelServices::gameLoaded` (0x4db7c) reads the same field and fires `bindToGameLoaded(void(int64))`. inner-relative = 0x380 - 0x1f0. |
+| `DataModel.GameLoaded` | `0x428` | `DataModel::setGameLoaded(bool,flags)` at 0x3e7c0a4/0x3e7c0bc stores the byte at `[dm+0x618]` and fires the signals at `+0x418`/`+0x498`; called from the network client when the join completes (0x45812ac). inner-relative = 0x618 - 0x1f0. |
+| `DataModel.UniverseId` | `0x188` | `DataModel::setUniverseId(int64)` at 0x3e74540 stores `[dm+0x378]`. |
+| `DataModel.ScriptContext` | `0` | No field on DataModel points at the ScriptContext instance (0..0x8000 scan for the live child pointer came up empty). `0` tells the backend to resolve the child named `Script Context` through the children vector. |
+| `TaskScheduler.Pointer` | `rva 0x68c5920` | Global `TaskScheduler*` singleton (0x2c6be6c `operator new(0x208)` + ctor 0x2c6de64, `str x20,[x21,#0x920]` with x21 = 0x68c5000). |
+| `TaskScheduler.JobStart` / `JobEnd` | `0xd0` / `0xd8` | `TaskSchedulerImpl` keeps `std::vector<std::shared_ptr<Job>>` at +0xd0; push_back 0x2c6fcb4, iteration 0x2c6d3b0 (`ldp x21,x22,[x20,#0xd0]`, stride 0x10). |
+| `TaskScheduler.JobName` | `0x18` | `TaskScheduler::Job` constructor 0x2c70ef0 builds a libc++ string from the name argument at `[job+0x18]`; `Job::start` (0x2c7136c) logs it from `job+0x18`. |
+| `ScriptContext.GlobalStateXor` | `0x298` | Lua VM init 0x2539220 writes the `lua_State*` from `lua_newstate` XOR-obfuscated with the low 32 bits of the field address: `stored_lo = lo32(L) ^ key`, `stored_hi = hi32(L) ^ key`, `key = low32(sc+0x298)`. The backend decodes it and validates `tt == 9` (thread) at `[L]`. |
+| `Luau.luau_load` | `rva 0x20dffbc` | Bytecode-only loader (`readFunction`/`loadProto` at 0x20e0e00, `checkHeader` 0x20e0afc accepts versions 3..14, type versions 1..3). |
+| `Luau.lua_newthread` | `rva 0x20bcbb8` | Coroutine `luaL_Reg` table entry `create`; allocates a 0x88-byte thread (`tt = 9`). |
+| `Luau.lua_resume` | `rva 0x20cc330` | 3-argument `lua_resume(L, from, nargs)`. No `lua_pcall` exists in this build. |
+| `Luau.luaL_tolstring` | `rva 0x20c2748` | Error stringifier (uses `__tostring`, returns the stack string). |
+| `OpcodeLookupTable` | `rva 0x52172c8` | 256-byte permutation used by the bytecode loader at 0x20e11dc: `internal = table[wire]`. |
+| `OpcodeDecodeTable` | `rva 0x52173c8` | 256-byte permutation: `standard = table[internal]`, then 0x20e2104 returns the instruction length (1 or 2 words) for that standard opcode. |
+
+### Executing scripts on 2.751.1608
+
+The client ships no Luau source compiler (no parser/codegen strings in
+RobloxLib) — `luau_load` only accepts bytecode. The device build is
+`release/751` (upstream `luau-lang/luau` tag `0.751`):
+
+1. Compile on the host: `luau-compile --binary -O2 -g0 script.luau > script.bc`
+   (emits bytecode version 14, type version 3 — the range `checkHeader` accepts).
+2. `POST /opcodes/load` — reads `OpcodeLookupTable`/`OpcodeDecodeTable` from
+   RobloxLib and builds the standard→wire opcode map.
+3. `POST /execute` or `POST /execute-bytecode` with the compiled chunk as the
+   body — the backend parses the chunk (`parseLuauBytecode`, versions 3..14),
+   rewrites every instruction opcode to the build's wire opcode, loads it with
+   `luau_load` on a fresh thread and resumes it with `lua_resume`.
+
+### lua_State layout in 2.751.1608
+
+`sizeof(lua_State) = 0x88`; `+0x00` tt (9 = thread), `+0x18` top, `+0x20`
+global, `+0x38` stack, `+0x40` ci, `+0x48` stacksize (45), `+0x70` gt; the
+`global_State` of the main thread is embedded at `L+0x90` (`lua_newstate`
+0x20d671c allocates 0x5800 bytes). This differs from the Leeksov reference ABI
+in §5 — do not mix them.
