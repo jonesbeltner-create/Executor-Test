@@ -230,8 +230,22 @@ def write_manifest(stage_dir, base_url, meta):
 
 
 # --------------------------------------------------------------------------- modes
+class OtaRequestHandler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {
+        **http.server.SimpleHTTPRequestHandler.extensions_map,
+        ".xml": "application/xml",
+        ".plist": "application/xml",
+        ".ipa": "application/octet-stream",
+        ".mobileprovision": "application/octet-stream",
+    }
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+
 def run_local_server(stage_dir, port):
-    handler = lambda *a, **kw: http.server.SimpleHTTPRequestHandler(*a, directory=stage_dir, **kw)
+    handler = lambda *a, **kw: OtaRequestHandler(*a, directory=stage_dir, **kw)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -270,8 +284,11 @@ def mode_tunnel(args, stage_dir, meta):
     log(f"local HTTP server: http://127.0.0.1:{port}/ (serving {stage_dir})")
     cf = find_cloudflared()
     log(f"starting cloudflared tunnel ({cf})")
-    proc = subprocess.Popen([cf, "tunnel", "--url", f"http://localhost:{port}", "--no-autoupdate"],
+    proc = subprocess.Popen([cf, "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate"],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    tunnel_log_path = os.path.join(tempfile.gettempdir(), "unitedone_tunnel.log")
+    tunnel_log = open(tunnel_log_path, "w", encoding="utf-8")
+    log(f"cloudflared log: {tunnel_log_path}")
     tunnel_url = None
     url_re = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
     start = time.time()
@@ -281,6 +298,8 @@ def mode_tunnel(args, stage_dir, meta):
             if proc.poll() is not None:
                 break
             continue
+        tunnel_log.write(line)
+        tunnel_log.flush()
         if "trycloudflare.com" in line:
             log("cloudflared: " + line.strip())
         m = url_re.search(line)
