@@ -74,7 +74,8 @@ def read_ipa_metadata(ipa_path):
 def build_manifest(ipa_url, icon_url, meta):
     assets = [{"kind": "software-package", "url": ipa_url}]
     if icon_url:
-        assets.append({"kind": "display-image", "needs-shine": False, "url": icon_url})
+        base = icon_url.rsplit("/", 1)[0]
+        assets.append({"kind": "display-image", "needs-shine": False, "url": f"{base}/icon-57.png"})
         assets.append({"kind": "full-size-image", "needs-shine": False, "url": icon_url})
     manifest = {
         "items": [
@@ -200,7 +201,8 @@ def wait_until_served(manifest_url, ipa_url, timeout=60):
 def stage(ipa_path, stage_dir, meta):
     os.makedirs(stage_dir, exist_ok=True)
     shutil.copyfile(ipa_path, os.path.join(stage_dir, "patched.ipa"))
-    make_icon(os.path.join(stage_dir, "icon.png"))
+    make_icon(os.path.join(stage_dir, "icon.png"), 512)
+    make_icon(os.path.join(stage_dir, "icon-57.png"), 57)
     return os.path.join(stage_dir, "patched.ipa")
 
 
