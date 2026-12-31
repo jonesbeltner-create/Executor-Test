@@ -148,3 +148,38 @@ Scan it with the iPhone Camera app, tap Install, then open the app.
   distribution certificate whose provisioning profile includes the iPhone
   UDID and the bundle id). Put them in `C:\Users\rayan\unitedone-signing\`
   and the pipeline can be finished in one command.
+
+## No certificate? Free Apple ID route (iloader)
+
+Apple does not issue signing certificates anonymously. The only free source is
+a free Apple ID: Apple gives every Apple ID a "Personal Team" development
+certificate (valid **7 days**, max 3 active sideloaded apps, up to 10 App IDs
+per week, and the provisioning profile must list the iPhone's UDID).
+
+`C:\Users\rayan\unitedone-signing\` is prepared with:
+
+| File | What it is |
+|---|---|
+| `iloader.exe` | Official iloader v2.4.8 (Windows x64, open source): signs with a free Apple ID, registers the device UDID, creates the cert + profile, installs the IPA |
+| `patched.ipa` | UnitedOne Device Test + `libUnitedOne.dylib` injected |
+| `patched_roblox.ipa` | Decrypted Roblox 2.751.1608 + `libUnitedOne.dylib` injected (98.9 MB) |
+| `test_app.ipa` | Device test app before injection |
+| `AppleMobileDeviceSupport64.msi` | Apple USB driver (usbmuxd) extracted from the official iTunes setup |
+| `iTunes64Setup.exe` | Official iTunes 12.13 setup from apple.com |
+
+Steps:
+
+1. Install the Apple USB driver (needs admin / UAC "Yes"):
+   `msiexec /i C:\Users\rayan\unitedone-signing\AppleMobileDeviceSupport64.msi`
+2. Connect the iPhone by USB and tap **Trust This Computer**.
+3. Run `C:\Users\rayan\unitedone-signing\iloader.exe`, sign in with the Apple ID
+   (email + password + 2FA), choose **Import IPA** and select `patched.ipa`
+   (or `patched_roblox.ipa`). iloader creates the certificate and provisioning
+   profile, registers the UDID, signs and installs.
+4. The Device Test app shows `RESULT: dylib loaded + console reachable on this iPhone`;
+   for patched Roblox, open Safari on the iPhone at `http://127.0.0.1:38470`
+   (token `unitedone`).
+
+Optional cable-free setup: in iloader choose **Install SideStore** while the
+iPhone is connected; SideStore stores the free certificate and can re-sign and
+install apps over Wi-Fi (refresh before the 7-day expiry).
