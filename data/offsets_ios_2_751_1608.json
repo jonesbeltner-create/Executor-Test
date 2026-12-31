@@ -65,6 +65,14 @@
     "Luau.lua_newstate": {
       "kind": "rva",
       "value": 34432796
+    },
+    "OpcodeLookupTable": {
+      "kind": "rva",
+      "value": 86078152
+    },
+    "OpcodeDecodeTable": {
+      "kind": "rva",
+      "value": 86078408
     }
   }
 }

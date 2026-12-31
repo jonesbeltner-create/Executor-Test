@@ -389,6 +389,25 @@ LocalHttpResponse handleServerRequest(u1_context* ctx, const LocalHttpRequest& r
   }
   if (request.method == "POST" && request.path == "/execute") {
     if (!authorized(ctx, request)) return errorReply(401, "missing or invalid X-UnitedOne-Token");
+    // Compiled Luau chunks (luau-compile --binary) posted to /execute are routed
+    // through the bytecode path so the build's opcode tables are applied.
+    if (looksLikeLuauBytecode(request.body)) {
+      char message[2048] = {0};
+      const int rc = u1_execute_bytecode(ctx, request.body.data(),
+                                         static_cast<int>(request.body.size()), "=unitedone",
+                                         message, static_cast<int>(sizeof(message)));
+      if (rc != 0) {
+        Json document = Json::object();
+        document.set("ok", Json(false));
+        document.set("error",
+                     Json(message[0] ? std::string(message) : std::string(u1_last_error(ctx))));
+        return jsonReply(422, document);
+      }
+      Json document = Json::object();
+      document.set("ok", Json(true));
+      document.set("message", Json(std::string(message)));
+      return jsonReply(200, document);
+    }
     std::string source = request.body;
     std::string chunk = "=unitedone";
     if (!request.body.empty() && request.body.front() == '{') {

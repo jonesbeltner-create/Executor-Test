@@ -49,6 +49,12 @@ class Reader {
     return true;
   }
 
+  bool seekTo(size_t target) {
+    if (!ok_ || target > data_.size()) return fail();
+    offset_ = target;
+    return true;
+  }
+
   bool fail() {
     ok_ = false;
     return false;
@@ -101,6 +107,41 @@ bool skipConstants(Reader& r, uint32_t count, uint32_t stringCount) {
       }
       case 7:  // LBC_CONSTANT_VECTOR (4 floats)
         if (!r.skip(16)) return false;
+        break;
+      case 8: {  // LBC_CONSTANT_TABLE_WITH_CONSTANTS (key + int32 constant index)
+        uint32_t keys = 0;
+        if (!r.readVarInt(keys)) return false;
+        for (uint32_t k = 0; k < keys; ++k) {
+          uint32_t key = 0;
+          if (!r.readVarInt(key) || !r.skip(4)) return false;
+        }
+        break;
+      }
+      case 9:  // LBC_CONSTANT_INTEGER_DEPRECATED (int64)
+        if (!r.skip(8)) return false;
+        break;
+      case 10: {  // LBC_CONSTANT_CLASS_SHAPE
+        uint32_t classId = 0;
+        uint32_t numProperties = 0;
+        uint32_t numMethods = 0;
+        uint8_t privateFields = 0;
+        uint8_t privateMethods = 0;
+        if (!r.readVarInt(classId) || !r.readU8(privateFields) || !r.readU8(privateMethods) ||
+            !r.readVarInt(numProperties) || !r.readVarInt(numMethods)) {
+          return false;
+        }
+        const uint32_t membersWithoutPrivateMethods =
+            numMethods + numProperties - privateMethods;
+        const uint32_t publicFields = numProperties - privateFields;
+        const uint32_t publicMethods = membersWithoutPrivateMethods - numProperties;
+        for (uint32_t k = 0; k < publicFields + publicMethods; ++k) {
+          uint32_t member = 0;
+          if (!r.readVarInt(member)) return false;
+        }
+        break;
+      }
+      case 11:  // LBC_CONSTANT_VECTORD (4 doubles)
+        if (!r.skip(32)) return false;
         break;
       default:
         return false;
@@ -187,7 +228,7 @@ std::optional<BytecodeImage> parseLuauBytecode(std::string_view data) {
   BytecodeImage image;
 
   if (!r.readU8(image.version)) return std::nullopt;
-  if (image.version < 3 || image.version > 6) return std::nullopt;
+  if (image.version < 3 || image.version > 14) return std::nullopt;
   if (image.version >= 4) {
     if (!r.readU8(image.typesVersion)) return std::nullopt;
     if (image.typesVersion < 1 || image.typesVersion > 3) return std::nullopt;
@@ -201,19 +242,39 @@ std::optional<BytecodeImage> parseLuauBytecode(std::string_view data) {
   }
   image.stringCount = stringCount;
 
+  // Userdata type remapping table (types version 3): index byte followed by a
+  // string table reference, terminated by a zero index.
+  if (image.typesVersion == 3) {
+    uint8_t index = 0;
+    if (!r.readU8(index)) return std::nullopt;
+    while (index != 0) {
+      uint32_t name = 0;
+      if (!r.readVarInt(name) || name > stringCount) return std::nullopt;
+      if (!r.readU8(index)) return std::nullopt;
+    }
+  }
+
   uint32_t protoCount = 0;
   if (!r.readVarInt(protoCount) || protoCount == 0 || protoCount > data.size()) return std::nullopt;
   image.protos.reserve(protoCount);
 
   for (uint32_t i = 0; i < protoCount; ++i) {
+    uint32_t protoSize = 0;
+    size_t protoStart = 0;
+    if (image.version >= 12) {
+      if (!r.readVarInt(protoSize)) return std::nullopt;
+      protoStart = r.offset();
+    }
+
     uint8_t header[4] = {};
     for (uint8_t& byte : header) {
       if (!r.readU8(byte)) return std::nullopt;
     }
+    uint8_t flags = 0;
     if (image.version >= 4) {
-      uint8_t flags = 0;
+      if (!r.readU8(flags)) return std::nullopt;
       uint32_t typesize = 0;
-      if (!r.readU8(flags) || !r.readVarInt(typesize) || !r.skip(typesize)) return std::nullopt;
+      if (!r.readVarInt(typesize) || !r.skip(typesize)) return std::nullopt;
     }
 
     BytecodeProto proto;
@@ -246,7 +307,7 @@ std::optional<BytecodeImage> parseLuauBytecode(std::string_view data) {
       if (!r.readU8(linegaplog2) || linegaplog2 > 31) return std::nullopt;
       if (!r.skip(sizecode)) return std::nullopt;
       int64_t intervals = ((static_cast<int64_t>(sizecode) - 1) >> linegaplog2) + 1;
-      if (!r.skip(static_cast<size_t>(intervals) * 4)) return std::nullopt;
+      if (intervals <= 0 || !r.skip(static_cast<size_t>(intervals) * 4)) return std::nullopt;
     }
 
     uint8_t debuginfo = 0;
@@ -268,6 +329,35 @@ std::optional<BytecodeImage> parseLuauBytecode(std::string_view data) {
         uint32_t name = 0;
         if (!r.readVarInt(name) || name > stringCount) return std::nullopt;
       }
+    }
+
+    // Feedback vector slots (bytecode version 11+).
+    if (image.version >= 11) {
+      uint32_t feedbackSlots = 0;
+      if (!r.readVarInt(feedbackSlots)) return std::nullopt;
+      for (uint32_t j = 0; j < feedbackSlots; ++j) {
+        uint8_t slotType = 0;
+        if (!r.readU8(slotType)) return std::nullopt;
+        uint32_t payload = 0;
+        if (slotType == 0 || slotType == 1) {  // LFT_CALLTARGET / LFT_CONSTRUCT
+          if (!r.readVarInt(payload)) return std::nullopt;
+        }
+      }
+    }
+
+    // Inlined function cost (bytecode version 12+, LPF_INLINABLE).
+    if (image.version >= 12) {
+      if ((flags & 0x08u) != 0) {
+        uint64_t cost = 0;
+        for (unsigned shift = 0; shift < 70; shift += 7) {
+          uint8_t byte = 0;
+          if (!r.readU8(byte)) return std::nullopt;
+          if (shift < 64) cost |= uint64_t(byte & 0x7Fu) << shift;
+          if (!(byte & 0x80u)) break;
+        }
+        (void)cost;
+      }
+      if (!r.seekTo(protoStart + protoSize)) return std::nullopt;
     }
   }
 

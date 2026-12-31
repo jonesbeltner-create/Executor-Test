@@ -77,6 +77,7 @@ std::string makeLuauChunk(uint8_t version, const std::vector<uint32_t>& code, bo
   w.varint(1);
   w.varint(4);
   w.bytes("main", 4);
+  if (version >= 5) w.u8(0);  // userdata remap table terminator (types version 3)
   w.varint(1);
   w.u8(8);  // maxstacksize
   w.u8(2);  // numparams
@@ -1211,9 +1212,38 @@ void testLuauBytecodeParser() {
   std::string v2 = full;
   v2[0] = 2;
   CHECK(!parseLuauBytecode(v2).has_value());
-  std::string v7 = full;
-  v7[0] = 7;
-  CHECK(!parseLuauBytecode(v7).has_value());
+  std::string v15 = full;
+  v15[0] = 15;
+  CHECK(!parseLuauBytecode(v15).has_value());
+
+  // Real release-751 bytecode (luau-compile --binary -O2 -g0): version 14,
+  // types version 3, userdata remap table, feedback slots and inline cost.
+  {
+    const char* hex =
+        "0e030401780179026869057072696e740002170302000008000221020001160202000000010000000001950108000001080016410000004000000036"
+        "0105000404010004020a0004030100380207000f06019901000000270704062105060710050199010000003902f9ff0c020800000070400f03019901"
+        "0000000f040198030000001502030116000100090600030102000000000000f03f030203030802010200000003040000000200000000000000400304"
+        "0400007040010001000000007601";
+    auto nibble = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
+    std::string chunk;
+    for (size_t i = 0; hex[i] && hex[i + 1]; i += 2) {
+      chunk.push_back(static_cast<char>((nibble(hex[i]) << 4) | nibble(hex[i + 1])));
+    }
+    auto image = parseLuauBytecode(chunk);
+    CHECK(image.has_value());
+    if (image) {
+      CHECK_EQ(static_cast<int>(image->version), 14);
+      CHECK_EQ(static_cast<int>(image->typesVersion), 3);
+      CHECK_EQ(image->stringCount, size_t(4));
+      CHECK(image->protos.size() >= 2);
+      for (const BytecodeProto& proto : image->protos) {
+        CHECK(proto.codeCount > 0);
+        CHECK(proto.codeOffset + proto.codeCount * 4 <= chunk.size());
+      }
+    }
+    CHECK(looksLikeLuauBytecode(chunk));
+    CHECK(!parseLuauBytecode(std::string_view(chunk).substr(0, chunk.size() - 1)).has_value());
+  }
   std::string badTypes = full;
   badTypes[1] = 9;
   CHECK(!parseLuauBytecode(badTypes).has_value());
@@ -1224,7 +1254,7 @@ void testLuauBytecodeParser() {
   // constants start after: header(2) + strings + proto header + code; find nil tag (0x00) by rebuilding
   {
     BytecodeWriter probe;
-    probe.u8(6); probe.u8(3); probe.varint(1); probe.varint(4); probe.bytes("main", 4); probe.varint(1);
+    probe.u8(6); probe.u8(3); probe.varint(1); probe.varint(4); probe.bytes("main", 4); probe.u8(0); probe.varint(1);
     probe.u8(8); probe.u8(2); probe.u8(1); probe.u8(0); probe.u8(0); probe.u8(4);
     probe.bytes("\x05\x02\x0f\x0f", 4);
     probe.varint(static_cast<uint32_t>(code.size()));

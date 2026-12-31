@@ -69,7 +69,7 @@ struct BytecodeImage {
   std::vector<BytecodeProto> protos;
 };
 
-// Walks a Luau bytecode chunk (versions 3..6, the range Roblox's Luau emits)
+// Walks a Luau bytecode chunk (versions 3..14, the range Roblox's Luau loads)
 // far enough to locate every proto's code array. Fails cleanly on truncated,
 // malformed or unsupported input.
 U1_API std::optional<BytecodeImage> parseLuauBytecode(std::string_view data);
