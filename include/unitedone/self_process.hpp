@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <mutex>
 #include <vector>
 
@@ -27,6 +28,7 @@ class SelfProcess : public Process {
   mutable std::mutex mutex_;
   mutable std::vector<MemoryRegion> cache_;
   mutable bool cacheReady_ = false;
+  mutable std::chrono::steady_clock::time_point cacheTime_{};
 };
 
 }  // namespace unitedone

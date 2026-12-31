@@ -130,8 +130,12 @@ std::vector<MemoryRegion> enumerateSelfRegions() {
 
 std::vector<MemoryRegion> SelfProcess::memoryRegions() const {
   std::lock_guard<std::mutex> lock(mutex_);
-  cache_ = enumerateSelfRegions();
-  cacheReady_ = true;
+  const auto now = std::chrono::steady_clock::now();
+  if (!cacheReady_ || now - cacheTime_ > std::chrono::milliseconds(500)) {
+    cache_ = enumerateSelfRegions();
+    cacheReady_ = true;
+    cacheTime_ = now;
+  }
   return cache_;
 }
 
