@@ -82,7 +82,8 @@ def build_manifest(ipa_url, icon_url, meta):
                 "assets": assets,
                 "metadata": {
                     "bundle-identifier": meta["bundle_id"],
-                    "bundle-version": meta["version"],
+                    # Apple's manifest spec: bundle-version is CFBundleVersion.
+                    "bundle-version": meta["build"],
                     "kind": "software",
                     "title": meta["title"],
                 },
