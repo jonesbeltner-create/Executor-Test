@@ -76,6 +76,10 @@ LuauVm LuauVm::fromGame(const Game& game) {
   bind(vm.api_.typename_, "luaL_typename");
   bind(vm.api_.where, "luaL_where");
 
+  if (auto offset = game.field("Luau.CallbacksPostResume")) {
+    vm.postResumeOffset_ = *offset;
+  }
+
   return vm;
 }
 
@@ -145,6 +149,13 @@ std::vector<std::string> LuauVm::invalidEntryPoints() const {
   check("luaL_typename", api_.typename_);
   check("luaL_where", api_.where);
   return invalid;
+}
+
+std::optional<uintptr_t> LuauVm::writableSlot(State* globalState, uint64_t offset) const {
+  if (!game_ || !globalState || offset == 0) return std::nullopt;
+  const uintptr_t slot = reinterpret_cast<uintptr_t>(globalState) + static_cast<uintptr_t>(offset);
+  if (!game_->process().isWritable(slot, sizeof(uintptr_t))) return std::nullopt;
+  return slot;
 }
 
 std::optional<LuauVm::State*> LuauVm::globalState() const {

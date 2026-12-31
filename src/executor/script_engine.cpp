@@ -1,6 +1,7 @@
 #include "unitedone/executor/script_engine.hpp"
 
 #include "unitedone/bytecode.hpp"
+#include "unitedone/executor/vm_dispatch.hpp"
 #include "unitedone/luau_compiler.hpp"
 
 namespace unitedone::executor {
@@ -111,17 +112,53 @@ std::string InProcessVmBackend::lastError(void* thread) {
   return message ? std::string(message) : std::string();
 }
 
+std::optional<uintptr_t> InProcessVmBackend::dispatchSlot(void* globalState) {
+  if (!globalState) return std::nullopt;
+  const uint64_t offset = vm_.postResumeOffset();
+  if (offset == 0) return std::nullopt;
+  return vm_.writableSlot(static_cast<LuauVm::State*>(globalState), offset);
+}
+
 ScriptEngine::ScriptEngine(std::unique_ptr<VmBackend> backend) : backend_(std::move(backend)) {}
+
+ScriptEngine::~ScriptEngine() = default;
+
+bool ScriptEngine::ensureDispatcher() {
+  if (dispatcher_) return true;
+  if (!backend_) return false;
+  dispatcher_ = std::make_unique<VmThreadDispatcher>(
+      [this](const DispatchRequest& request, void* fromThread) {
+        Result<ExecutionResult> result = executeOnThread(request, fromThread);
+        if (result) return result.value();
+        ExecutionResult failed;
+        failed.chunkName = request.chunkName;
+        failed.success = false;
+        failed.status = -1;
+        failed.message = result.error().message;
+        return failed;
+      });
+  return true;
+}
+
+bool ScriptEngine::dispatchInstalled() const {
+  return dispatcher_ && dispatcher_->installed();
+}
+
+void ScriptEngine::onVmPostResume(void* thread) {
+  if (dispatcher_) dispatcher_->onPostResume(thread);
+}
 
 Result<ExecutionResult> ScriptEngine::executeBytecode(std::string_view bytecode,
                                                       std::string_view chunkName) {
-  return execute(bytecode, chunkName);
+  return run(bytecode, chunkName);
 }
 
 Result<ExecutionResult> ScriptEngine::execute(std::string_view source,
                                               std::string_view chunkName) {
-  ExecutionResult result;
-  result.chunkName = std::string(chunkName);
+  return run(source, chunkName);
+}
+
+Result<ExecutionResult> ScriptEngine::run(std::string_view payload, std::string_view chunkName) {
   if (!backend_) {
     return Result<ExecutionResult>::failure(kUnsupported, "no VM backend configured");
   }
@@ -130,6 +167,33 @@ Result<ExecutionResult> ScriptEngine::execute(std::string_view source,
     return Result<ExecutionResult>::failure(kUnsupported,
                                             reason.empty() ? "VM backend unavailable" : reason);
   }
+  void* global = backend_->globalState();
+  if (!global) {
+    return Result<ExecutionResult>::failure(
+        kExecutionError,
+        "global Lua state is not available; add \"ScriptContext.GlobalState\" (field offset) "
+        "to the runtime offset set");
+  }
+  DispatchRequest request{std::string(chunkName), std::string(payload)};
+  if (auto slot = backend_->dispatchSlot(global)) {
+    if (ensureDispatcher() && dispatcher_->install(*slot)) {
+      ExecutionResult dispatched;
+      if (dispatcher_->submit(request, dispatched, dispatchTimeoutMs_)) {
+        return Result<ExecutionResult>(dispatched);
+      }
+      return Result<ExecutionResult>::failure(
+          kExecutionError,
+          "timed out waiting for the game's script thread; the game may be paused or not running "
+          "scripts");
+    }
+  }
+  return executeOnThread(request, nullptr);
+}
+
+Result<ExecutionResult> ScriptEngine::executeOnThread(const DispatchRequest& request,
+                                                      void* fromThread) {
+  ExecutionResult result;
+  result.chunkName = request.chunkName;
   void* global = backend_->globalState();
   if (!global) {
     return Result<ExecutionResult>::failure(
@@ -147,14 +211,14 @@ Result<ExecutionResult> ScriptEngine::execute(std::string_view source,
   if (!thread) {
     return Result<ExecutionResult>::failure(kExecutionError, "lua_newthread failed");
   }
-  const int loadStatus = backend_->load(thread, chunkName, source);
+  const int loadStatus = backend_->load(thread, request.chunkName, request.payload);
   if (loadStatus != 0) {
     result.status = loadStatus;
     result.success = false;
     result.message = backend_->lastError(thread);
-    return result;
+    return Result<ExecutionResult>(result);
   }
-  const int status = backend_->resume(thread, nullptr, 0);
+  const int status = backend_->resume(thread, fromThread, 0);
   result.status = status;
   if (status == 0) {
     result.success = true;
@@ -166,7 +230,7 @@ Result<ExecutionResult> ScriptEngine::execute(std::string_view source,
     result.success = false;
     result.message = backend_->lastError(thread);
   }
-  return result;
+  return Result<ExecutionResult>(result);
 }
 
 }  // namespace unitedone::executor

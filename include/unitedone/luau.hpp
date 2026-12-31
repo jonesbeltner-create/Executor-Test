@@ -101,10 +101,20 @@ class LuauVm {
   // "DataModel.GlobalState".
   std::optional<State*> globalState() const;
 
+  // Byte offset of lua_Callbacks::postresume inside global_State, from the
+  // optional "Luau.CallbacksPostResume" offset (0 when not in the offset set).
+  uint64_t postResumeOffset() const { return postResumeOffset_; }
+
+  // Returns globalState + offset when that slot is readable and writable in
+  // the target process, so callers never touch an offset that does not match
+  // the binary.
+  std::optional<uintptr_t> writableSlot(State* globalState, uint64_t offset) const;
+
  private:
   const Game* game_ = nullptr;
   Api api_{};
   std::vector<std::string> missing_;
+  uint64_t postResumeOffset_ = 0;
 };
 
 }  // namespace unitedone

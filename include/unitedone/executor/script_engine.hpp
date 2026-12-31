@@ -13,6 +13,9 @@
 
 namespace unitedone::executor {
 
+struct DispatchRequest;
+class VmThreadDispatcher;
+
 struct ExecutionResult {
   bool success = false;
   int status = 0;  // 0 = ok, 1 = yielded, >1 = error
@@ -42,6 +45,13 @@ class VmBackend {
   virtual std::string lastError(void* thread) = 0;
   virtual int identity() const = 0;
   virtual void setIdentity(int identity) = 0;
+  // Address of the global state's lua_Callbacks::postresume slot when the
+  // backend can route execution onto the game's VM thread; nullopt means
+  // scripts run on the calling thread.
+  virtual std::optional<uintptr_t> dispatchSlot(void* globalState) {
+    (void)globalState;
+    return std::nullopt;
+  }
 };
 
 // Real backend that calls the resolved Luau C API inside the game process.
@@ -56,6 +66,7 @@ class InProcessVmBackend : public VmBackend {
   int load(void* thread, std::string_view chunkName, std::string_view source) override;
   int resume(void* thread, void* from, int argCount) override;
   std::string lastError(void* thread) override;
+  std::optional<uintptr_t> dispatchSlot(void* globalState) override;
   int identity() const override { return identity_; }
   void setIdentity(int identity) override { identity_ = identity; }
   void setGlobalStateOverride(void* state) { globalStateOverride_ = state; }
@@ -78,19 +89,34 @@ class InProcessVmBackend : public VmBackend {
 class ScriptEngine {
  public:
   explicit ScriptEngine(std::unique_ptr<VmBackend> backend);
+  ~ScriptEngine();
 
   // Loads and runs Luau source or precompiled bytecode (luau_load accepts
-  // bytecode on iOS Roblox; compile source with the matching Luau compiler).
+  // bytecode on iOS Roblox; source is compiled in-process).
   Result<ExecutionResult> execute(std::string_view source,
                                   std::string_view chunkName = "=unitedone");
   Result<ExecutionResult> executeBytecode(std::string_view bytecode,
                                           std::string_view chunkName = "=unitedone");
 
+  // How long execute() waits for the game's VM thread when dispatch is active
+  // (the backend exposes a dispatch slot for the current global state).
+  void setDispatchTimeoutMs(int timeoutMs) { dispatchTimeoutMs_ = timeoutMs; }
+  int dispatchTimeoutMs() const { return dispatchTimeoutMs_; }
+  bool dispatchInstalled() const;
+  // Runs the VM hook body on the calling thread (the VM thread on device).
+  void onVmPostResume(void* thread);
+
   VmBackend& backend() { return *backend_; }
   const VmBackend& backend() const { return *backend_; }
 
  private:
+  Result<ExecutionResult> run(std::string_view payload, std::string_view chunkName);
+  Result<ExecutionResult> executeOnThread(const DispatchRequest& request, void* fromThread);
+  bool ensureDispatcher();
+
   std::unique_ptr<VmBackend> backend_;
+  std::unique_ptr<VmThreadDispatcher> dispatcher_;
+  int dispatchTimeoutMs_ = 2000;
 };
 
 }  // namespace unitedone::executor

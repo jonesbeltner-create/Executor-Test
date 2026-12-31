@@ -1,9 +1,12 @@
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "unitedone/bytecode.hpp"
@@ -23,6 +26,7 @@
 #include "unitedone/executor/luau_env.hpp"
 #include "unitedone/executor/filesystem.hpp"
 #include "unitedone/executor/script_engine.hpp"
+#include "unitedone/executor/vm_dispatch.hpp"
 
 using namespace unitedone;
 
@@ -1804,6 +1808,229 @@ void testLuauCompiler() {
   }
 }
 
+std::atomic<int> gOriginalPostResumeCalls{0};
+
+void originalPostResume(void*) {
+  gOriginalPostResumeCalls.fetch_add(1);
+}
+
+class DispatchBackend : public executor::VmBackend {
+ public:
+  void* slot = nullptr;
+  std::thread::id prepareThread;
+  std::thread::id loadThread;
+  std::thread::id resumeThread;
+  void* resumeFrom = nullptr;
+  std::string chunk;
+  std::string loaded;
+  int loadCount = 0;
+  int resumeStatus = 0;
+  std::string error = "backend error";
+
+  bool available(std::string&) const override { return true; }
+  bool prepare(void*, std::string*) override {
+    prepareThread = std::this_thread::get_id();
+    return true;
+  }
+  void* globalState() override { return this; }
+  std::optional<uintptr_t> dispatchSlot(void*) override {
+    return reinterpret_cast<uintptr_t>(&slot);
+  }
+  void* newThread(void*) override { return this; }
+  int load(void*, std::string_view name, std::string_view source) override {
+    loadThread = std::this_thread::get_id();
+    chunk = std::string(name);
+    loaded = std::string(source);
+    ++loadCount;
+    return 0;
+  }
+  int resume(void*, void* from, int) override {
+    resumeThread = std::this_thread::get_id();
+    resumeFrom = from;
+    return resumeStatus;
+  }
+  std::string lastError(void*) override { return error; }
+  int identity() const override { return 2; }
+  void setIdentity(int) override {}
+};
+
+void testVmDispatch() {
+  using Thunk = void (*)(void*);
+
+  // Dispatcher: install, chaining, submit through the hook, uninstall.
+  gOriginalPostResumeCalls = 0;
+  void* slot = reinterpret_cast<void*>(&originalPostResume);
+  int ran = 0;
+  std::thread::id ranOn;
+  void* seenFrom = nullptr;
+  executor::VmThreadDispatcher dispatcher(
+      [&](const executor::DispatchRequest& request, void* from) {
+        ++ran;
+        ranOn = std::this_thread::get_id();
+        seenFrom = from;
+        executor::ExecutionResult result;
+        result.success = true;
+        result.message = request.payload + "@" + request.chunkName;
+        return result;
+      });
+  CHECK(executor::VmThreadDispatcher::active() == nullptr);
+  CHECK(dispatcher.install(reinterpret_cast<uintptr_t>(&slot)));
+  CHECK(dispatcher.installed());
+  CHECK(executor::VmThreadDispatcher::active() == &dispatcher);
+  CHECK(dispatcher.originalCallback() == reinterpret_cast<uintptr_t>(&originalPostResume));
+  CHECK(slot != nullptr);
+  CHECK(slot != reinterpret_cast<void*>(&originalPostResume));
+  CHECK(dispatcher.install(reinterpret_cast<uintptr_t>(&slot)));
+  CHECK(dispatcher.originalCallback() == reinterpret_cast<uintptr_t>(&originalPostResume));
+
+  Thunk thunk = reinterpret_cast<Thunk>(slot);
+  int fakeThread = 0;
+  thunk(&fakeThread);
+  CHECK_EQ(gOriginalPostResumeCalls.load(), 1);
+  CHECK_EQ(ran, 0);
+
+  std::atomic<bool> stop{false};
+  std::thread vmThread([&] {
+    while (!stop.load()) {
+      void* current = *reinterpret_cast<void* volatile*>(&slot);
+      reinterpret_cast<Thunk>(current)(&fakeThread);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  });
+  executor::ExecutionResult out;
+  CHECK(dispatcher.submit({"=chunk", "print(1)"}, out, 2000));
+  CHECK(out.success);
+  CHECK_EQ(out.message, std::string("print(1)@=chunk"));
+  CHECK_EQ(ran, 1);
+  CHECK(ranOn == vmThread.get_id());
+  CHECK(seenFrom == &fakeThread);
+  stop.store(true);
+  vmThread.join();
+  CHECK(gOriginalPostResumeCalls.load() >= 2);
+
+  dispatcher.uninstall();
+  CHECK(!dispatcher.installed());
+  CHECK(slot == reinterpret_cast<void*>(&originalPostResume));
+  CHECK(executor::VmThreadDispatcher::active() == nullptr);
+
+  // Timeout: the request is cancelled and never runs later.
+  int cancelledRan = 0;
+  executor::VmThreadDispatcher timeoutDispatcher(
+      [&](const executor::DispatchRequest&, void*) {
+        ++cancelledRan;
+        return executor::ExecutionResult();
+      });
+  void* timeoutSlot = nullptr;
+  CHECK(timeoutDispatcher.install(reinterpret_cast<uintptr_t>(&timeoutSlot)));
+  executor::ExecutionResult timedOut;
+  CHECK(!timeoutDispatcher.submit({"=x", "y"}, timedOut, 40));
+  reinterpret_cast<Thunk>(timeoutSlot)(&fakeThread);
+  CHECK_EQ(cancelledRan, 0);
+  timeoutDispatcher.uninstall();
+  CHECK(timeoutSlot == nullptr);
+
+  // A submit issued from the VM thread runs inline instead of deadlocking.
+  executor::VmThreadDispatcher* nestedPtr = nullptr;
+  int nestedRan = 0;
+  executor::VmThreadDispatcher nestedDispatcher(
+      [&](const executor::DispatchRequest& request, void*) {
+        executor::ExecutionResult inner;
+        inner.success = true;
+        if (request.chunkName == "=inner") {
+          ++nestedRan;
+          return inner;
+        }
+        executor::ExecutionResult innerResult;
+        const bool ok = nestedPtr->submit({"=inner", "x"}, innerResult, 100);
+        inner.success = ok && innerResult.success;
+        inner.message = "outer";
+        return inner;
+      });
+  nestedPtr = &nestedDispatcher;
+  void* nestedSlot = nullptr;
+  CHECK(nestedDispatcher.install(reinterpret_cast<uintptr_t>(&nestedSlot)));
+  executor::ExecutionResult outerResult;
+  std::atomic<bool> submitterDone{false};
+  std::thread submitter([&] {
+    nestedPtr->submit({"=outer", "y"}, outerResult, 2000);
+    submitterDone.store(true);
+  });
+  while (!submitterDone.load()) {
+    reinterpret_cast<Thunk>(nestedSlot)(&fakeThread);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  submitter.join();
+  CHECK(outerResult.success);
+  CHECK_EQ(outerResult.message, std::string("outer"));
+  CHECK_EQ(nestedRan, 1);
+  nestedDispatcher.uninstall();
+
+  // ScriptEngine: executes through the hook on the VM thread.
+  gOriginalPostResumeCalls = 0;
+  auto owned = std::make_unique<DispatchBackend>();
+  DispatchBackend* backend = owned.get();
+  backend->slot = reinterpret_cast<void*>(&originalPostResume);
+  executor::ScriptEngine engine(std::move(owned));
+  engine.setDispatchTimeoutMs(2000);
+  CHECK_EQ(engine.dispatchTimeoutMs(), 2000);
+  CHECK(!engine.dispatchInstalled());
+
+  std::atomic<bool> stopEngine{false};
+  int engineThread = 0;
+  std::thread vm([&] {
+    while (!stopEngine.load()) {
+      void* current = *reinterpret_cast<void* volatile*>(&backend->slot);
+      reinterpret_cast<Thunk>(current)(&engineThread);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  });
+  auto result = engine.execute("print('hi')", "=dispatch");
+  CHECK(result.ok());
+  if (result.ok()) CHECK(result.value().success);
+  CHECK(engine.dispatchInstalled());
+  CHECK_EQ(backend->loaded, std::string("print('hi')"));
+  CHECK_EQ(backend->chunk, std::string("=dispatch"));
+  CHECK(backend->prepareThread == vm.get_id());
+  CHECK(backend->loadThread == vm.get_id());
+  CHECK(backend->resumeThread == vm.get_id());
+  CHECK(backend->resumeFrom == &engineThread);
+  CHECK(backend->slot != reinterpret_cast<void*>(&originalPostResume));
+  CHECK(gOriginalPostResumeCalls.load() >= 1);
+
+  const std::string bc("\x0e\x03\x00\x00\x01", 5);
+  auto bytecodeResult = engine.executeBytecode(bc, "=bc");
+  CHECK(bytecodeResult.ok());
+  if (bytecodeResult.ok()) CHECK(bytecodeResult.value().success);
+  CHECK_EQ(backend->loaded, bc);
+  CHECK_EQ(backend->chunk, std::string("=bc"));
+  CHECK_EQ(backend->loadCount, 2);
+
+  backend->resumeStatus = 2;
+  backend->error = "boom";
+  auto failed = engine.execute("error('boom')", "=err");
+  CHECK(failed.ok());
+  if (failed.ok()) {
+    CHECK(!failed.value().success);
+    CHECK_EQ(failed.value().status, 2);
+    CHECK_EQ(failed.value().message, std::string("boom"));
+  }
+  backend->resumeStatus = 0;
+
+  stopEngine.store(true);
+  vm.join();
+
+  engine.setDispatchTimeoutMs(40);
+  auto engineTimeout = engine.execute("print(2)", "=timeout");
+  CHECK(!engineTimeout.ok());
+  if (!engineTimeout.ok()) {
+    CHECK_EQ(engineTimeout.error().code, static_cast<int>(kExecutionError));
+    CHECK(engineTimeout.error().message.find("timed out") != std::string::npos);
+  }
+  CHECK_EQ(backend->loadCount, 3);
+  reinterpret_cast<Thunk>(backend->slot)(&engineThread);
+  CHECK_EQ(backend->loadCount, 3);
+}
+
 }  // namespace
 
 int main() {
@@ -1832,6 +2059,7 @@ int main() {
       {"script engine bytecode", testScriptEngineBytecode},
       {"luau environment", testLuauEnvironment},
       {"luau compiler", testLuauCompiler},
+      {"vm dispatch", testVmDispatch},
       {"c api real", testCApiReal},
       {"local server", testLocalServer},
   };

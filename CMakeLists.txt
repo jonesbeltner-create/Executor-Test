@@ -37,6 +37,7 @@ set(UNITEDONE_SOURCES
   src/executor/environment.cpp
   src/executor/script_engine.cpp
   src/executor/luau_env.cpp
+  src/executor/vm_dispatch.cpp
 )
 
 # Vendored Luau compiler (upstream release/751): Ast, Bytecode builder, Compiler

@@ -249,6 +249,10 @@
     "Luau.luaL_where": {
       "kind": "rva",
       "value": 34346816
+    },
+    "Luau.CallbacksPostResume": {
+      "kind": "offset",
+      "value": 1664
     }
   }
 }
