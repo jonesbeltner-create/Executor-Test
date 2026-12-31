@@ -192,6 +192,17 @@ cross-checked against live memory of the running app; values are RVAs in
 | `OpcodeLookupTable` | `rva 0x52172c8` | 256-byte permutation used by the bytecode loader at 0x20e11d8: `ldrb w8,[x22]` (wire) → `ldrb w8,[x19,x8]` (lookup) → `strb w8,[x22]` writes the **internal** opcode back into the instruction. |
 | `OpcodeDecodeTable` | `rva 0x52173c8` | 256-byte permutation: `ldrb w0,[x23,x8]` (decode) maps the internal opcode to the **standard** opcode, then `getOpLength` (0x20e2104) returns 1 or 2 words for that standard opcode. |
 
+Additional Luau C API entries verified by disassembly against upstream `release/751` (`VM/src/lapi.cpp`, 2026-12-31). The binary's `lua_State`/`Closure`/`Proto` layouts differ from upstream (e.g. `L->global` is at `L+0x20`, `Closure::isC` at `+5`, `c.f` at `+0x28`, `l.p` at `+0x18`, `Proto::flags` at `+6`), so each entry was matched on the actual field accesses rather than on the matcher's `start_guess`:
+
+| Entry | Value | Evidence |
+|---|---|---|
+| `Luau.lua_tocfunction` | `rva 0x20bdd00` | `index2addr`; tag `== 7` (function) and `ldrb [cl+5] != 0` (isC) → returns `[cl+0x28]`, else 0. Matches `(!iscfunction(o)) ? NULL : clvalue(o)->c.f`. (The matcher's guess 0x20c1340 is `lua_usesexport`: it returns 0 for C functions and otherwise tests bit 4 of `Proto+6` (`flags`), i.e. `LPF_USES_EXPORT`.) |
+| `Luau.lua_topointer` | `rva 0x20bdffc` | tag 2 → `[o]` (pvalue); tag 8 → `[o]+0x10` (uvalue->data); else tag `>= 5` → `[o]` (gcvalue), else 0. Matches `switch` + `iscollectable(o) ? gcvalue(o) : NULL`. |
+| `Luau.lua_touserdata` | `rva 0x20bdd7c` | tag 2 → `[o]`; tag 8 → `[o]+0x10`; else 0 (no collectable fallback). |
+| `Luau.lua_tothread` | `rva 0x20bdf00` | tag 9 → `[o]`, else 0. |
+| `Luau.lua_getreadonly` | `rva 0x20beeec` | `index2addr` → `ldr x0,[x0]` → tail-call `0x20dca58` = `luaH_getreadonly` (`ldrb w8,[t+6]; cmp w8,#0; cset w0,ne`). |
+| `Luau.lua_setreadonly` | `rva 0x20bee70` | `index2addr` → `ldr x1,[x0]`; `cmp w20,#0; cset w2,ne` (enabled != 0); tail-call `0x20dc7f8` = `luaH_setreadonly(L, t, bool)` (`ldrb [t+6]` … `strb w8,[t+6]`). |
+
 #### Opcode mapping verified against the binary
 
 - `getOpLength` at 0x20e2104 tests its argument against the same 33 two-word
@@ -395,6 +406,26 @@ table) and `loadstring` (on-device compile + load). Live results on 2.751.1608: 
 unitedone_version`, `getgenv().getgenv == getgenv`, `getrenv().print == print`
 all return `ok: true`; `unitedone_add("oops", 1)` returns the expected
 `invalid argument #1 to 'unitedone_add' (number expected, got string)`.
+
+### Environment expansion — closure introspection, raw metatables, filesystem (verified live 2026-12-31)
+
+The offset set now carries 77 entries (the six API entries above added to the 71 of the previous build). `LuauEnvironment` installs 26 globals, gated per capability group so a partial offset set still installs:
+
+- **Executor environment table**: `install()` creates a `getgenv` table, gives it a metatable with `__index = game globals`, and anchors it in the game globals under `__unitedone_genv`. `getgenv()` returns that table (reads fall through to the game's globals, writes stay in the executor table), `getrenv()` still pushes `LUA_GLOBALSINDEX`. `InProcessVmBackend::load` sets the loaded chunk's `fenv` to the table with `lua_getfield` + `lua_setfenv(L, -2)` after `luau_load` succeeds; `loadstring` does the same for its chunk. Scripts therefore run with the executor env (plain global writes no longer pollute the game's globals) and share state through `getgenv()`.
+- **Closure introspection**: `checkcaller` (true when the running thread is one created by `InProcessVmBackend::newThread`, registered via `LuauEnvironment::registerThread`), `iscclosure`/`islclosure` (through `lua_type` + `lua_tocfunction`), `isexecutorclosure` (closure pointers recorded with `lua_topointer` at install, after every `luau_load` in `InProcessVmBackend::load`, and for `loadstring` chunks). `loadstring` returns a Lua closure (as Roblox does), so `islclosure(loadstring("return 1"))` is true and `iscclosure(loadstring)` is true.
+- **Raw metatables / readonly**: `getrawmetatable` (`lua_getmetatable`, returns nil when absent), `setrawmetatable` (validates the argument is a table or nil, lifts `lua_getreadonly` around `lua_setmetatable` because 751's `lua_setmetatable` raises on readonly tables, restores it, returns the boolean), `isreadonly`, `setreadonly(table, bool)` (defaults to true), `makewriteable`.
+- **Filesystem**: `readfile`, `writefile`, `appendfile`, `listfiles`, `isfile`, `isfolder`, `delfile`, `delfolder`, `makefolder` call `SandboxFilesystem` (`InProcessVmBackend::setFilesystem` wired from `c_api.cpp` to `ctx->environment.filesystem()`, so `u1_set_workspace` changes the root live). The iOS bootstrap sets the default workspace to `Documents/UnitedOne/workspace`. Errors are raised as Lua errors prefixed with the function name; `isfile`/`isfolder` return false for missing or escaping paths; `listfiles` returns a 1-based array of workspace-relative paths and an empty table for a missing folder. Binary data round-trips (lengths come from `luaL_checklstring`, not NUL-terminated C strings).
+
+Live verification on the installed build (pid 946, iPhone19,3, iOS 27.2.1 24B156, place `123974602339071`), 24/24 checks + 30/30 stress requests in 1.11 s (37 ms/req), no new crash reports:
+
+- `checkcaller()` → `true`; `checkcaller()` inside a `coroutine.create` body → `false` (coroutine threads are not registered yet — needs `lua_call`-based `coroutine` wrappers or proto tracking).
+- `iscclosure`/`islclosure`: `getgenv` C/C, `function() end` Lua, `loadstring` C, `loadstring("return 1")` Lua.
+- `isexecutorclosure`: `getgenv`/`readfile`/`loadstring(...)` → true; `function() end`/`print`/`1` → false.
+- `getgenv() ~= getrenv()`, `getgenv().game == game`, `getrenv().game == game`; state written in script A via `getgenv()` and via a plain global is visible in script B through `getgenv()` and is `nil` in `getrenv()`; a `loadstring` chunk's global assignment lands in `getgenv()` only.
+- `getrawmetatable` bypasses `__metatable = "locked"`, returns nil for a plain table; `setrawmetatable` sets a working `__index` metatable, removes it with nil, rejects a number metatable with `table or nil`, and works on a readonly table while keeping it readonly afterwards; `setreadonly`/`isreadonly`/`makewriteable` round-trip.
+- Filesystem: `makefolder("u1test")`, `writefile`, `appendfile`, `readfile`, binary `"a\0b\nc"` (`#data == 5`, byte 2 == 0), `isfile`/`isfolder` predicates, `listfiles("u1test")` → `{"u1test/hello.txt"}`, `listfiles()` → contains `"u1test"`, `listfiles("u1test/nope")` → `{}`, errors for missing file / `../escape.txt` / `/abs.txt` carry the function prefix, `delfile`/`delfolder` cleanup. A file written from Lua was pulled from the device with `pymobiledevice3 apps pull ... Documents/UnitedOne/workspace` and contained `written-from-lua`.
+
+Host suite: 889 checks, 0 failures.
 
 ### lua_State layout in 2.751.1608
 

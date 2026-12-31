@@ -55,6 +55,18 @@ attached and executed against the live game:
   string building; the 326-byte comparison probe that previously returned
   `bytecode corrupted` now executes. Details:
   [`docs/IOS_REVERSING_NOTES.md`](IOS_REVERSING_NOTES.md) §7.
+- Latest install (2026-12-31, environment expansion): offsets set has 77
+  entries (adds `Luau.lua_tocfunction`, `lua_topointer`, `lua_touserdata`,
+  `lua_tothread`, `lua_getreadonly`, `lua_setreadonly`). `LuauEnvironment` now
+  installs 26 closures: a dedicated `getgenv` table layered over the game
+  globals, `checkcaller`, `iscclosure`/`islclosure`/`isexecutorclosure`,
+  `getrawmetatable`/`setrawmetatable`/`isreadonly`/`setreadonly`/`makewriteable`
+  and the sandboxed filesystem family (`readfile`, `writefile`, `appendfile`,
+  `listfiles`, `isfile`, `isfolder`, `delfile`, `delfolder`, `makefolder`,
+  rooted at `Documents/UnitedOne/workspace`). Verified live in-game
+  (place `123974602339071`): 24/24 checks + 30/30 stress requests in 1.11 s,
+  file written from Lua confirmed in the app container over AFC. Known gap:
+  `checkcaller()` inside a script-created coroutine returns `false`.
 
 Note for free-account testers: iOS blocks **OTA** (`itms-services://`) installs
 of apps signed with a free-account profile (`LocalProvision = true`) — the
@@ -699,8 +711,16 @@ The page has sections numbered 0 to 4. Go in order.
 
 1. The script box already contains `print("hello from UnitedOne")`.
 2. Tap **Execute**. (The game globals receive the environment closures
-   `getgenv`, `getrenv`, `loadstring`, `unitedone_version`, …; try
-   `print(loadstring("return 6 * 7")())` too.)
+   `getgenv`, `getrenv`, `loadstring`, `checkcaller`, `iscclosure`,
+   `islclosure`, `isexecutorclosure`, `getrawmetatable`, `setrawmetatable`,
+   `isreadonly`, `setreadonly`, `makewriteable`, `readfile`, `writefile`,
+   `appendfile`, `listfiles`, `isfile`, `isfolder`, `delfile`, `delfolder`,
+   `makefolder`, `unitedone_version`, …; try
+   `print(loadstring("return 6 * 7")())` or
+   `writefile("hello.txt", "hi"); print(readfile("hello.txt"))` too. Scripts
+   run with their own `getgenv()` table layered over the game globals, and the
+   filesystem functions are sandboxed to `Documents/UnitedOne/workspace` inside
+   Roblox's app container.)
 3. Success shows:
 
 ```json

@@ -664,8 +664,9 @@ executor::InProcessVmBackend* ensureBackend(u1_context* ctx) {
         std::make_unique<executor::InProcessVmBackend>(ctx->game->luau()));
   }
   auto* backend = dynamic_cast<executor::InProcessVmBackend*>(&ctx->engine->backend());
-  if (backend && ctx->opcodeMap && ctx->opcodeMap->valid()) {
-    backend->setOpcodeMap(*ctx->opcodeMap);
+  if (backend) {
+    backend->setFilesystem(&ctx->environment.filesystem());
+    if (ctx->opcodeMap && ctx->opcodeMap->valid()) backend->setOpcodeMap(*ctx->opcodeMap);
   }
   return backend;
 }

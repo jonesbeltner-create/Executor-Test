@@ -43,6 +43,12 @@ LuauVm LuauVm::fromGame(const Game& game) {
   bind(vm.api_.tonumberx, "lua_tonumberx");
   bind(vm.api_.tointegerx, "lua_tointegerx");
   bind(vm.api_.toboolean, "lua_toboolean");
+  bind(vm.api_.tocfunction, "lua_tocfunction");
+  bind(vm.api_.topointer, "lua_topointer");
+  bind(vm.api_.touserdata, "lua_touserdata");
+  bind(vm.api_.tothread, "lua_tothread");
+  bind(vm.api_.getreadonly, "lua_getreadonly");
+  bind(vm.api_.setreadonly, "lua_setreadonly");
   bind(vm.api_.pushnil, "lua_pushnil");
   bind(vm.api_.pushnumber, "lua_pushnumber");
   bind(vm.api_.pushinteger, "lua_pushinteger");
@@ -118,6 +124,12 @@ std::vector<std::string> LuauVm::invalidEntryPoints() const {
   check("lua_tonumberx", api_.tonumberx);
   check("lua_tointegerx", api_.tointegerx);
   check("lua_toboolean", api_.toboolean);
+  check("lua_tocfunction", api_.tocfunction);
+  check("lua_topointer", api_.topointer);
+  check("lua_touserdata", api_.touserdata);
+  check("lua_tothread", api_.tothread);
+  check("lua_getreadonly", api_.getreadonly);
+  check("lua_setreadonly", api_.setreadonly);
   check("lua_pushnil", api_.pushnil);
   check("lua_pushnumber", api_.pushnumber);
   check("lua_pushinteger", api_.pushinteger);

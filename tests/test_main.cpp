@@ -1526,11 +1526,14 @@ struct FakeLuauVm {
   std::vector<std::string> globals;
   std::vector<std::string> registered;
   std::vector<LuauVm::CFunc> functions;
+  std::vector<const void*> closurePointers;
   std::vector<std::string> strings;
   std::vector<int> integers;
   std::vector<int> booleans;
   std::vector<int> values;
+  std::vector<std::pair<int, std::string>> fieldSets;
   std::string checkString = "abc";
+  std::vector<std::string> argStrings;
   int checkInts[2] = {3, 4};
   const char* typeName = "number";
   int loadStatus = 0;
@@ -1539,7 +1542,39 @@ struct FakeLuauVm {
   int pushNilCount = 0;
   int replaceCount = 0;
   int replaceIndex = 0;
+  bool pendingClosure = false;
+  const void* lastPushedPointer = nullptr;
+  std::vector<const void*> argPointers;
+  std::vector<LuauVm::CFunc> argCFunctions;
+  std::vector<int> argTypes;
+  std::vector<int> argBooleans;
+  int getMetatableResult = 0;
+  int setMetatableCalls = 0;
+  int setMetatableResult = 1;
+  int readonly = 0;
+  std::vector<std::pair<int, int>> readonlyCalls;
+  std::vector<std::pair<int, int>> checkTypeCalls;
+  int getFieldCalls = 0;
+  std::string lastGetFieldKey;
+  int setFenvCalls = 0;
+  int setFenvIndex = 0;
+  int getTopValue = 0;
+  int setTopValue = -1;
+  int errorCount = 0;
+  std::string errorMessage;
+  struct StackItem {
+    int kind = 0;  // 0 = string, 1 = table, 2 = other
+    std::string text;
+    int tableId = -1;
+  };
+  std::vector<StackItem> stack;
+  std::vector<std::vector<std::string>> tables;
 } g_fakeLuau;
+
+char g_fakeClosureObjects[512];
+char g_fakeLoadedChunkObject;
+
+int fakeClosureFn(LuauVm::State*) { return 0; }
 
 const char* fakePushString(LuauVm::State*, const char* s) {
   g_fakeLuau.strings.push_back(s ? s : "(null)");
@@ -1547,17 +1582,34 @@ const char* fakePushString(LuauVm::State*, const char* s) {
 }
 const char* fakePushLString(LuauVm::State*, const char* s, size_t n) {
   g_fakeLuau.strings.emplace_back(s, n);
+  g_fakeLuau.stack.push_back({0, g_fakeLuau.strings.back(), -1});
   return s;
 }
 void fakePushCClosureK(LuauVm::State*, LuauVm::CFunc fn, const char* name, int,
                        LuauVm::Continuation) {
   g_fakeLuau.registered.push_back(name ? name : "");
   g_fakeLuau.functions.push_back(fn);
+  g_fakeLuau.pendingClosure = true;
+  const void* object =
+      &g_fakeClosureObjects[g_fakeLuau.functions.size() % sizeof(g_fakeClosureObjects)];
+  g_fakeLuau.closurePointers.push_back(object);
+  g_fakeLuau.lastPushedPointer = object;
 }
-void fakeSetField(LuauVm::State*, int, const char* name) {
-  g_fakeLuau.globals.push_back(name ? name : "");
+void fakeSetField(LuauVm::State*, int index, const char* name) {
+  const std::string text = name ? name : "";
+  if (g_fakeLuau.pendingClosure) {
+    g_fakeLuau.pendingClosure = false;
+    g_fakeLuau.globals.push_back(text);
+    return;
+  }
+  g_fakeLuau.fieldSets.emplace_back(index, text);
 }
-const char* fakeCheckLString(LuauVm::State*, int, size_t* length) {
+const char* fakeCheckLString(LuauVm::State*, int index, size_t* length) {
+  if (index >= 1 && static_cast<size_t>(index - 1) < g_fakeLuau.argStrings.size()) {
+    const std::string& value = g_fakeLuau.argStrings[static_cast<size_t>(index - 1)];
+    if (length) *length = value.size();
+    return value.c_str();
+  }
   if (length) *length = g_fakeLuau.checkString.size();
   return g_fakeLuau.checkString.c_str();
 }
@@ -1566,10 +1618,39 @@ void fakePushInteger(LuauVm::State*, int value) { g_fakeLuau.integers.push_back(
 void fakePushBoolean(LuauVm::State*, int value) { g_fakeLuau.booleans.push_back(value); }
 void fakePushValue(LuauVm::State*, int index) { g_fakeLuau.values.push_back(index); }
 void fakeCheckAny(LuauVm::State*, int) {}
+void fakeCheckType(LuauVm::State*, int index, int expected) {
+  g_fakeLuau.checkTypeCalls.emplace_back(index, expected);
+}
 const char* fakeTypename(LuauVm::State*, int) { return g_fakeLuau.typeName; }
+int fakeType(LuauVm::State*, int index) {
+  if (index >= 1 && static_cast<size_t>(index - 1) < g_fakeLuau.argTypes.size()) {
+    return g_fakeLuau.argTypes[static_cast<size_t>(index - 1)];
+  }
+  return 6;
+}
+int fakeToboolean(LuauVm::State*, int index) {
+  if (index >= 1 && static_cast<size_t>(index - 1) < g_fakeLuau.argBooleans.size()) {
+    return g_fakeLuau.argBooleans[static_cast<size_t>(index - 1)];
+  }
+  return 1;
+}
+LuauVm::CFunc fakeTocFunction(LuauVm::State*, int index) {
+  if (index >= 1 && static_cast<size_t>(index - 1) < g_fakeLuau.argCFunctions.size()) {
+    return g_fakeLuau.argCFunctions[static_cast<size_t>(index - 1)];
+  }
+  return nullptr;
+}
+const void* fakeTopoPointer(LuauVm::State*, int index) {
+  if (index == -1) return g_fakeLuau.lastPushedPointer;
+  if (index >= 1 && static_cast<size_t>(index - 1) < g_fakeLuau.argPointers.size()) {
+    return g_fakeLuau.argPointers[static_cast<size_t>(index - 1)];
+  }
+  return nullptr;
+}
 int fakeLoad(LuauVm::State*, const char* name, const char* data, size_t size, int) {
   g_fakeLuau.loadedName = name ? name : "";
   g_fakeLuau.loadedBytecode.assign(data ? data : "", size);
+  if (g_fakeLuau.loadStatus == 0) g_fakeLuau.lastPushedPointer = &g_fakeLoadedChunkObject;
   return g_fakeLuau.loadStatus;
 }
 const char* fakeTolstring(LuauVm::State*, int, size_t* length) {
@@ -1577,18 +1658,76 @@ const char* fakeTolstring(LuauVm::State*, int, size_t* length) {
   if (length) *length = message.size();
   return message.c_str();
 }
-void fakePushNil(LuauVm::State*) { ++g_fakeLuau.pushNilCount; }
+void fakePushNil(LuauVm::State*) {
+  ++g_fakeLuau.pushNilCount;
+  g_fakeLuau.stack.push_back({2, "", -1});
+}
 void fakeReplace(LuauVm::State*, int index) {
   ++g_fakeLuau.replaceCount;
   g_fakeLuau.replaceIndex = index;
 }
-const char* fakeOptLString(LuauVm::State*, int, const char* def, size_t* length) {
+const char* fakeOptLString(LuauVm::State*, int index, const char* def, size_t* length) {
+  if (index >= 1 && static_cast<size_t>(index - 1) < g_fakeLuau.argStrings.size()) {
+    const std::string& value = g_fakeLuau.argStrings[static_cast<size_t>(index - 1)];
+    if (length) *length = value.size();
+    return value.c_str();
+  }
   const char* value = def ? def : "";
   if (length) *length = std::char_traits<char>::length(value);
   return value;
 }
+void fakeCreateTable(LuauVm::State*, int, int) {
+  g_fakeLuau.tables.emplace_back();
+  g_fakeLuau.stack.push_back({1, "", static_cast<int>(g_fakeLuau.tables.size()) - 1});
+}
+void fakeRawSetI(LuauVm::State*, int index, int n) {
+  if (g_fakeLuau.stack.empty()) return;
+  const int size = static_cast<int>(g_fakeLuau.stack.size());
+  const int absolute = index < 0 ? size + index : index - 1;
+  if (absolute < 0 || absolute >= size) {
+    g_fakeLuau.stack.pop_back();
+    return;
+  }
+  const int tableId = g_fakeLuau.stack[static_cast<size_t>(absolute)].tableId;
+  const std::string value = g_fakeLuau.stack.back().text;
+  g_fakeLuau.stack.pop_back();
+  if (tableId >= 0 && tableId < static_cast<int>(g_fakeLuau.tables.size())) {
+    auto& table = g_fakeLuau.tables[static_cast<size_t>(tableId)];
+    if (static_cast<int>(table.size()) < n) table.resize(static_cast<size_t>(n));
+    table[static_cast<size_t>(n - 1)] = value;
+  }
+}
+int fakeGetMetatable(LuauVm::State*, int) { return g_fakeLuau.getMetatableResult; }
+int fakeSetMetatable(LuauVm::State*, int) {
+  ++g_fakeLuau.setMetatableCalls;
+  return g_fakeLuau.setMetatableResult;
+}
+int fakeGetReadonly(LuauVm::State*, int) { return g_fakeLuau.readonly; }
+void fakeSetReadonly(LuauVm::State*, int index, int enabled) {
+  g_fakeLuau.readonlyCalls.emplace_back(index, enabled);
+  g_fakeLuau.readonly = enabled;
+}
+void fakeGetField(LuauVm::State*, int, const char* key) {
+  ++g_fakeLuau.getFieldCalls;
+  g_fakeLuau.lastGetFieldKey = key ? key : "";
+}
+int fakeSetFenv(LuauVm::State*, int index) {
+  ++g_fakeLuau.setFenvCalls;
+  g_fakeLuau.setFenvIndex = index;
+  return 1;
+}
+int fakeGetTop(LuauVm::State*) { return g_fakeLuau.getTopValue; }
+void fakeSetTop(LuauVm::State*, int index) { g_fakeLuau.setTopValue = index; }
+int fakeError(LuauVm::State*) {
+  ++g_fakeLuau.errorCount;
+  if (!g_fakeLuau.strings.empty()) g_fakeLuau.errorMessage = g_fakeLuau.strings.back();
+  return 0;
+}
 
 void testLuauEnvironment() {
+  namespace fs = std::filesystem;
+  g_fakeLuau = FakeLuauVm{};
+
   LuauVm::Api api;
   api.pushcclosurek = fakePushCClosureK;
   api.setfield = fakeSetField;
@@ -1600,27 +1739,71 @@ void testLuauEnvironment() {
   api.pushboolean = fakePushBoolean;
   api.pushvalue = fakePushValue;
   api.checkany = fakeCheckAny;
+  api.checktype = fakeCheckType;
   api.typename_ = fakeTypename;
   api.load = fakeLoad;
   api.tolstring = fakeTolstring;
   api.pushnil = fakePushNil;
   api.replace = fakeReplace;
   api.optlstring = fakeOptLString;
+  api.type = fakeType;
+  api.toboolean = fakeToboolean;
+  api.tocfunction = fakeTocFunction;
+  api.topointer = fakeTopoPointer;
+  api.getmetatable = fakeGetMetatable;
+  api.setmetatable = fakeSetMetatable;
+  api.getreadonly = fakeGetReadonly;
+  api.setreadonly = fakeSetReadonly;
+  api.createtable = fakeCreateTable;
+  api.rawseti = fakeRawSetI;
+  api.getfield = fakeGetField;
+  api.setfenv = fakeSetFenv;
+  api.gettop = fakeGetTop;
+  api.settop = fakeSetTop;
+  api.error = fakeError;
 
   int fakeState = 0;
   executor::LuauEnvironment env(api);
   CHECK(!env.installed());
+  CHECK(!env.hasGlobalEnv());
   std::string reason;
   CHECK(env.install(&fakeState, &reason));
   CHECK(env.installed());
+  CHECK(env.hasGlobalEnv());
   CHECK(env.installedState() == &fakeState);
   const char* const* names = executor::LuauEnvironment::globalNames();
-  CHECK_EQ(g_fakeLuau.globals.size(), size_t(8));
-  for (size_t i = 0; i < g_fakeLuau.globals.size() && i < 8; ++i) {
+  size_t nameCount = 0;
+  while (names[nameCount]) ++nameCount;
+  CHECK_EQ(nameCount, size_t(26));
+  CHECK_EQ(g_fakeLuau.globals.size(), nameCount);
+  for (size_t i = 0; i < g_fakeLuau.globals.size() && i < nameCount; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
     CHECK(g_fakeLuau.registered[i] == names[i]);
   }
   CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size());
+  CHECK_EQ(g_fakeLuau.closurePointers.size(), g_fakeLuau.functions.size());
+  // getgenv table: __index wired to the game globals, anchored in the globals.
+  bool sawIndexMetatable = false;
+  bool sawGenvAnchor = false;
+  for (const auto& field : g_fakeLuau.fieldSets) {
+    if (field.first == -2 && field.second == "__index") sawIndexMetatable = true;
+    if (field.first == -10002 && field.second == "__unitedone_genv") sawGenvAnchor = true;
+  }
+  CHECK(sawIndexMetatable);
+  CHECK(sawGenvAnchor);
+  CHECK_EQ(g_fakeLuau.setTopValue, 0);
+
+  auto fnIndex = [&](const char* name) -> size_t {
+    for (size_t i = 0; i < g_fakeLuau.globals.size(); ++i) {
+      if (g_fakeLuau.globals[i] == name) return i;
+    }
+    return static_cast<size_t>(-1);
+  };
+  auto fn = [&](const char* name) -> LuauVm::CFunc {
+    const size_t index = fnIndex(name);
+    CHECK(index != static_cast<size_t>(-1));
+    return index == static_cast<size_t>(-1) ? nullptr : g_fakeLuau.functions[index];
+  };
 
   const size_t before = g_fakeLuau.globals.size();
   CHECK(env.install(&fakeState, &reason));
@@ -1630,36 +1813,47 @@ void testLuauEnvironment() {
   g_fakeLuau.integers.clear();
   g_fakeLuau.booleans.clear();
   g_fakeLuau.values.clear();
-  CHECK_EQ(g_fakeLuau.functions[0](&fakeState), 1);
+  CHECK_EQ(fn("unitedone_version")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.strings.size(), size_t(1));
   CHECK(g_fakeLuau.strings[0] == "1.0");
   g_fakeLuau.strings.clear();
-  CHECK_EQ(g_fakeLuau.functions[1](&fakeState), 1);
+  CHECK_EQ(fn("unitedone_echo")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.strings.size(), size_t(1));
   CHECK(g_fakeLuau.strings[0] == "abc");
-  CHECK_EQ(g_fakeLuau.functions[2](&fakeState), 1);
+  CHECK_EQ(fn("unitedone_add")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.integers.size(), size_t(1));
   CHECK_EQ(g_fakeLuau.integers[0], 7);
-  CHECK_EQ(g_fakeLuau.functions[3](&fakeState), 1);
+  CHECK_EQ(fn("unitedone_enabled")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.booleans.size(), size_t(1));
   CHECK_EQ(g_fakeLuau.booleans[0], 1);
-  CHECK_EQ(g_fakeLuau.functions[4](&fakeState), 1);
+  CHECK_EQ(fn("unitedone_typeof")(&fakeState), 1);
   CHECK(g_fakeLuau.strings.back() == "number");
-  CHECK_EQ(g_fakeLuau.functions[5](&fakeState), 1);
+  // getgenv returns the executor environment table, getrenv the game globals.
+  g_fakeLuau.getFieldCalls = 0;
+  CHECK_EQ(fn("getgenv")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.getFieldCalls, 1);
+  CHECK_EQ(g_fakeLuau.lastGetFieldKey, std::string("__unitedone_genv"));
+  g_fakeLuau.values.clear();
+  CHECK_EQ(fn("getrenv")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.values.size(), size_t(1));
   CHECK_EQ(g_fakeLuau.values[0], -10002);
-  CHECK_EQ(g_fakeLuau.functions[6](&fakeState), 1);
-  CHECK_EQ(g_fakeLuau.values.size(), size_t(2));
 
   // loadstring compiles source in-process and hands the chunk to lua_load.
+  LuauVm::CFunc loadstring = fn("loadstring");
+  g_fakeLuau.argStrings.clear();
   g_fakeLuau.checkString = "local x = 5\nreturn x + 1";
   g_fakeLuau.loadStatus = 0;
   g_fakeLuau.loadedBytecode.clear();
   g_fakeLuau.loadedName.clear();
-  CHECK_EQ(g_fakeLuau.functions[7](&fakeState), 1);
+  g_fakeLuau.setFenvCalls = 0;
+  CHECK_EQ(loadstring(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.loadedName, std::string("=loadstring"));
   CHECK(!g_fakeLuau.loadedBytecode.empty());
   CHECK(looksLikeLuauBytecode(g_fakeLuau.loadedBytecode));
+  // The loaded chunk is an executor closure and runs in the executor env.
+  CHECK(env.isExecutorClosure(&g_fakeLoadedChunkObject));
+  CHECK_EQ(g_fakeLuau.setFenvCalls, 1);
+  CHECK_EQ(g_fakeLuau.setFenvIndex, -2);
   // With an opcode map set, loadstring encodes the chunk for the build.
   uint8_t lookup[256];
   uint8_t decode[256];
@@ -1670,7 +1864,7 @@ void testLuauEnvironment() {
   if (map) {
     env.setOpcodeMap(*map);
     g_fakeLuau.loadedBytecode.clear();
-    CHECK_EQ(g_fakeLuau.functions[7](&fakeState), 1);
+    CHECK_EQ(loadstring(&fakeState), 1);
     CHECK(!g_fakeLuau.loadedBytecode.empty());
     CHECK(g_fakeLuau.loadedBytecode != std::string());
   }
@@ -1680,7 +1874,7 @@ void testLuauEnvironment() {
   g_fakeLuau.pushNilCount = 0;
   g_fakeLuau.replaceCount = 0;
   g_fakeLuau.strings.clear();
-  CHECK_EQ(g_fakeLuau.functions[7](&fakeState), 2);
+  CHECK_EQ(loadstring(&fakeState), 2);
   CHECK(g_fakeLuau.loadedBytecode.empty());
   CHECK_EQ(g_fakeLuau.pushNilCount, 1);
   CHECK_EQ(g_fakeLuau.replaceCount, 0);
@@ -1691,13 +1885,237 @@ void testLuauEnvironment() {
   g_fakeLuau.pushNilCount = 0;
   g_fakeLuau.replaceCount = 0;
   g_fakeLuau.strings.clear();
-  CHECK_EQ(g_fakeLuau.functions[7](&fakeState), 2);
+  CHECK_EQ(loadstring(&fakeState), 2);
   CHECK_EQ(g_fakeLuau.pushNilCount, 1);
   CHECK_EQ(g_fakeLuau.replaceCount, 1);
   CHECK_EQ(g_fakeLuau.replaceIndex, -3);
   CHECK(!g_fakeLuau.loadedBytecode.empty());
   g_fakeLuau.loadStatus = 0;
   g_fakeLuau.checkString = "abc";
+
+  // applyGlobalEnvironment wires the chunk to the executor env table.
+  g_fakeLuau.setFenvCalls = 0;
+  g_fakeLuau.getFieldCalls = 0;
+  CHECK(env.applyGlobalEnvironment(&fakeState));
+  CHECK_EQ(g_fakeLuau.setFenvCalls, 1);
+  CHECK_EQ(g_fakeLuau.setFenvIndex, -2);
+  CHECK_EQ(g_fakeLuau.getFieldCalls, 1);
+  CHECK_EQ(g_fakeLuau.lastGetFieldKey, std::string("__unitedone_genv"));
+
+  // checkcaller: true only on threads the executor created.
+  g_fakeLuau.booleans.clear();
+  CHECK_EQ(fn("checkcaller")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+  env.registerThread(&fakeState);
+  CHECK(env.isExecutorThread(&fakeState));
+  CHECK_EQ(fn("checkcaller")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+  int otherThread = 0;
+  CHECK(!env.isExecutorThread(&otherThread));
+  CHECK_EQ(fn("checkcaller")(&otherThread), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+
+  // iscclosure / islclosure through lua_tocfunction + lua_type.
+  g_fakeLuau.argTypes = {7};
+  g_fakeLuau.argCFunctions = {&fakeClosureFn};
+  g_fakeLuau.booleans.clear();
+  CHECK_EQ(fn("iscclosure")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+  CHECK_EQ(fn("islclosure")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+  g_fakeLuau.argCFunctions = {nullptr};
+  CHECK_EQ(fn("iscclosure")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+  CHECK_EQ(fn("islclosure")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+  g_fakeLuau.argTypes = {6};
+  CHECK_EQ(fn("iscclosure")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+  CHECK_EQ(fn("islclosure")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+
+  // isexecutorclosure: closures registered by install() and loadstring() count.
+  g_fakeLuau.argTypes = {7};
+  g_fakeLuau.argPointers = {g_fakeLuau.closurePointers[fnIndex("getgenv")]};
+  CHECK_EQ(fn("isexecutorclosure")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+  g_fakeLuau.argPointers = {&g_fakeLoadedChunkObject};
+  CHECK_EQ(fn("isexecutorclosure")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+  int foreignFunction = 0;
+  g_fakeLuau.argPointers = {&foreignFunction};
+  CHECK_EQ(fn("isexecutorclosure")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+  g_fakeLuau.argTypes = {6};
+  g_fakeLuau.argPointers = {g_fakeLuau.closurePointers[fnIndex("getgenv")]};
+  CHECK_EQ(fn("isexecutorclosure")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+
+  // getrawmetatable returns the raw metatable or nil.
+  g_fakeLuau.getMetatableResult = 0;
+  g_fakeLuau.pushNilCount = 0;
+  CHECK_EQ(fn("getrawmetatable")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.pushNilCount, 1);
+  g_fakeLuau.getMetatableResult = 1;
+  g_fakeLuau.pushNilCount = 0;
+  CHECK_EQ(fn("getrawmetatable")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.pushNilCount, 0);
+
+  // setrawmetatable lifts the readonly lock around lua_setmetatable and restores it.
+  g_fakeLuau.argTypes = {6, 6};
+  g_fakeLuau.readonly = 1;
+  g_fakeLuau.setMetatableCalls = 0;
+  g_fakeLuau.readonlyCalls.clear();
+  g_fakeLuau.booleans.clear();
+  CHECK_EQ(fn("setrawmetatable")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.setMetatableCalls, 1);
+  CHECK_EQ(g_fakeLuau.readonlyCalls.size(), size_t(2));
+  CHECK_EQ(g_fakeLuau.readonlyCalls[0].first, 1);
+  CHECK_EQ(g_fakeLuau.readonlyCalls[0].second, 0);
+  CHECK_EQ(g_fakeLuau.readonlyCalls[1].first, 1);
+  CHECK_EQ(g_fakeLuau.readonlyCalls[1].second, 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+  // Writable tables are not touched by the readonly lift; nil removes the metatable.
+  g_fakeLuau.readonly = 0;
+  g_fakeLuau.readonlyCalls.clear();
+  g_fakeLuau.argTypes = {6, 0};
+  CHECK_EQ(fn("setrawmetatable")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.readonlyCalls.size(), size_t(0));
+  CHECK_EQ(g_fakeLuau.setMetatableCalls, 2);
+  // Non-table metatables are rejected before touching the VM.
+  g_fakeLuau.argTypes = {6, 3};
+  g_fakeLuau.errorCount = 0;
+  g_fakeLuau.strings.clear();
+  CHECK_EQ(fn("setrawmetatable")(&fakeState), 0);
+  CHECK_EQ(g_fakeLuau.setMetatableCalls, 2);
+  CHECK_EQ(g_fakeLuau.errorCount, 1);
+  CHECK(g_fakeLuau.strings.back().find("table or nil") != std::string::npos);
+
+  // isreadonly / setreadonly / makewriteable.
+  g_fakeLuau.argTypes = {6};
+  g_fakeLuau.readonly = 1;
+  g_fakeLuau.booleans.clear();
+  CHECK_EQ(fn("isreadonly")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+  g_fakeLuau.readonly = 0;
+  CHECK_EQ(fn("isreadonly")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+  g_fakeLuau.argTypes = {6, 1};
+  g_fakeLuau.argBooleans = {0, 1};
+  CHECK_EQ(fn("setreadonly")(&fakeState), 0);
+  CHECK_EQ(g_fakeLuau.readonly, 1);
+  g_fakeLuau.argBooleans = {0, 0};
+  CHECK_EQ(fn("setreadonly")(&fakeState), 0);
+  CHECK_EQ(g_fakeLuau.readonly, 0);
+  // setreadonly(table) defaults to true.
+  g_fakeLuau.argTypes = {6, 0};
+  CHECK_EQ(fn("setreadonly")(&fakeState), 0);
+  CHECK_EQ(g_fakeLuau.readonly, 1);
+  CHECK_EQ(fn("makewriteable")(&fakeState), 0);
+  CHECK_EQ(g_fakeLuau.readonly, 0);
+  bool checkedTable = false;
+  for (const auto& call : g_fakeLuau.checkTypeCalls) {
+    if (call.first == 1 && call.second == 6) checkedTable = true;
+  }
+  CHECK(checkedTable);
+
+  // Filesystem bindings: real sandboxed files in a temp workspace.
+  const fs::path workspace = fs::temp_directory_path() / "unitedone_env_workspace";
+  std::error_code ec;
+  fs::remove_all(workspace, ec);
+  executor::SandboxFilesystem sandbox;
+  CHECK(sandbox.setWorkspace(workspace).ok());
+  env.setFilesystem(&sandbox);
+  CHECK(env.filesystem() == &sandbox);
+
+  g_fakeLuau.argStrings = {"a.txt", "hello"};
+  CHECK_EQ(fn("writefile")(&fakeState), 0);
+  auto written = sandbox.readFile("a.txt");
+  CHECK(written.ok());
+  if (written.ok()) CHECK_EQ(written.value(), std::string("hello"));
+  g_fakeLuau.argStrings = {"a.txt", "!"};
+  CHECK_EQ(fn("appendfile")(&fakeState), 0);
+  g_fakeLuau.strings.clear();
+  g_fakeLuau.argStrings = {"a.txt"};
+  CHECK_EQ(fn("readfile")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.strings.back(), std::string("hello!"));
+  // Missing files raise an error tagged with the function name.
+  g_fakeLuau.strings.clear();
+  g_fakeLuau.errorCount = 0;
+  g_fakeLuau.argStrings = {"missing.txt"};
+  CHECK_EQ(fn("readfile")(&fakeState), 0);
+  CHECK_EQ(g_fakeLuau.errorCount, 1);
+  CHECK(g_fakeLuau.strings.back().find("readfile:") != std::string::npos);
+  // makefolder / isfolder / isfile.
+  g_fakeLuau.argStrings = {"sub"};
+  CHECK_EQ(fn("makefolder")(&fakeState), 0);
+  g_fakeLuau.booleans.clear();
+  CHECK_EQ(fn("isfolder")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+  g_fakeLuau.argStrings = {"a.txt"};
+  CHECK_EQ(fn("isfolder")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+  CHECK_EQ(fn("isfile")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+  g_fakeLuau.argStrings = {"sub"};
+  CHECK_EQ(fn("isfile")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+  g_fakeLuau.argStrings = {"missing.txt"};
+  CHECK_EQ(fn("isfile")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+  // listfiles returns a 1-based array of workspace-relative paths.
+  g_fakeLuau.stack.clear();
+  g_fakeLuau.tables.clear();
+  g_fakeLuau.argStrings.clear();
+  CHECK_EQ(fn("listfiles")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.tables.size(), size_t(1));
+  if (!g_fakeLuau.tables.empty()) {
+    CHECK_EQ(g_fakeLuau.tables[0].size(), size_t(2));
+    CHECK_EQ(g_fakeLuau.tables[0][0], std::string("a.txt"));
+    CHECK_EQ(g_fakeLuau.tables[0][1], std::string("sub"));
+  }
+  g_fakeLuau.stack.clear();
+  g_fakeLuau.tables.clear();
+  g_fakeLuau.argStrings = {"sub"};
+  CHECK_EQ(fn("listfiles")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.tables.size(), size_t(1));
+  if (!g_fakeLuau.tables.empty()) CHECK_EQ(g_fakeLuau.tables[0].size(), size_t(0));
+  // listfiles on a missing folder returns an empty table; escaping paths raise.
+  g_fakeLuau.stack.clear();
+  g_fakeLuau.tables.clear();
+  g_fakeLuau.argStrings = {"nope"};
+  CHECK_EQ(fn("listfiles")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.tables.size(), size_t(1));
+  if (!g_fakeLuau.tables.empty()) CHECK_EQ(g_fakeLuau.tables[0].size(), size_t(0));
+  g_fakeLuau.errorCount = 0;
+  g_fakeLuau.strings.clear();
+  g_fakeLuau.argStrings = {"../escape.txt"};
+  CHECK_EQ(fn("readfile")(&fakeState), 0);
+  CHECK_EQ(g_fakeLuau.errorCount, 1);
+  CHECK(g_fakeLuau.strings.back().find("readfile:") != std::string::npos);
+  // delfile / delfolder.
+  g_fakeLuau.argStrings = {"a.txt"};
+  CHECK_EQ(fn("delfile")(&fakeState), 0);
+  auto gone = sandbox.exists("a.txt");
+  CHECK(gone.ok() && !gone.value());
+  g_fakeLuau.errorCount = 0;
+  CHECK_EQ(fn("delfile")(&fakeState), 0);
+  CHECK_EQ(g_fakeLuau.errorCount, 1);
+  g_fakeLuau.argStrings = {"sub"};
+  CHECK_EQ(fn("delfolder")(&fakeState), 0);
+  auto folderGone = sandbox.exists("sub");
+  CHECK(folderGone.ok() && !folderGone.value());
+  // Without a workspace the filesystem functions raise instead of touching disk.
+  executor::SandboxFilesystem unset;
+  env.setFilesystem(&unset);
+  g_fakeLuau.errorCount = 0;
+  g_fakeLuau.strings.clear();
+  g_fakeLuau.argStrings = {"a.txt"};
+  CHECK_EQ(fn("readfile")(&fakeState), 0);
+  CHECK_EQ(g_fakeLuau.errorCount, 1);
+  CHECK(g_fakeLuau.strings.back().find("workspace") != std::string::npos);
+  env.setFilesystem(&sandbox);
+  fs::remove_all(workspace, ec);
 
   LuauVm::Api empty;
   executor::LuauEnvironment broken(empty);
@@ -1713,10 +2131,35 @@ void testLuauEnvironment() {
   g_fakeLuau.globals.clear();
   g_fakeLuau.registered.clear();
   g_fakeLuau.functions.clear();
+  g_fakeLuau.closurePointers.clear();
+  g_fakeLuau.fieldSets.clear();
   int secondState = 0;
   executor::LuauEnvironment basic(noLoad);
   CHECK(basic.install(&secondState, &reason));
-  CHECK_EQ(g_fakeLuau.globals.size(), size_t(7));
+  CHECK_EQ(g_fakeLuau.globals.size(), nameCount - 1);
+  bool hasLoadstring = false;
+  for (const auto& name : g_fakeLuau.globals) {
+    if (name == "loadstring") hasLoadstring = true;
+  }
+  CHECK(!hasLoadstring);
+
+  // Without the filesystem entry points the environment still installs.
+  LuauVm::Api noFilesystem = api;
+  noFilesystem.error = nullptr;
+  g_fakeLuau.globals.clear();
+  g_fakeLuau.registered.clear();
+  g_fakeLuau.functions.clear();
+  g_fakeLuau.closurePointers.clear();
+  g_fakeLuau.fieldSets.clear();
+  int thirdState = 0;
+  executor::LuauEnvironment noFs(noFilesystem);
+  CHECK(noFs.install(&thirdState, &reason));
+  CHECK_EQ(g_fakeLuau.globals.size(), nameCount - 9);
+  bool hasReadfile = false;
+  for (const auto& name : g_fakeLuau.globals) {
+    if (name == "readfile") hasReadfile = true;
+  }
+  CHECK(!hasReadfile);
 }
 
 void testLuauCompiler() {

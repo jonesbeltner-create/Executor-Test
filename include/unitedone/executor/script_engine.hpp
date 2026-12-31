@@ -77,10 +77,15 @@ class InProcessVmBackend : public VmBackend {
   void clearOpcodeMap() { opcodeMap_.reset(); }
   const std::optional<OpcodeMap>& opcodeMap() const { return opcodeMap_; }
 
+  // Sandboxed filesystem exposed to scripts as readfile/writefile/... (not
+  // owned; read at call time, so setWorkspace can happen after prepare).
+  void setFilesystem(SandboxFilesystem* filesystem) { filesystem_ = filesystem; }
+
  private:
   LuauVm vm_;
   std::unique_ptr<LuauEnvironment> environment_;
   std::optional<OpcodeMap> opcodeMap_;
+  SandboxFilesystem* filesystem_ = nullptr;
   void* globalStateOverride_ = nullptr;
   int identity_ = 2;
   std::string lastError_;

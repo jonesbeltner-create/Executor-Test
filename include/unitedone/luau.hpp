@@ -44,6 +44,12 @@ class LuauVm {
     double (*tonumberx)(State*, int, int*) = nullptr;
     int (*tointegerx)(State*, int, int*) = nullptr;
     int (*toboolean)(State*, int) = nullptr;
+    CFunc (*tocfunction)(State*, int) = nullptr;      // lua_tocfunction
+    const void* (*topointer)(State*, int) = nullptr;  // lua_topointer
+    void* (*touserdata)(State*, int) = nullptr;       // lua_touserdata
+    State* (*tothread)(State*, int) = nullptr;        // lua_tothread
+    int (*getreadonly)(State*, int) = nullptr;        // lua_getreadonly
+    void (*setreadonly)(State*, int, int) = nullptr;  // lua_setreadonly
     void (*pushnil)(State*) = nullptr;
     void (*pushnumber)(State*, double) = nullptr;
     void (*pushinteger)(State*, int) = nullptr;
@@ -60,7 +66,7 @@ class LuauVm {
     void (*rawgeti)(State*, int, int) = nullptr;
     void (*rawseti)(State*, int, int) = nullptr;
     int (*getmetatable)(State*, int) = nullptr;
-    void (*setmetatable)(State*, int) = nullptr;
+    int (*setmetatable)(State*, int) = nullptr;
     void (*getfenv)(State*, int) = nullptr;
     int (*setfenv)(State*, int) = nullptr;
     void (*remove)(State*, int) = nullptr;

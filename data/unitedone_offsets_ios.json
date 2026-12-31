@@ -250,6 +250,30 @@
       "kind": "rva",
       "value": 34346816
     },
+    "Luau.lua_tocfunction": {
+      "kind": "rva",
+      "value": 34331904
+    },
+    "Luau.lua_topointer": {
+      "kind": "rva",
+      "value": 34332668
+    },
+    "Luau.lua_touserdata": {
+      "kind": "rva",
+      "value": 34332028
+    },
+    "Luau.lua_tothread": {
+      "kind": "rva",
+      "value": 34332416
+    },
+    "Luau.lua_getreadonly": {
+      "kind": "rva",
+      "value": 34336492
+    },
+    "Luau.lua_setreadonly": {
+      "kind": "rva",
+      "value": 34336368
+    },
     "Luau.CallbacksPostResume": {
       "kind": "offset",
       "value": 1664

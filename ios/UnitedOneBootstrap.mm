@@ -74,6 +74,13 @@ extern "C" void u1_ios_bootstrap_start(int port, const char* token) {
     NSString* documents = documentsDirectory();
     NSString* logPath = [documents stringByAppendingPathComponent:@"unitedone.log"];
     u1_set_log_file(gContext, logPath.UTF8String);
+    // readfile/writefile/listfiles/... are sandboxed to Documents/UnitedOne/workspace.
+    NSString* workspacePath = [[documents stringByAppendingPathComponent:@"UnitedOne"]
+        stringByAppendingPathComponent:@"workspace"];
+    if (u1_set_workspace(gContext, workspacePath.UTF8String) != 0) {
+      bootstrapLog([NSString stringWithFormat:@"workspace setup failed: %s",
+                                                 u1_last_error(gContext)]);
+    }
     NSString* configPath = [documents stringByAppendingPathComponent:@"unitedone_config.json"];
 
     if (port <= 0) port = configuredPort(configPath);

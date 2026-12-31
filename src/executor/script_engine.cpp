@@ -55,12 +55,15 @@ void* InProcessVmBackend::globalState() {
 
 void* InProcessVmBackend::newThread(void* globalState) {
   if (!globalState || !vm_.api().newthread) return nullptr;
-  return vm_.api().newthread(static_cast<LuauVm::State*>(globalState));
+  void* thread = vm_.api().newthread(static_cast<LuauVm::State*>(globalState));
+  if (thread && environment_) environment_->registerThread(thread);
+  return thread;
 }
 
 bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
   if (!environment_) environment_ = std::make_unique<LuauEnvironment>(vm_.api());
   environment_->setOpcodeMap(opcodeMap_);
+  environment_->setFilesystem(filesystem_);
   return environment_->install(globalState, reason);
 }
 
@@ -102,8 +105,14 @@ int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::stri
     }
     return 3;
   }
-  return vm_.api().load(static_cast<LuauVm::State*>(thread), name.c_str(), encoded->data(),
-                        encoded->size(), 0);
+  const int status = vm_.api().load(static_cast<LuauVm::State*>(thread), name.c_str(),
+                                    encoded->data(), encoded->size(), 0);
+  if (status == 0 && environment_) {
+    auto* state = static_cast<LuauVm::State*>(thread);
+    if (vm_.api().topointer) environment_->registerClosure(vm_.api().topointer(state, -1));
+    environment_->applyGlobalEnvironment(state);
+  }
+  return status;
 }
 
 int InProcessVmBackend::resume(void* thread, void* from, int argCount) {
