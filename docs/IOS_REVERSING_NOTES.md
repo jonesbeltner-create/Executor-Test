@@ -189,8 +189,25 @@ cross-checked against live memory of the running app; values are RVAs in
 | `Luau.lua_newthread` | `rva 0x20bcbb8` | Coroutine `luaL_Reg` table entry `create`; allocates a 0x88-byte thread (`tt = 9`). |
 | `Luau.lua_resume` | `rva 0x20cc330` | 3-argument `lua_resume(L, from, nargs)`. No `lua_pcall` exists in this build. |
 | `Luau.luaL_tolstring` | `rva 0x20c2748` | Error stringifier (uses `__tostring`, returns the stack string). |
-| `OpcodeLookupTable` | `rva 0x52172c8` | 256-byte permutation used by the bytecode loader at 0x20e11dc: `internal = table[wire]`. |
-| `OpcodeDecodeTable` | `rva 0x52173c8` | 256-byte permutation: `standard = table[internal]`, then 0x20e2104 returns the instruction length (1 or 2 words) for that standard opcode. |
+| `OpcodeLookupTable` | `rva 0x52172c8` | 256-byte permutation used by the bytecode loader at 0x20e11d8: `ldrb w8,[x22]` (wire) → `ldrb w8,[x19,x8]` (lookup) → `strb w8,[x22]` writes the **internal** opcode back into the instruction. |
+| `OpcodeDecodeTable` | `rva 0x52173c8` | 256-byte permutation: `ldrb w0,[x23,x8]` (decode) maps the internal opcode to the **standard** opcode, then `getOpLength` (0x20e2104) returns 1 or 2 words for that standard opcode. |
+
+#### Opcode mapping verified against the binary
+
+- `getOpLength` at 0x20e2104 tests its argument against the same 33 two-word
+  opcodes as upstream `release/751` (`53 NEWTABLE`, `55 SETLIST`, `58 FORGLOOP`,
+  `60 FASTCALL3`, `66 LOADKX`, `74/75 FASTCALL2/2K`, `77..80 JUMPXEQK*`,
+  `83..88`, `90`, `91`, `93`, `94`), so the decode-table output domain is the
+  upstream `LOP_*` numbering (0..94).
+- Semantic anchors: the loader's second pass at 0x20e1a40 rewrites internal
+  `0xca → 0x9f`, `0x6f → 0xa5`, `0x25 → 0x81`. Through the decode table that is
+  standard `20 → 85` (`NAMECALL → NAMECALLUDATA`), `15 → 83`
+  (`GETTABLEKS → GETUDATAKS`) and `16 → 84` (`SETTABLEKS → SETUDATAKS`) — the
+  same pairs upstream's loader emits.
+- Both tables are permutations of 0..255, and their composite for this build is
+  linear: `wire = (-29 * standard) mod 256` (checked for all 256 opcodes). The
+  backend still derives the map from the tables at runtime (`OpcodeMap::fromTables`),
+  so it does not depend on this constant.
 
 ### Executing scripts on 2.751.1608
 

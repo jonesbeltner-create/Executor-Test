@@ -1244,6 +1244,66 @@ void testLuauBytecodeParser() {
     CHECK(looksLikeLuauBytecode(chunk));
     CHECK(!parseLuauBytecode(std::string_view(chunk).substr(0, chunk.size() - 1)).has_value());
   }
+  // Feature-rich release-751 chunk (luau-compile --binary -O2 -g0): nested
+  // protos, upvalues, GETIMPORT, CALLFB, DUPTABLE and string constants. Each
+  // proto's code array must walk cleanly with the standard instruction lengths.
+  {
+    const char* hex =
+        "0e031009636f726f7574696e65057969656c640467616d6507506c61796572730a4765745365727669636501610374776f01620163057063616c6c08"
+        "68656c6c6f20257308746f737472696e6706666f726d6174057072696e740663726561746506726573756d6500045c0501010000000e040102002000"
+        "02000100000016000200090200002803000057020202000000000903000028040001570302020100000021010203160102000202000000000000f03f"
+        "0200000000000000400002000000020006000a3a0400010000000a090100000402090057010202000000000902000004030800570202020100000021"
+        "0001021600020000000a000000020002000649030100000800070c010200000400802702000357010201000000002701000416010200050301030204"
+        "0004008002000000000000f03f020000000000000040000d00000001000387048c040b0000010a07000001030450026a410000000c00010000000040"
+        "050202001400001603000000150003024000040046000000350103000100000004020100100201800500000005020600100201830700000035020000"
+        "030000000403010004040200040503003702030401000000100201820800000004020400120201003403010027020309040302000e03010234030100"
+        "27020309040304000e0301023403010027020309040306000e0301023403010027020309040308000e030102340301002702030904030a000e030102"
+        "340301002702030904030c000e030102340301002702030904030e000e0301023403010027020309040310000e030102340301002702030904031200"
+        "0e0301023403010027020309040314000e03010240030a0046000000590001020c020c000000b0401502020305040d00493f0203060702000c060f00"
+        "0000e040150602021404048d10000000150403020c051200000010410606040006070300340801000f090180050000000f0a01830700000015050601"
+        "0c0415000050308140051600150402020c051200000010410c061800005c308106070400040805001506030015050001160001001903030400000040"
+        "030403050600030603070308030902000000000000f03f0601030a040000b040030b030c040000e040030d030e04000010410301030f040050308106"
+        "02031004005c30810300010201000000007f03";
+    auto nibble = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
+    std::string chunk;
+    for (size_t i = 0; hex[i] && hex[i + 1]; i += 2) {
+      chunk.push_back(static_cast<char>((nibble(hex[i]) << 4) | nibble(hex[i + 1])));
+    }
+    auto image = parseLuauBytecode(chunk);
+    CHECK(image.has_value());
+    if (image) {
+      CHECK_EQ(static_cast<int>(image->version), 14);
+      CHECK(image->protos.size() >= 4);
+      auto isTwoWord = [](uint8_t op) {
+        switch (op) {
+          case 7: case 8: case 12: case 15: case 16: case 20: case 27: case 28:
+          case 29: case 30: case 31: case 32: case 53: case 55: case 58: case 60:
+          case 66: case 74: case 75: case 77: case 78: case 79: case 80: case 83:
+          case 84: case 85: case 86: case 87: case 88: case 90: case 91: case 93:
+          case 94:
+            return true;
+          default:
+            return false;
+        }
+      };
+      for (const BytecodeProto& proto : image->protos) {
+        CHECK(proto.codeCount > 0);
+        CHECK(proto.codeOffset + proto.codeCount * 4 <= chunk.size());
+        size_t at = 0;
+        bool validOps = true;
+        while (at < proto.codeCount) {
+          uint8_t op = static_cast<uint8_t>(chunk[proto.codeOffset + at * 4]);
+          if (op >= 95) {
+            validOps = false;
+            break;
+          }
+          at += isTwoWord(op) ? 2 : 1;
+        }
+        CHECK(validOps);
+        CHECK_EQ(at, proto.codeCount);
+      }
+    }
+  }
   std::string badTypes = full;
   badTypes[1] = 9;
   CHECK(!parseLuauBytecode(badTypes).has_value());
