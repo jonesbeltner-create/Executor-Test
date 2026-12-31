@@ -1,0 +1,46 @@
+IPA: dist/patched_adhoc.ipa (549400 bytes)
+app: UnitedOne Device Test | bundle id com.unitedone.devicetest | version 1.0
+local HTTP server: http://127.0.0.1:8000/ (serving C:\Users\rayan\.capy\worktrees\jam_01MB4335410SXNACP7T3VDWNFV\dist\ota)
+downloading cloudflared from https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe
+starting cloudflared tunnel (C:\Users\rayan\.cache\unitedone-ota\cloudflared.exe)
+cloudflared: 2026-12-30T23:59:27Z INF Requesting new quick Tunnel on trycloudflare.com...
+cloudflared: 2026-12-30T23:59:31Z INF |  https://alternate-weapon-intense-westminster.trycloudflare.com                            |
+tunnel URL: https://alternate-weapon-intense-westminster.trycloudflare.com
+warning: URLs not confirmed reachable yet (<urlopen error [Errno 11001] getaddrinfo failed>)
+
+manifest: https://alternate-weapon-intense-westminster.trycloudflare.com/manifest.plist
+ipa:      https://alternate-weapon-intense-westminster.trycloudflare.com/patched.ipa
+install:  itms-services://?action=download-manifest&url=https%3A%2F%2Falternate-weapon-intense-westminster.trycloudflare.com%2Fmanifest.plist
+
+=== QR code: scan with the iPhone camera ===
+                                                     
+  █▀▀▀▀▀█   ▀ ▄█▄ ▀▀▄ ▄█▄▄█▀▀▀█▀▄▄█ ▄▀▄▄▄▄█ █▀▀▀▀▀█  
+  █ ███ █ █▄███▄   ▄▄▀▀ ▀▄▀▀█ ▀█ █▀ █▄▄▄ █▀ █ ███ █  
+  █ ▀▀▀ █ █  ▀▀ ▄███ ▀█▀█▀▀▀█ █▀▀▄█▀▄▀▀▀▄   █ ▀▀▀ █  
+  ▀▀▀▀▀▀▀ █▄█▄▀▄▀ █ ▀▄█ █ ▀ █▄█▄█ ▀▄▀ █▄▀▄█ ▀▀▀▀▀▀▀  
+  █▄▀██▀▀ ▄▄▄▀▄▄  ▄ ▀▄▀▄▀▀▀█▀▄▄▄▄▀▄▄ █▀▄  ▀▄█▀█▀█▄   
+  █▀▄▄ █▀ ▄▄▄▄ ▀██  ▄██  ▀ ▄██▄▄▄ ▄▀█ ▀█▀▄▀ ▄▀█  ██  
+  ▀▀  ▄█▀█ ▄▄▄▀▄█ ▄█▀▀ ▄▀▀█▄▀ ▄▄██ ▀▀▄▀█▀ ▀█▄█ █▀█▀  
+  ▀█▀ ▀█▀█▄ ███▄█▀█▀▄▀ ▄ ▀ ▄▀  ▀▄▄▀ ▀█ ▄▀ ▄ ▄█▄▀▀██  
+   ▄█▄██▀█ ▀▀▄ ▀▄▄ ▄█▄▀ ▄▄██ ▀ ▀█▄ █ ██   ▀▄▄█ ▀ ▄   
+  █▀▀█▀▄▀███▀█▀  ▀▄▄▀▀▀  ▀▀ ▀█▄█▀ ▄▀▄   ▀█▄▄ █▄▀ ▄█  
+  ███ ▀█▀   ▄█▄▀▄▄▀ ▀▄▀▀▀██▀ ▄  ▄ ▄ ▀███▀▀▀▄▄█ █▀▀▀  
+  ▀▀█▄█▀▀▀████ ▀█▄▄█▄   █▀▀▀█ █▀▄▄▄▀▀█ ▄▀▀█▀▀▀█ ▀ ▀  
+  ▄█▀▄█ ▀ ██▄ ▀ ██▄██▄▀▀█ ▀ █  ██▄ ▄ ▄█▄ ▄█ ▀ █▄█▀   
+  ▀▀▀▀██▀▀▀  ▀▀▀▄   ▀▄█▄▀▀██▀ ▄ ▄▀▄▄▀▀▀█▀ ██▀██  ▀▀  
+  ▀▀▄█ ▄▀▄████ ▀▄▀ ▀▄▄▄▄ ▀█▀▀ ▄▄▄▀  ▀ ▀█ ██▄▄▄▀▀▀▀▀  
+   ▄█▀▄ ▀▀▄▀ ▄▄▄█▄ ▀▄▄█ ▀▀█▀▄▄▀█ ▀  █  ██▀ ▀▀▀ ▀▀█▀  
+    ▄█  ▀█▀▄ ▀ ▄██▀▄ ▄▀ ▀▄▄▄ ▄█▄ ▀█▀█▀█▄▀████▄▀▀█ ▀  
+  ▄ ▄█ ▀▀█▄▄▄▄█   ▄▄▄▄█▀▀▄▄█▄▄█▄▀███ ▀ █▀▀▄█▀▄   ▄█  
+  ▄▄▄ ▀▄▀▄█   ▀▀█ ▀█▀█▀██▄▄▀  ▄███   ▀██ ██▀▄█▀ ▀▀   
+   █▄▄ ▀▀ █▄█▄ █▄█▄  ▀ ▄▀▄█▀▄█▄▄ ▀▄█▀▀▀▀▀ █▄▀▄▀█ █▀  
+  ▀▀▀   ▀ ▄▄█▀▀▄▄▀   ▄▀▄█▀▀▀█▄ ▄█ ▄▀▀▄▀▄ ██▀▀▀█▀█▀   
+  █▀▀▀▀▀█ ▄ ▀▄ █ ▄▀▄ ▀ ▄█ ▀ █▄▄▀ █▄▀ ▄▀▀▀▄█ ▀ █▀▀██  
+  █ ███ █ █▀▀▄█▀▄▄▄██▀ ▄█▀▀██▄ ███▄▀ ▄▀█▀██▀█▀█ █ ▄  
+  █ ▀▀▀ █ ▀▄ ▄  ▀▀▄▄▀▀   █▀▄█   ▄▄ █▀ ▀▀▀▄▄█▄▄▄   ▄  
+  ▀▀▀▀▀▀▀ ▀    ▀▀ ▀ ▀ ▀▀ ▀   ▀ ▀▀    ▀▀        ▀▀▀▀  
+                                                     
+=============================================
+QR PNG: C:\Users\rayan\.capy\worktrees\jam_01MB4335410SXNACP7T3VDWNFV\dist\ota-qr.png
+
+Keep this window open while installing. Press Ctrl+C to stop the server and tunnel.

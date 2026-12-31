@@ -1,0 +1,276 @@
+﻿2026-12-31T00:20:18.3976790Z Current runner version: '2.338.2'
+2026-12-31T00:20:18.3993730Z ##[group]Runner Image Provisioner
+2026-12-31T00:20:18.3994270Z Hosted Compute Agent
+2026-12-31T00:20:18.3994630Z Version: 20261207.648
+2026-12-31T00:20:18.3995020Z Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+2026-12-31T00:20:18.3995480Z Build Date: 2026-12-07T12:11:09Z
+2026-12-31T00:20:18.3995900Z Worker ID: {dab650a3-0942-4fe9-b0c4-c180796641c5}
+2026-12-31T00:20:18.3996350Z Region: westus
+2026-12-31T00:20:18.3996690Z Cloud: MacCloud
+2026-12-31T00:20:18.3997030Z ##[endgroup]
+2026-12-31T00:20:18.3997920Z ##[group]Operating System
+2026-12-31T00:20:18.3998290Z macOS
+2026-12-31T00:20:18.3998600Z 15.8.3
+2026-12-31T00:20:18.3998920Z 24H241
+2026-12-31T00:20:18.3999240Z ##[endgroup]
+2026-12-31T00:20:18.3999570Z ##[group]Runner Image
+2026-12-31T00:20:18.3999940Z Image: macos-15-arm64
+2026-12-31T00:20:18.4000300Z Version: 20261215.0602.1
+2026-12-31T00:20:18.4001120Z Included Software: https://github.com/actions/runner-images/blob/macos-15-arm64/20261215.0602/images/macos/macos-15-arm64-Readme.md
+2026-12-31T00:20:18.4002220Z Image Release: https://github.com/actions/runner-images/releases/tag/macos-15-arm64%2F20261215.0602
+2026-12-31T00:20:18.4002880Z ##[endgroup]
+2026-12-31T00:20:18.4003650Z ##[group]GITHUB_TOKEN Permissions
+2026-12-31T00:20:18.4004840Z Contents: read
+2026-12-31T00:20:18.4005180Z Metadata: read
+2026-12-31T00:20:18.4005530Z Packages: read
+2026-12-31T00:20:18.4005870Z ##[endgroup]
+2026-12-31T00:20:18.4007740Z Secret source: Actions
+2026-12-31T00:20:18.4008280Z Cache mode: write
+2026-12-31T00:20:18.4008700Z Prepare workflow directory
+2026-12-31T00:20:18.4307200Z Prepare all required actions
+2026-12-31T00:20:18.4342020Z Getting action download info
+2026-12-31T00:20:18.6839550Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-12-31T00:20:19.1131370Z Complete job name: simtest
+2026-12-31T00:20:19.1766980Z ##[group]Run curl -sSL -o app.zip https://github.com/jonesbeltner-create/Executor-Test/releases/download/ios-simtest-v1/UnitedOneSimTest.app.zip
+2026-12-31T00:20:19.1771320Z [36;1mcurl -sSL -o app.zip https://github.com/jonesbeltner-create/Executor-Test/releases/download/ios-simtest-v1/UnitedOneSimTest.app.zip[0m
+2026-12-31T00:20:19.1773900Z [36;1munzip -q app.zip[0m
+2026-12-31T00:20:19.1775010Z [36;1mls -la UnitedOneSimTest.app[0m
+2026-12-31T00:20:19.1821400Z shell: /bin/bash -e {0}
+2026-12-31T00:20:19.1822530Z ##[endgroup]
+2026-12-31T00:20:19.6130740Z total 1816
+2026-12-31T00:20:19.6132150Z drwxr-xr-x  5 runner  staff     160 Dec 31 00:20 .
+2026-12-31T00:20:19.6133700Z drwxr-xr-x  4 runner  staff     128 Dec 31 00:20 ..
+2026-12-31T00:20:19.6135310Z -rwxr-xr-x  1 runner  staff    1075 Dec 30 19:19 Info.plist
+2026-12-31T00:20:19.6137170Z -rwxr-xr-x  1 runner  staff  795616 Dec 30 19:19 libUnitedOne.dylib
+2026-12-31T00:20:19.6139150Z -rwxr-xr-x  1 runner  staff  123744 Dec 30 19:19 UnitedOneSimTest
+2026-12-31T00:20:19.6265650Z ##[group]Run set -euo pipefail
+2026-12-31T00:20:19.6266250Z [36;1mset -euo pipefail[0m
+2026-12-31T00:20:19.6267010Z [36;1mUDID=$(xcrun simctl list devices available | grep -E "iPhone (15|16|17)" | head -1 | grep -oE "[0-9A-F-]{36}")[0m
+2026-12-31T00:20:19.6267800Z [36;1mecho "simulator device: $UDID"[0m
+2026-12-31T00:20:19.6268290Z [36;1mxcrun simctl boot "$UDID" || true[0m
+2026-12-31T00:20:19.6268780Z [36;1mxcrun simctl bootstatus "$UDID" -b[0m
+2026-12-31T00:20:19.6269330Z [36;1mxcrun simctl install "$UDID" UnitedOneSimTest.app[0m
+2026-12-31T00:20:19.6269940Z [36;1mxcrun simctl launch "$UDID" com.unitedone.simtest[0m
+2026-12-31T00:20:19.6270470Z [36;1msleep 2[0m
+2026-12-31T00:20:19.6270920Z [36;1mxcrun simctl io "$UDID" screenshot sim-2s.png[0m
+2026-12-31T00:20:19.6271430Z [36;1msleep 7[0m
+2026-12-31T00:20:19.6271870Z [36;1mxcrun simctl io "$UDID" screenshot sim-result.png[0m
+2026-12-31T00:20:19.6272410Z [36;1mecho "=== app log:"[0m
+2026-12-31T00:20:19.6273250Z [36;1mxcrun simctl spawn "$UDID" log show --last 180s --predicate 'process == "UnitedOneSimTest"' 2>/dev/null | tail -80 || true[0m
+2026-12-31T00:20:19.6274560Z [36;1mecho "=== app Documents/unitedone.log:"[0m
+2026-12-31T00:20:19.6275330Z [36;1mDATA=$(xcrun simctl get_app_container "$UDID" com.unitedone.simtest data 2>/dev/null || true)[0m
+2026-12-31T00:20:19.6276040Z [36;1mecho "container: $DATA"[0m
+2026-12-31T00:20:19.6276770Z [36;1mif [ -n "$DATA" ]; then cat "$DATA/Documents/unitedone.log" 2>/dev/null || echo "(no unitedone.log)"; fi[0m
+2026-12-31T00:20:19.6307480Z shell: /bin/bash -e {0}
+2026-12-31T00:20:19.6307920Z ##[endgroup]
+2026-12-31T00:21:11.8038820Z simulator device: 30C6870E-AA68-44A7-B12E-03E531DF4DD1
+2026-12-31T00:21:52.1315150Z Monitoring boot status for iPhone 16 Pro (30C6870E-AA68-44A7-B12E-03E531DF4DD1).
+2026-12-31T00:21:52.1416910Z [2026-12-31 00:21:52 +0000] Status=2, isTerminal=NO, Elapsed=00:38.
+2026-12-31T00:21:52.1507700Z 	Waiting on Data Migration
+2026-12-31T00:21:52.1581630Z 		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+2026-12-31T00:21:52.1661860Z 		Migration Elapsed:00:32 seconds
+2026-12-31T00:21:52.1743540Z 
+2026-12-31T00:21:53.1423760Z [2026-12-31 00:21:53 +0000] Status=2, isTerminal=NO, Elapsed=00:39.
+2026-12-31T00:21:53.1434410Z 	Waiting on Data Migration
+2026-12-31T00:21:53.1444620Z 		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+2026-12-31T00:21:53.1447700Z 		Migration Elapsed:00:33 seconds
+2026-12-31T00:21:53.1450870Z 
+2026-12-31T00:21:54.1420450Z [2026-12-31 00:21:54 +0000] Status=2, isTerminal=NO, Elapsed=00:40.
+2026-12-31T00:21:54.1466100Z 	Waiting on Data Migration
+2026-12-31T00:21:54.1472840Z 		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+2026-12-31T00:21:54.1579550Z 		Migration Elapsed:00:34 seconds
+2026-12-31T00:21:54.1682600Z 
+2026-12-31T00:21:55.1832190Z [2026-12-31 00:21:55 +0000] Status=2, isTerminal=NO, Elapsed=00:41.
+2026-12-31T00:21:55.1863240Z 	Waiting on Data Migration
+2026-12-31T00:21:55.1864740Z 		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+2026-12-31T00:21:55.1970160Z 		Migration Elapsed:00:35 seconds
+2026-12-31T00:21:55.1998170Z 
+2026-12-31T00:21:56.1879830Z [2026-12-31 00:21:56 +0000] Status=2, isTerminal=NO, Elapsed=00:42.
+2026-12-31T00:21:56.1888170Z 	Waiting on Data Migration
+2026-12-31T00:21:56.1890240Z 		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+2026-12-31T00:21:56.1893070Z 		Migration Elapsed:00:36 seconds
+2026-12-31T00:21:56.1897520Z 
+2026-12-31T00:21:57.1756650Z [2026-12-31 00:21:57 +0000] Status=2, isTerminal=NO, Elapsed=00:43.
+2026-12-31T00:21:57.1778550Z 	Waiting on Data Migration
+2026-12-31T00:21:57.1821740Z 		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+2026-12-31T00:21:57.1867310Z 		Migration Elapsed:00:37 seconds
+2026-12-31T00:21:57.1868240Z 
+2026-12-31T00:21:58.1480600Z [2026-12-31 00:21:58 +0000] Status=2, isTerminal=NO, Elapsed=00:44.
+2026-12-31T00:21:58.1519710Z 	Waiting on Data Migration
+2026-12-31T00:21:58.1526610Z 		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+2026-12-31T00:21:58.1628100Z 		Migration Elapsed:00:38 seconds
+2026-12-31T00:21:58.1689950Z 
+2026-12-31T00:21:59.1462250Z [2026-12-31 00:21:59 +0000] Status=2, isTerminal=NO, Elapsed=00:45.
+2026-12-31T00:21:59.1526360Z 	Waiting on Data Migration
+2026-12-31T00:21:59.1531990Z 		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+2026-12-31T00:21:59.1533000Z 		Migration Elapsed:00:39 seconds
+2026-12-31T00:21:59.1533340Z 
+2026-12-31T00:22:00.3100470Z [2026-12-31 00:22:00 +0000] Status=2, isTerminal=NO, Elapsed=00:46.
+2026-12-31T00:22:00.3102550Z 	Waiting on Data Migration
+2026-12-31T00:22:00.3106090Z 		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+2026-12-31T00:22:00.3116650Z 		Migration Elapsed:00:40 seconds
+2026-12-31T00:22:00.3117320Z 
+2026-12-31T00:22:01.1949880Z [2026-12-31 00:22:01 +0000] Status=2, isTerminal=NO, Elapsed=00:47.
+2026-12-31T00:22:01.1954660Z 	Waiting on Data Migration
+2026-12-31T00:22:01.1970490Z 		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+2026-12-31T00:22:01.1971560Z 		Migration Elapsed:00:41 seconds
+2026-12-31T00:22:01.1977230Z 
+2026-12-31T00:22:06.0839840Z [2026-12-31 00:22:06 +0000] Status=2, isTerminal=NO, Elapsed=00:52.
+2026-12-31T00:22:06.1660600Z 	Waiting on Data Migration
+2026-12-31T00:22:06.2482770Z 		Reason:Running plugin com.apple.securityd.KeychainMigrator (KeychainMigrator.migrator, user-agnostic)
+2026-12-31T00:22:06.3298750Z 		Migration Elapsed:00:43 seconds
+2026-12-31T00:22:06.3299600Z 
+2026-12-31T00:22:06.6576390Z [2026-12-31 00:22:06 +0000] Status=2, isTerminal=NO, Elapsed=00:52.
+2026-12-31T00:22:06.7394060Z 	Waiting on Data Migration
+2026-12-31T00:22:06.7395340Z 		Reason:Running plugin com.apple.managedconfiguration.migrator (MCProfile.migrator, user-agnostic)
+2026-12-31T00:22:06.8230980Z 		Migration Elapsed:00:46 seconds
+2026-12-31T00:22:06.9021030Z 
+2026-12-31T00:22:07.2346460Z [2026-12-31 00:22:07 +0000] Status=2, isTerminal=NO, Elapsed=00:53.
+2026-12-31T00:22:07.3136580Z 	Waiting on Data Migration
+2026-12-31T00:22:07.3958580Z 		Reason:Running plugin com.apple.managedconfiguration.migrator (MCProfile.migrator, user-agnostic)
+2026-12-31T00:22:07.4751870Z 		Migration Elapsed:00:47 seconds
+2026-12-31T00:22:07.5565370Z 
+2026-12-31T00:22:07.7206380Z [2026-12-31 00:22:07 +0000] Status=2, isTerminal=NO, Elapsed=00:53.
+2026-12-31T00:22:07.7206880Z 	Waiting on Data Migration
+2026-12-31T00:22:07.8009710Z 		Reason:Running plugin com.apple.managedconfiguration.migrator (MCProfile.migrator, user-agnostic)
+2026-12-31T00:22:07.8817460Z 		Migration Elapsed:00:47 seconds
+2026-12-31T00:22:08.0455450Z 
+2026-12-31T00:22:08.9402980Z [2026-12-31 00:22:08 +0000] Status=2, isTerminal=NO, Elapsed=00:55.
+2026-12-31T00:22:09.0222560Z 	Waiting on Data Migration
+2026-12-31T00:22:09.1020240Z 		Reason:Running plugin com.apple.managedconfiguration.migrator (MCProfile.migrator, user-agnostic)
+2026-12-31T00:22:09.1846750Z 		Migration Elapsed:00:48 seconds
+2026-12-31T00:22:09.1847070Z 
+2026-12-31T00:22:10.6579010Z [2026-12-31 00:22:10 +0000] Status=2, isTerminal=NO, Elapsed=00:56.
+2026-12-31T00:22:10.7362050Z 	Waiting on Data Migration
+2026-12-31T00:22:11.1041240Z 		Reason:Running plugin com.apple.keyboards.migrator (KeyboardMigrator.migrator)
+2026-12-31T00:22:11.3478050Z 		Migration Elapsed:00:49 seconds
+2026-12-31T00:22:11.4320570Z 
+2026-12-31T00:22:12.8888290Z [2026-12-31 00:22:12 +0000] Status=2, isTerminal=NO, Elapsed=00:59.
+2026-12-31T00:22:12.9691830Z 	Waiting on Data Migration
+2026-12-31T00:22:13.1307360Z 		Reason:Running plugin com.apple.managedconfiguration.cleanup.migrator (MCCleanup.migrator)
+2026-12-31T00:22:13.4584850Z 		Migration Elapsed:00:51 seconds
+2026-12-31T00:22:13.6221190Z 
+2026-12-31T00:22:14.0599190Z [2026-12-31 00:22:13 +0000] Status=4, isTerminal=NO, Elapsed=00:59.
+2026-12-31T00:22:14.5604230Z 	Waiting on System App
+2026-12-31T00:22:14.8443260Z 
+2026-12-31T00:22:16.2484140Z [2026-12-31 00:22:16 +0000] Status=4294967295, isTerminal=YES, Elapsed=01:02.
+2026-12-31T00:22:16.3300510Z 	Finished
+2026-12-31T00:22:16.4105590Z 
+2026-12-31T00:26:12.3504380Z com.unitedone.simtest: 11131
+2026-12-31T00:26:27.7864430Z Detected file type 'PNG' from extension
+2026-12-31T00:26:30.9739040Z Wrote screenshot to: sim-2s.png
+2026-12-31T00:26:40.7436040Z Detected file type 'PNG' from extension
+2026-12-31T00:26:41.5858150Z Wrote screenshot to: sim-result.png
+2026-12-31T00:26:41.5944360Z === app log:
+2026-12-31T00:26:43.8563070Z 	Duration: 0.012s, TCP @0.003s took 0.001s
+2026-12-31T00:26:43.8576420Z 	bytes in/out: 521/209, packets in/out: 2/1, rtt: 0.001s, retransmitted bytes: 0, out-of-order bytes: 0
+2026-12-31T00:26:43.8581180Z 	ecn packets sent/acked/marked/lost: 0/0/0/0
+2026-12-31T00:26:43.8612190Z 2026-12-31 00:26:16.252754+0000 0x875f     Error       0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_protocol_socket_set_no_wake_from_sleep [C1:2] setsockopt SO_NOWAKEFROMSLEEP failed [22: Invalid argument]
+2026-12-31T00:26:43.8619010Z 2026-12-31 00:26:16.253037+0000 0x875f     Error       0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:] nw_protocol_socket_set_no_wake_from_sleep setsockopt SO_NOWAKEFROMSLEEP failed [22: Invalid argument]
+2026-12-31T00:26:43.8621910Z 2026-12-31 00:26:16.253304+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_flow_disconnected [C1 127.0.0.1:38470 cancelled socket-flow ((null))] Output protocol disconnected
+2026-12-31T00:26:43.8624610Z 2026-12-31 00:26:16.253529+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_connection_report_state_with_handler_on_nw_queue [C1] reporting state cancelled
+2026-12-31T00:26:43.8626430Z 2026-12-31 00:26:16.253722+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Task <E42017B8-C8D1-4AA3-B50F-53B0B2C2D043>.<1> response ended
+2026-12-31T00:26:43.8632010Z 2026-12-31 00:26:16.253992+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Task <E42017B8-C8D1-4AA3-B50F-53B0B2C2D043>.<1> done using Connection 1
+2026-12-31T00:26:43.8634700Z 2026-12-31 00:26:16.254377+0000 0x8763     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Summary] Task <E42017B8-C8D1-4AA3-B50F-53B0B2C2D043>.<1> summary for task success {transaction_duration_ms=225, response_status=200, connection=1, protocol="http/1.1", domain_lookup_duration_ms=0, connect_duration_ms=1, secure_connection_duration_ms=0, private_relay=false, request_start_ms=221, request_duration_ms=0, response_start_ms=223, response_duration_ms=1, request_bytes=209, request_throughput_kbps=605, response_bytes=521, response_throughput_kbps=262, cache_hit=false}
+2026-12-31T00:26:43.8639310Z 2026-12-31 00:26:16.254574+0000 0x8763     Default     0x0                  11131  0    UnitedOneSimTest: (CoreAnalytics) [com.apple.CoreAnalytics:client] No XPC connection in Simulator
+2026-12-31T00:26:43.8647270Z 2026-12-31 00:26:16.254775+0000 0x8760     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Task <E42017B8-C8D1-4AA3-B50F-53B0B2C2D043>.<1> finished successfully
+2026-12-31T00:26:43.8666960Z 2026-12-31 00:26:16.254854+0000 0x8760     Default     0x0                  11131  0    UnitedOneSimTest: U1SIM: GET /status HTTP 200:
+2026-12-31T00:26:43.8667690Z {
+2026-12-31T00:26:43.8668250Z   "ok": true,
+2026-12-31T00:26:43.8688180Z   "api_version": 1,
+2026-12-31T00:26:43.8694670Z   "attached": false,
+2026-12-31T00:26:43.8695230Z   "platform": "ios",
+2026-12-31T00:26:43.8699260Z   "offset_platform": "windows",
+2026-12-31T00:26:43.8700430Z   "module": "RobloxPlayerBeta.dll",
+2026-12-31T00:26:43.8700910Z   "channel": "0.751.0.7511608",
+2026-12-31T00:26:43.8701520Z   "hash": "version-dad5a61e875c45b3",
+2026-12-31T00:26:43.8701900Z   "offset_count": 582,
+2026-12-31T00:26:43.8703150Z   "main_base": 0,
+2026-12-31T00:26:43.8703640Z   "hyperion_base": 0,
+2026-12-31T00:26:43.8703980Z   "data_model": 0,
+2026-12-31T00:26:43.8704390Z   "script_context": 0,
+2026-12-31T00:26:43.8704820Z   "place_id": null,
+2026-12-31T00:26:43.8705470Z   "game_loaded": null,
+2026-12-31T00:26:43.8705700Z   "identity": 2,
+2026-12-31T00:26:43.8706140Z   "server_port": 38470
+2026-12-31T00:26:43.8706590Z }
+2026-12-31T00:26:43.8708150Z 2026-12-31 00:26:16.255128+0000 0x8760     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Task <627BF3C2-9A4B-4215-B516-7F78E211D477>.<2> resuming, timeouts(60.0, 604800.0) qos(0x19) voucher(<OS_voucher: 0x6000021086e0>) activity(00000000-0000-0000-0000-000000000000)
+2026-12-31T00:26:43.8709970Z 2026-12-31 00:26:16.255602+0000 0x8763     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Garbage collection for alternative services
+2026-12-31T00:26:43.8715400Z 2026-12-31 00:26:16.255624+0000 0x8760     Activity    0x3c1eb              11131  0    UnitedOneSimTest: (Security) SecTrustReportNetworkingAnalytics
+2026-12-31T00:26:43.8720740Z 2026-12-31 00:26:16.256483+0000 0x8760     Default     0x3c1eb              11131  0    UnitedOneSimTest: (Security) [com.apple.securityd:SecError] SecTrustReportNetworkingAnalytics failed with error: -4
+2026-12-31T00:26:43.8721770Z 2026-12-31 00:26:16.256848+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Connection 2: starting, TC(0x0)
+2026-12-31T00:26:43.8817200Z 2026-12-31 00:26:16.277759+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] [C2 BECCD887-36D4-4930-A876-FBA9A1F84BBA 127.0.0.1:38470 tcp, url: http://127.0.0.1:38470/, definite, attribution: developer, context: com.apple.CFNetwork.NSURLSession.{671FF49C-71D1-4887-A6E2-04B771866EAD}{(null)}{Y}{2}{0x0} (private), proc: 4C4C441D-5555-3144-A1C0-B1780BC7FE5A] start
+2026-12-31T00:26:43.8819530Z 2026-12-31 00:26:16.277902+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] [C2 127.0.0.1:38470 initial parent-flow ((null))] event: path:start @0.000s
+2026-12-31T00:26:43.8821020Z 2026-12-31 00:26:16.277944+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] [C2 127.0.0.1:38470 waiting parent-flow (satisfied (Path is satisfied), interface: lo0)] event: path:satisfied @0.000s, uuid: 553AD7D1-74CD-49E1-9E63-875566916586
+2026-12-31T00:26:43.8822740Z 2026-12-31 00:26:16.281089+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] [C2 127.0.0.1:38470 in_progress socket-flow (satisfied (Path is satisfied), interface: lo0)] event: flow:start_connect @0.002s
+2026-12-31T00:26:43.8824210Z 2026-12-31 00:26:16.281441+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_connection_report_state_with_handler_on_nw_queue [C2] reporting state preparing
+2026-12-31T00:26:43.8832450Z 2026-12-31 00:26:16.282339+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Task <627BF3C2-9A4B-4215-B516-7F78E211D477>.<2> setting up Connection 2
+2026-12-31T00:26:43.8834460Z 2026-12-31 00:26:16.282477+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_socket_handle_socket_event [C2:2] Socket received CONNECTED event
+2026-12-31T00:26:43.8835810Z 2026-12-31 00:26:16.282727+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_flow_connected [C2 127.0.0.1:38470 in_progress socket-flow (satisfied (Path is satisfied), interface: lo0)] Transport protocol connected (socket)
+2026-12-31T00:26:43.8837570Z 2026-12-31 00:26:16.282817+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] [C2 127.0.0.1:38470 in_progress socket-flow (satisfied (Path is satisfied), interface: lo0)] event: flow:finish_transport @0.004s
+2026-12-31T00:26:43.8847300Z 2026-12-31 00:26:16.282955+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_flow_connected [C2 127.0.0.1:38470 in_progress socket-flow (satisfied (Path is satisfied), interface: lo0)] Output protocol connected (CFNetworkConnection-3172362416)
+2026-12-31T00:26:43.8849500Z 2026-12-31 00:26:16.283773+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] [C2 127.0.0.1:38470 ready socket-flow (satisfied (Path is satisfied), interface: lo0)] event: flow:finish_connect @0.005s
+2026-12-31T00:26:43.8852020Z 2026-12-31 00:26:16.284430+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_connection_report_state_with_handler_on_nw_queue [C2] reporting state ready
+2026-12-31T00:26:43.8853740Z 2026-12-31 00:26:16.287262+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] [C2 127.0.0.1:38470 ready socket-flow (satisfied (Path is satisfied), interface: lo0)] event: flow:changed_viability @0.009s
+2026-12-31T00:26:43.8857620Z 2026-12-31 00:26:16.288274+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_connection_send_viability_changed_on_nw_queue [C2] viability_changed_handler(true)
+2026-12-31T00:26:43.8858900Z 2026-12-31 00:26:16.288566+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Connection 2: connected successfully
+2026-12-31T00:26:43.8860330Z 2026-12-31 00:26:16.288860+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Connection 2: ready C(N) E(N)
+2026-12-31T00:26:43.8861770Z 2026-12-31 00:26:16.289057+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Task <627BF3C2-9A4B-4215-B516-7F78E211D477>.<2> now using Connection 2
+2026-12-31T00:26:43.8862950Z 2026-12-31 00:26:16.289707+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Connection 2: received viability advisory(Y)
+2026-12-31T00:26:43.8864200Z 2026-12-31 00:26:16.294976+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Task <627BF3C2-9A4B-4215-B516-7F78E211D477>.<2> sent request, body N 0
+2026-12-31T00:26:43.8865920Z 2026-12-31 00:26:16.295231+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Task <627BF3C2-9A4B-4215-B516-7F78E211D477>.<2> received response, status 200 content K
+2026-12-31T00:26:43.8867070Z 2026-12-31 00:26:16.295439+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Task <627BF3C2-9A4B-4215-B516-7F78E211D477>.<2> response ended
+2026-12-31T00:26:43.8868280Z 2026-12-31 00:26:16.295653+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Connection 2: cleaning up
+2026-12-31T00:26:43.8870080Z 2026-12-31 00:26:16.295730+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] [C2 BECCD887-36D4-4930-A876-FBA9A1F84BBA 127.0.0.1:38470 tcp, url: http://127.0.0.1:38470/, definite, attribution: developer] cancel
+2026-12-31T00:26:43.8871640Z 2026-12-31 00:26:16.295867+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] [C2 BECCD887-36D4-4930-A876-FBA9A1F84BBA 127.0.0.1:38470 tcp, url: http://127.0.0.1:38470/, definite, attribution: developer] cancelled
+2026-12-31T00:26:43.8872880Z 	[C2 553AD7D1-74CD-49E1-9E63-875566916586 127.0.0.1:52120<->127.0.0.1:38470]
+2026-12-31T00:26:43.8873560Z 	Connected Path: satisfied (Path is satisfied), viable, interface: lo0
+2026-12-31T00:26:43.8874150Z 	Privacy Stance: Not Eligible
+2026-12-31T00:26:43.8874430Z 	Duration: 0.017s, TCP @0.002s took 0.002s
+2026-12-31T00:26:43.8875050Z 	bytes in/out: 5046/203, packets in/out: 2/1, rtt: 0.001s, retransmitted bytes: 0, out-of-order bytes: 0
+2026-12-31T00:26:43.8875590Z 	ecn packets sent/acked/marked/lost: 0/0/0/0
+2026-12-31T00:26:43.8877250Z 2026-12-31 00:26:16.296233+0000 0x875f     Error       0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_protocol_socket_set_no_wake_from_sleep [C2:2] setsockopt SO_NOWAKEFROMSLEEP failed [22: Invalid argument]
+2026-12-31T00:26:43.8879540Z 2026-12-31 00:26:16.296348+0000 0x875f     Error       0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:] nw_protocol_socket_set_no_wake_from_sleep setsockopt SO_NOWAKEFROMSLEEP failed [22: Invalid argument]
+2026-12-31T00:26:43.8880880Z 2026-12-31 00:26:16.296521+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_flow_disconnected [C2 127.0.0.1:38470 cancelled socket-flow ((null))] Output protocol disconnected
+2026-12-31T00:26:43.8882430Z 2026-12-31 00:26:16.296903+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_connection_report_state_with_handler_on_nw_queue [C2] reporting state cancelled
+2026-12-31T00:26:43.8883690Z 2026-12-31 00:26:16.297142+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Task <627BF3C2-9A4B-4215-B516-7F78E211D477>.<2> done using Connection 2
+2026-12-31T00:26:43.8885630Z 2026-12-31 00:26:16.297639+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (Network) [com.apple.network:connection] nw_socket_handle_socket_event [C2:2] Socket received READ_CLOSE event
+2026-12-31T00:26:43.8886730Z 2026-12-31 00:26:16.297803+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Connection 2: done
+2026-12-31T00:26:43.8888980Z 2026-12-31 00:26:16.298071+0000 0x875f     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Summary] Task <627BF3C2-9A4B-4215-B516-7F78E211D477>.<2> summary for task success {transaction_duration_ms=42, response_status=200, connection=2, protocol="http/1.1", domain_lookup_duration_ms=0, connect_duration_ms=3, secure_connection_duration_ms=0, private_relay=false, request_start_ms=34, request_duration_ms=4, response_start_ms=39, response_duration_ms=2, request_bytes=203, request_throughput_kbps=40, response_bytes=5046, response_throughput_kbps=2030, cache_hit=false}
+2026-12-31T00:26:43.8891350Z 2026-12-31 00:26:16.298235+0000 0x8760     Default     0x0                  11131  0    UnitedOneSimTest: (CFNetwork) [com.apple.CFNetwork:Default] Task <627BF3C2-9A4B-4215-B516-7F78E211D477>.<2> finished successfully
+2026-12-31T00:26:43.8892900Z 2026-12-31 00:26:16.298288+0000 0x8760     Default     0x0                  11131  0    UnitedOneSimTest: U1SIM: GET / -> 4921 bytes, console title found: YES
+2026-12-31T00:26:43.8897970Z 2026-12-31 00:26:16.298441+0000 0x8760     Default     0x0                  11131  0    UnitedOneSimTest: U1SIM: RESULT: dylib loaded + console reachable in iOS Simulator
+2026-12-31T00:26:43.8899350Z 2026-12-31 00:26:25.817133+0000 0x8758     Default     0x0                  11131  0    UnitedOneSimTest: (UIKitCore) [com.apple.UIKit:AppLifecycle] sceneOfRecord: sceneID: sceneID:com.unitedone.simtest-default  persistentID: 80496B45-EDA1-4B1E-A6E1-4FE33BE45B05
+2026-12-31T00:26:43.8900650Z 2026-12-31 00:26:27.046379+0000 0x8758     Default     0x0                  11131  0    UnitedOneSimTest: (UIKitCore) [com.apple.KeyboardArbiter:Client] RX sceneBecameFocused:(null)
+2026-12-31T00:26:43.8901630Z === app Documents/unitedone.log:
+2026-12-31T00:26:44.5980200Z container: /Users/runner/Library/Developer/CoreSimulator/Devices/30C6870E-AA68-44A7-B12E-03E531DF4DD1/data/Containers/Data/Application/B087A560-E250-40F9-9EED-1F514502C656
+2026-12-31T00:26:44.6086980Z [2026-12-31 00:26:15 +0000] test console listening on http://127.0.0.1:38470 (token: unitedone)
+2026-12-31T00:26:44.6966830Z ##[group]Run actions/upload-artifact@v4
+2026-12-31T00:26:44.6967760Z with:
+2026-12-31T00:26:44.6968350Z   name: ios-simulator-test-screenshots
+2026-12-31T00:26:44.6969920Z   path: sim-2s.png
+sim-result.png
+
+2026-12-31T00:26:44.6974640Z   if-no-files-found: error
+2026-12-31T00:26:44.6974930Z   compression-level: 6
+2026-12-31T00:26:44.6975630Z   overwrite: false
+2026-12-31T00:26:44.6976220Z   include-hidden-files: false
+2026-12-31T00:26:44.6976520Z ##[endgroup]
+2026-12-31T00:26:47.9620020Z (node:11829) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-31T00:26:47.9729430Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-31T00:26:48.1925830Z Multiple search paths detected. Calculating the least common ancestor of all paths
+2026-12-31T00:26:48.2452290Z The least common ancestor is /Users/runner/work/Executor-Test/Executor-Test. This will be the root directory of the artifact
+2026-12-31T00:26:48.2691970Z With the provided path, there will be 2 files uploaded
+2026-12-31T00:26:48.2739110Z Artifact name is valid!
+2026-12-31T00:26:48.2740390Z Root directory input is valid!
+2026-12-31T00:26:48.6861680Z Beginning upload of artifact content to blob storage
+2026-12-31T00:26:48.9268470Z (node:11829) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-12-31T00:26:49.0135120Z Uploaded bytes 565164
+2026-12-31T00:26:49.0445420Z Finished uploading artifact content to blob storage!
+2026-12-31T00:26:49.0552870Z SHA256 digest of uploaded artifact zip is a2afad1ed91f4cbe77f43fe7d04ba6f26ad657f6df91332d0aec5e3cf60d8b45
+2026-12-31T00:26:49.0695820Z Finalizing artifact upload
+2026-12-31T00:26:49.3732660Z Artifact ios-simulator-test-screenshots.zip successfully finalized. Artifact ID 18289134480
+2026-12-31T00:26:49.3856940Z Artifact ios-simulator-test-screenshots has been successfully uploaded! Final size is 565164 bytes. Artifact ID is 18289134480
+2026-12-31T00:26:49.4024700Z Artifact download URL: https://github.com/jonesbeltner-create/Executor-Test/actions/runs/52869469217/artifacts/18289134480
+2026-12-31T00:26:49.4276570Z Cleaning up orphan processes
+2026-12-31T00:27:06.8727970Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

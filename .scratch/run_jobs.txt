@@ -1,0 +1,6 @@
+JOB 163670973162 simtest completed success GitHub Actions 1000000021
+    1 Set up job completed success
+    2 Download simulator test app completed success
+    3 Boot simulator, install and launch test app completed success
+    4 Upload simulator screenshots completed success
+    5 Complete job completed success
