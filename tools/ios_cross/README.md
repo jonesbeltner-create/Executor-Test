@@ -53,3 +53,27 @@ LD_LIBRARY_PATH="$HOME/.cache/unitedone-ios/llvmroot/usr/lib/x86_64-linux-gnu" \
 - The dylib has only been **statically verified** here (Mach-O headers,
   platform, exports, load commands). It has not been run on an iOS device in
   this environment — device testing follows `docs/IOS_TESTING.md`.
+
+## Full pipeline: inject, sign, install
+
+`repack_sign_install.sh` runs the whole chain unattended on a Windows host with
+WSL + Git Bash:
+
+1. `tools/patch_ipa.py` injects `dist/libUnitedOne.dylib` into the decrypted
+   Roblox IPA (adds the `LC_LOAD_DYLIB` command and re-signs nothing).
+2. `isidecli sign` embeds the free-profile provisioning profile.
+3. The bundle is extracted, `tools/ios_cross/patch_minos.py` raises every
+   Mach-O slice's minimum iOS version to 13.0 (needed so `rcodesign` emits
+   SHA-256 CodeDirectories for all nested code).
+4. `rcodesign sign --digest main:sha256` signs the app and its extensions.
+5. The IPA is repacked, checked with `tools/ota/verify_ipa.py`, and installed
+   with `isidecli device install`.
+
+```bash
+P12_FILE="C:/path/cert.p12" P12_PASSWORD="..." \
+SRC_IPA="/mnt/c/Users/you/Downloads/roblox.ipa" \
+bash tools/ios_cross/repack_sign_install.sh
+```
+
+Certificates and passwords are only read from the environment; nothing secret
+is stored in the repository. Set `SKIP_INSTALL=1` to stop after verification.
