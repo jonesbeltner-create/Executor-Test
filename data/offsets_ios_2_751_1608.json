@@ -56,7 +56,7 @@
     },
     "Luau.lua_checkstack": {
       "kind": "rva",
-      "value": 34326624
+      "value": 34326604
     },
     "Luau.luaD_rawrunprotected": {
       "kind": "rva",
@@ -73,6 +73,182 @@
     "OpcodeDecodeTable": {
       "kind": "rva",
       "value": 86078408
+    },
+    "Luau.lua_gettop": {
+      "kind": "rva",
+      "value": 34327748
+    },
+    "Luau.lua_settop": {
+      "kind": "rva",
+      "value": 34327768
+    },
+    "Luau.lua_type": {
+      "kind": "rva",
+      "value": 34328968
+    },
+    "Luau.lua_tolstring": {
+      "kind": "rva",
+      "value": 34330740
+    },
+    "Luau.lua_tonumberx": {
+      "kind": "rva",
+      "value": 34330120
+    },
+    "Luau.lua_tointegerx": {
+      "kind": "rva",
+      "value": 34330284
+    },
+    "Luau.lua_toboolean": {
+      "kind": "rva",
+      "value": 34330612
+    },
+    "Luau.lua_pushnil": {
+      "kind": "rva",
+      "value": 34332808
+    },
+    "Luau.lua_pushnumber": {
+      "kind": "rva",
+      "value": 34332916
+    },
+    "Luau.lua_pushinteger": {
+      "kind": "rva",
+      "value": 34333048
+    },
+    "Luau.lua_pushlstring": {
+      "kind": "rva",
+      "value": 34333452
+    },
+    "Luau.lua_pushstring": {
+      "kind": "rva",
+      "value": 34333656
+    },
+    "Luau.lua_pushcclosurek": {
+      "kind": "rva",
+      "value": 34333952
+    },
+    "Luau.lua_pushboolean": {
+      "kind": "rva",
+      "value": 34334312
+    },
+    "Luau.lua_pushvalue": {
+      "kind": "rva",
+      "value": 34328744
+    },
+    "Luau.lua_createtable": {
+      "kind": "rva",
+      "value": 34336164
+    },
+    "Luau.lua_getfield": {
+      "kind": "rva",
+      "value": 34334904
+    },
+    "Luau.lua_setfield": {
+      "kind": "rva",
+      "value": 34337444
+    },
+    "Luau.lua_rawget": {
+      "kind": "rva",
+      "value": 34335480
+    },
+    "Luau.lua_rawset": {
+      "kind": "rva",
+      "value": 34337908
+    },
+    "Luau.lua_rawgeti": {
+      "kind": "rva",
+      "value": 34335652
+    },
+    "Luau.lua_rawseti": {
+      "kind": "rva",
+      "value": 34338132
+    },
+    "Luau.lua_getmetatable": {
+      "kind": "rva",
+      "value": 34336700
+    },
+    "Luau.lua_setmetatable": {
+      "kind": "rva",
+      "value": 34338604
+    },
+    "Luau.lua_getfenv": {
+      "kind": "rva",
+      "value": 34337028
+    },
+    "Luau.lua_setfenv": {
+      "kind": "rva",
+      "value": 34338864
+    },
+    "Luau.lua_remove": {
+      "kind": "rva",
+      "value": 34328092
+    },
+    "Luau.lua_replace": {
+      "kind": "rva",
+      "value": 34328424
+    },
+    "Luau.lua_error": {
+      "kind": "rva",
+      "value": 34326796
+    },
+    "Luau.luaL_errorL": {
+      "kind": "rva",
+      "value": 34346584
+    },
+    "Luau.luaL_argerrorL": {
+      "kind": "rva",
+      "value": 34346376
+    },
+    "Luau.luaL_typeerrorL": {
+      "kind": "rva",
+      "value": 34346660
+    },
+    "Luau.luaL_checklstring": {
+      "kind": "rva",
+      "value": 34347108
+    },
+    "Luau.luaL_checknumber": {
+      "kind": "rva",
+      "value": 34347604
+    },
+    "Luau.luaL_checkinteger": {
+      "kind": "rva",
+      "value": 34347912
+    },
+    "Luau.luaL_checktype": {
+      "kind": "rva",
+      "value": 34347460
+    },
+    "Luau.luaL_checkany": {
+      "kind": "rva",
+      "value": 34347532
+    },
+    "Luau.luaL_checkstack": {
+      "kind": "rva",
+      "value": 34347392
+    },
+    "Luau.luaL_optinteger": {
+      "kind": "rva",
+      "value": 34347984
+    },
+    "Luau.luaL_optlstring": {
+      "kind": "rva",
+      "value": 34346988
+    },
+    "Luau.luaL_getmetafield": {
+      "kind": "rva",
+      "value": 34348280
+    },
+    "Luau.luaL_newmetatable": {
+      "kind": "rva",
+      "value": 34347164
+    },
+    "Luau.luaL_typename": {
+      "kind": "rva",
+      "value": 34349128
+    },
+    "Luau.luaL_where": {
+      "kind": "rva",
+      "value": 34346816
     }
   }
 }

@@ -42,6 +42,19 @@ attached and executed against the live game:
 - `POST /execute-bytecode` / `POST /execute` with `luau-compile --binary -O2 -g0`
   output (bytecode v14): `return 1 + 1` → ok; loop + table → ok; `print(...)`
   → ok; `error("unitedone_probe")` → `ok:false, error:"unitedone_probe"`.
+- Latest install (2026-12-31, after the AUX-word and marker-trailer bytecode
+  fixes + `LuauEnvironment`): offsets set now has 70 entries; `GET /status` →
+  `offset_count 70`, `attach` ok, `/opcodes/load` ok. Environment closures run
+  on the live VM: `unitedone_version() == "1.0"`, `unitedone_echo("hello") ==
+  "hello"` with `#s == 5`, `unitedone_add(2, 3) == 5` (plus `~=`, `<`, `>`,
+  `- 5 == 0`), `unitedone_enabled() == true`, `unitedone_typeof(5) ==
+  "number"`, `getgenv().unitedone_version == unitedone_version`,
+  `getrenv().print == print` → all `ok:true`; `unitedone_add("oops", 1)` →
+  `invalid argument #1 to 'unitedone_add' (number expected, got string)`.
+  Large chunks (919 / 1020 / 1089 bytes) run loops, table constructors and
+  string building; the 326-byte comparison probe that previously returned
+  `bytecode corrupted` now executes. Details:
+  [`docs/IOS_REVERSING_NOTES.md`](IOS_REVERSING_NOTES.md) §7.
 
 Note for free-account testers: iOS blocks **OTA** (`itms-services://`) installs
 of apps signed with a free-account profile (`LocalProvision = true`) — the

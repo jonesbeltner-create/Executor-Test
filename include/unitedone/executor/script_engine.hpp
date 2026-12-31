@@ -7,6 +7,7 @@
 
 #include "unitedone/bytecode.hpp"
 #include "unitedone/export.hpp"
+#include "unitedone/executor/luau_env.hpp"
 #include "unitedone/luau.hpp"
 #include "unitedone/status.hpp"
 
@@ -27,6 +28,13 @@ class VmBackend {
   virtual ~VmBackend() = default;
 
   virtual bool available(std::string& reason) const = 0;
+  // Called once per execution before a thread is created; installs the
+  // executor environment (globals) into the Lua state.
+  virtual bool prepare(void* globalState, std::string* reason) {
+    (void)globalState;
+    (void)reason;
+    return true;
+  }
   virtual void* globalState() = 0;
   virtual void* newThread(void* globalState) = 0;
   virtual int load(void* thread, std::string_view chunkName, std::string_view source) = 0;
@@ -42,6 +50,7 @@ class InProcessVmBackend : public VmBackend {
   explicit InProcessVmBackend(LuauVm vm, void* globalStateOverride = nullptr);
 
   bool available(std::string& reason) const override;
+  bool prepare(void* globalState, std::string* reason) override;
   void* globalState() override;
   void* newThread(void* globalState) override;
   int load(void* thread, std::string_view chunkName, std::string_view source) override;
@@ -59,6 +68,7 @@ class InProcessVmBackend : public VmBackend {
 
  private:
   LuauVm vm_;
+  std::unique_ptr<LuauEnvironment> environment_;
   std::optional<OpcodeMap> opcodeMap_;
   void* globalStateOverride_ = nullptr;
   int identity_ = 2;

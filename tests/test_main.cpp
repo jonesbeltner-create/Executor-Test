@@ -19,6 +19,7 @@
 #include "unitedone/android_process.hpp"
 #include "unitedone/windows_process.hpp"
 #include "unitedone/executor/environment.hpp"
+#include "unitedone/executor/luau_env.hpp"
 #include "unitedone/executor/filesystem.hpp"
 #include "unitedone/executor/script_engine.hpp"
 
@@ -1168,6 +1169,21 @@ void testOpcodeMapTables() {
     CHECK(preserved);
     CHECK_EQ(map->decodeInstructions(code, 3), size_t(0));
     CHECK(code[0] == original[0] && code[1] == original[1] && code[2] == original[2]);
+
+    // Two-word instruction: 79 (JUMPXEQKN) carries an AUX word holding a
+    // constant index; the AUX low byte is data and must survive untouched.
+    uint32_t twoWord[3] = {0xAABBCC4Fu, 0xDEADBE05u, 0x112233FFu};
+    CHECK_EQ(luauOpLength(79), 2);
+    CHECK_EQ(luauOpLength(12), 2);
+    CHECK_EQ(luauOpLength(5), 1);
+    CHECK_EQ(luauOpLength(0xFF), 1);
+    CHECK_EQ(map->encodeInstructions(twoWord, 3), size_t(0));
+    CHECK_EQ(twoWord[1], 0xDEADBE05u);
+    CHECK_EQ(twoWord[0] & 0xFFu, static_cast<uint32_t>(map->encode(79)));
+    CHECK_EQ(twoWord[2] & 0xFFu, static_cast<uint32_t>(map->encode(0xFF)));
+    CHECK_EQ(twoWord[0] & 0xFFFFFF00u, 0xAABBCC00u);
+    CHECK_EQ(map->decodeInstructions(twoWord, 3), size_t(0));
+    CHECK(twoWord[0] == 0xAABBCC4Fu && twoWord[1] == 0xDEADBE05u && twoWord[2] == 0x112233FFu);
   }
 
   lookup[5] = lookup[6];
@@ -1274,18 +1290,6 @@ void testLuauBytecodeParser() {
     if (image) {
       CHECK_EQ(static_cast<int>(image->version), 14);
       CHECK(image->protos.size() >= 4);
-      auto isTwoWord = [](uint8_t op) {
-        switch (op) {
-          case 7: case 8: case 12: case 15: case 16: case 20: case 27: case 28:
-          case 29: case 30: case 31: case 32: case 53: case 55: case 58: case 60:
-          case 66: case 74: case 75: case 77: case 78: case 79: case 80: case 83:
-          case 84: case 85: case 86: case 87: case 88: case 90: case 91: case 93:
-          case 94:
-            return true;
-          default:
-            return false;
-        }
-      };
       for (const BytecodeProto& proto : image->protos) {
         CHECK(proto.codeCount > 0);
         CHECK(proto.codeOffset + proto.codeCount * 4 <= chunk.size());
@@ -1297,10 +1301,33 @@ void testLuauBytecodeParser() {
             validOps = false;
             break;
           }
-          at += isTwoWord(op) ? 2 : 1;
+          at += static_cast<size_t>(luauOpLength(op));
         }
         CHECK(validOps);
         CHECK_EQ(at, proto.codeCount);
+      }
+      // Chunks >= 0x118 bytes get the 24-byte marker trailer the build's
+      // luau_load gate requires; the bytecode itself is unchanged.
+      CHECK(chunk.size() >= 0x118);
+      auto withTrailer = encodeBytecodeForBuild(chunk, OpcodeMap::identity());
+      CHECK(withTrailer.has_value());
+      if (withTrailer) {
+        CHECK_EQ(withTrailer->size(), chunk.size() + 24);
+        CHECK(withTrailer->compare(0, chunk.size(), chunk) == 0);
+        const std::string& t = *withTrailer;
+        const size_t n = t.size();
+        auto b = [&](size_t fromEnd) { return static_cast<uint8_t>(t[n - fromEnd]); };
+        CHECK_EQ(b(0x18), uint8_t(0));
+        CHECK_EQ(b(0x17), uint8_t(0));
+        CHECK_EQ(b(4) ^ b(0x18), uint8_t(0x32));
+        CHECK_EQ(b(3) ^ b(0x17), uint8_t(0xc4));
+        CHECK_EQ(b(2) ^ b(0x16), uint8_t(0x6a));
+        CHECK_EQ(b(1) ^ b(0x15), uint8_t(0x01));
+        uint32_t low = 0;
+        uint32_t high = 0;
+        std::memcpy(&low, t.data() + n - 0x18, 4);
+        std::memcpy(&high, t.data() + n - 8, 4);
+        CHECK_EQ(low ^ high, uint32_t(0x74171870));
       }
     }
   }
@@ -1332,6 +1359,7 @@ void testLuauBytecodeParser() {
   auto map = OpcodeMap::fromTables(lookup, decode);
   CHECK(map.has_value());
   if (map) {
+    CHECK(full.size() < 0x118);
     auto encoded = encodeBytecodeForBuild(full, *map);
     CHECK(encoded.has_value());
     if (encoded) {
@@ -1368,6 +1396,46 @@ void testLuauBytecodeParser() {
     CHECK(same.has_value());
     if (same) CHECK(*same == full);
     CHECK(!encodeBytecodeForBuild("print('hello')", *map).has_value());
+
+    // Two-word instructions: JUMPXEQKN (79) + AUX constant index, LOADK (5),
+    // JUMPXEQKS (80) + AUX constant index. Only words 0, 2 and 3 are opcodes;
+    // the AUX words hold constant indices and must not be remapped.
+    const std::vector<uint32_t> mixed = {0x0000014Fu, 0x00000105u, 0x00000005u,
+                                         0x00000250u, 0x00000203u};
+    std::string mixedChunk = makeLuauChunk(6, mixed, false);
+    auto mixedImage = parseLuauBytecode(mixedChunk);
+    CHECK(mixedImage.has_value());
+    if (mixedImage && mixedImage->protos.size() == 1) {
+      auto encoded = encodeBytecodeForBuild(mixedChunk, *map);
+      CHECK(encoded.has_value());
+      if (encoded) {
+        CHECK_EQ(encoded->size(), mixedChunk.size());
+        const BytecodeProto& proto = mixedImage->protos[0];
+        auto wordAt = [&](const std::string& s, size_t index) {
+          uint32_t w = 0;
+          std::memcpy(&w, s.data() + proto.codeOffset + index * 4, 4);
+          return w;
+        };
+        CHECK_EQ(wordAt(*encoded, 0), (mixed[0] & 0xFFFFFF00u) | map->encode(79));
+        CHECK_EQ(wordAt(*encoded, 1), mixed[1]);
+        CHECK_EQ(wordAt(*encoded, 2), (mixed[2] & 0xFFFFFF00u) | map->encode(5));
+        CHECK_EQ(wordAt(*encoded, 3), (mixed[3] & 0xFFFFFF00u) | map->encode(80));
+        CHECK_EQ(wordAt(*encoded, 4), mixed[4]);
+        size_t at = 0;
+        bool clean = true;
+        while (at < proto.codeCount) {
+          uint8_t wire = static_cast<uint8_t>(encoded->at(proto.codeOffset + at * 4));
+          uint8_t std = map->decode(wire);
+          if (std >= 95) {
+            clean = false;
+            break;
+          }
+          at += static_cast<size_t>(luauOpLength(std));
+        }
+        CHECK(clean);
+        CHECK_EQ(at, proto.codeCount);
+      }
+    }
   }
 }
 
@@ -1449,6 +1517,113 @@ void testCApiBytecode() {
   u1_destroy(ctx);
 }
 
+struct FakeLuauVm {
+  std::vector<std::string> globals;
+  std::vector<std::string> registered;
+  std::vector<LuauVm::CFunc> functions;
+  std::vector<std::string> strings;
+  std::vector<int> integers;
+  std::vector<int> booleans;
+  std::vector<int> values;
+  std::string checkString = "abc";
+  int checkInts[2] = {3, 4};
+  const char* typeName = "number";
+} g_fakeLuau;
+
+const char* fakePushString(LuauVm::State*, const char* s) {
+  g_fakeLuau.strings.push_back(s ? s : "(null)");
+  return s;
+}
+const char* fakePushLString(LuauVm::State*, const char* s, size_t n) {
+  g_fakeLuau.strings.emplace_back(s, n);
+  return s;
+}
+void fakePushCClosureK(LuauVm::State*, LuauVm::CFunc fn, const char* name, int,
+                       LuauVm::Continuation) {
+  g_fakeLuau.registered.push_back(name ? name : "");
+  g_fakeLuau.functions.push_back(fn);
+}
+void fakeSetField(LuauVm::State*, int, const char* name) {
+  g_fakeLuau.globals.push_back(name ? name : "");
+}
+const char* fakeCheckLString(LuauVm::State*, int, size_t* length) {
+  if (length) *length = g_fakeLuau.checkString.size();
+  return g_fakeLuau.checkString.c_str();
+}
+int fakeCheckInteger(LuauVm::State*, int index) { return g_fakeLuau.checkInts[(index - 1) & 1]; }
+void fakePushInteger(LuauVm::State*, int value) { g_fakeLuau.integers.push_back(value); }
+void fakePushBoolean(LuauVm::State*, int value) { g_fakeLuau.booleans.push_back(value); }
+void fakePushValue(LuauVm::State*, int index) { g_fakeLuau.values.push_back(index); }
+void fakeCheckAny(LuauVm::State*, int) {}
+const char* fakeTypename(LuauVm::State*, int) { return g_fakeLuau.typeName; }
+
+void testLuauEnvironment() {
+  LuauVm::Api api;
+  api.pushcclosurek = fakePushCClosureK;
+  api.setfield = fakeSetField;
+  api.pushstring = fakePushString;
+  api.pushlstring = fakePushLString;
+  api.checklstring = fakeCheckLString;
+  api.checkinteger = fakeCheckInteger;
+  api.pushinteger = fakePushInteger;
+  api.pushboolean = fakePushBoolean;
+  api.pushvalue = fakePushValue;
+  api.checkany = fakeCheckAny;
+  api.typename_ = fakeTypename;
+
+  int fakeState = 0;
+  executor::LuauEnvironment env(api);
+  CHECK(!env.installed());
+  std::string reason;
+  CHECK(env.install(&fakeState, &reason));
+  CHECK(env.installed());
+  CHECK(env.installedState() == &fakeState);
+  const char* const* names = executor::LuauEnvironment::globalNames();
+  CHECK_EQ(g_fakeLuau.globals.size(), size_t(7));
+  for (size_t i = 0; i < g_fakeLuau.globals.size() && i < 7; ++i) {
+    CHECK(g_fakeLuau.globals[i] == names[i]);
+    CHECK(g_fakeLuau.registered[i] == names[i]);
+  }
+  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size());
+
+  const size_t before = g_fakeLuau.globals.size();
+  CHECK(env.install(&fakeState, &reason));
+  CHECK_EQ(g_fakeLuau.globals.size(), before);
+
+  g_fakeLuau.strings.clear();
+  g_fakeLuau.integers.clear();
+  g_fakeLuau.booleans.clear();
+  g_fakeLuau.values.clear();
+  CHECK_EQ(g_fakeLuau.functions[0](&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.strings.size(), size_t(1));
+  CHECK(g_fakeLuau.strings[0] == "1.0");
+  g_fakeLuau.strings.clear();
+  CHECK_EQ(g_fakeLuau.functions[1](&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.strings.size(), size_t(1));
+  CHECK(g_fakeLuau.strings[0] == "abc");
+  CHECK_EQ(g_fakeLuau.functions[2](&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.integers.size(), size_t(1));
+  CHECK_EQ(g_fakeLuau.integers[0], 7);
+  CHECK_EQ(g_fakeLuau.functions[3](&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.booleans.size(), size_t(1));
+  CHECK_EQ(g_fakeLuau.booleans[0], 1);
+  CHECK_EQ(g_fakeLuau.functions[4](&fakeState), 1);
+  CHECK(g_fakeLuau.strings.back() == "number");
+  CHECK_EQ(g_fakeLuau.functions[5](&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.values.size(), size_t(1));
+  CHECK_EQ(g_fakeLuau.values[0], -10002);
+  CHECK_EQ(g_fakeLuau.functions[6](&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.values.size(), size_t(2));
+
+  LuauVm::Api empty;
+  executor::LuauEnvironment broken(empty);
+  std::string missingReason;
+  CHECK(!broken.install(&fakeState, &missingReason));
+  CHECK(!missingReason.empty());
+  CHECK(!broken.installed());
+  CHECK(!broken.install(nullptr, &missingReason));
+}
+
 }  // namespace
 
 int main() {
@@ -1475,6 +1650,7 @@ int main() {
       {"environment", testEnvironment},
       {"script engine real", testScriptEngineReal},
       {"script engine bytecode", testScriptEngineBytecode},
+      {"luau environment", testLuauEnvironment},
       {"c api real", testCApiReal},
       {"local server", testLocalServer},
   };

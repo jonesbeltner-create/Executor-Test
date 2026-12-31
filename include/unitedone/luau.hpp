@@ -13,12 +13,16 @@ class Game;
 
 // Resolved Luau C API entry points for the target build.
 //
-// The reference dump lists the Luau functions below except lua_newthread and
-// lua_settop, which can be supplied through the runtime offset set
-// ("Luau.lua_newthread": { "kind": "rva", "value": ... }).
+// Every entry is optional: the runtime offset set supplies whatever the build
+// exports under "Luau.<name>" ({ "kind": "rva", "value": ... }). The minimum
+// for script execution is lua_newthread, luau_load, lua_resume/lua_pcall and
+// luaL_tolstring; the environment bindings additionally use the push/table/
+// value helpers below.
 class LuauVm {
  public:
   using State = void;
+  using CFunc = int (*)(State*);
+  using Continuation = int (*)(State*, int);
 
   struct Api {
     State* (*newthread)(State*) = nullptr;
@@ -31,7 +35,53 @@ class LuauVm {
     State* (*newstate)(void*, void*) = nullptr;
     const char* (*tolstring)(State*, int, size_t*) = nullptr;
     void (*settop)(State*, int) = nullptr;
+    int (*gettop)(State*) = nullptr;
     int (*rawrunprotected)(State*, void*, void*) = nullptr;
+
+    // Value / stack helpers used by the executor environment bindings.
+    int (*type)(State*, int) = nullptr;
+    const char* (*tostring)(State*, int, size_t*) = nullptr;  // lua_tolstring
+    double (*tonumberx)(State*, int, int*) = nullptr;
+    int (*tointegerx)(State*, int, int*) = nullptr;
+    int (*toboolean)(State*, int) = nullptr;
+    void (*pushnil)(State*) = nullptr;
+    void (*pushnumber)(State*, double) = nullptr;
+    void (*pushinteger)(State*, int) = nullptr;
+    const char* (*pushlstring)(State*, const char*, size_t) = nullptr;
+    const char* (*pushstring)(State*, const char*) = nullptr;
+    void (*pushcclosurek)(State*, CFunc, const char*, int, Continuation) = nullptr;
+    void (*pushboolean)(State*, int) = nullptr;
+    void (*pushvalue)(State*, int) = nullptr;
+    void (*createtable)(State*, int, int) = nullptr;
+    void (*getfield)(State*, int, const char*) = nullptr;
+    void (*setfield)(State*, int, const char*) = nullptr;
+    void (*rawget)(State*, int) = nullptr;
+    void (*rawset)(State*, int) = nullptr;
+    void (*rawgeti)(State*, int, int) = nullptr;
+    void (*rawseti)(State*, int, int) = nullptr;
+    int (*getmetatable)(State*, int) = nullptr;
+    void (*setmetatable)(State*, int) = nullptr;
+    void (*getfenv)(State*, int) = nullptr;
+    int (*setfenv)(State*, int) = nullptr;
+    void (*remove)(State*, int) = nullptr;
+    void (*replace)(State*, int) = nullptr;
+
+    // luaL_* helpers.
+    int (*errorl)(State*, const char*, ...) = nullptr;
+    int (*argerrorl)(State*, int, const char*) = nullptr;
+    int (*typeerrorl)(State*, int, const char*) = nullptr;
+    const char* (*checklstring)(State*, int, size_t*) = nullptr;
+    double (*checknumber)(State*, int) = nullptr;
+    int (*checkinteger)(State*, int) = nullptr;
+    void (*checktype)(State*, int, int) = nullptr;
+    void (*checkany)(State*, int) = nullptr;
+    void (*checkstackl)(State*, int, const char*) = nullptr;
+    int (*optinteger)(State*, int, int) = nullptr;
+    const char* (*optlstring)(State*, int, const char*, size_t*) = nullptr;
+    int (*getmetafield)(State*, int, const char*) = nullptr;
+    int (*newmetatable)(State*, const char*) = nullptr;
+    const char* (*typename_)(State*, int) = nullptr;
+    void (*where)(State*, int) = nullptr;
   };
 
   static LuauVm fromGame(const Game& game);

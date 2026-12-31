@@ -17,6 +17,7 @@ LuauVm LuauVm::fromGame(const Game& game) {
     }
   };
 
+  // Core execution entry points.
   bind(vm.api_.newthread, "lua_newthread");
   bind(vm.api_.load, "luau_load");
   bind(vm.api_.resume, "lua_resume");
@@ -27,7 +28,54 @@ LuauVm LuauVm::fromGame(const Game& game) {
   bind(vm.api_.newstate, "lua_newstate");
   bind(vm.api_.tolstring, "luaL_tolstring");
   bind(vm.api_.settop, "lua_settop");
+  bind(vm.api_.gettop, "lua_gettop");
   bind(vm.api_.rawrunprotected, "luaD_rawrunprotected");
+
+  // Value / stack helpers for the executor environment bindings.
+  bind(vm.api_.type, "lua_type");
+  bind(vm.api_.tostring, "lua_tolstring");
+  bind(vm.api_.tonumberx, "lua_tonumberx");
+  bind(vm.api_.tointegerx, "lua_tointegerx");
+  bind(vm.api_.toboolean, "lua_toboolean");
+  bind(vm.api_.pushnil, "lua_pushnil");
+  bind(vm.api_.pushnumber, "lua_pushnumber");
+  bind(vm.api_.pushinteger, "lua_pushinteger");
+  bind(vm.api_.pushlstring, "lua_pushlstring");
+  bind(vm.api_.pushstring, "lua_pushstring");
+  bind(vm.api_.pushcclosurek, "lua_pushcclosurek");
+  bind(vm.api_.pushboolean, "lua_pushboolean");
+  bind(vm.api_.pushvalue, "lua_pushvalue");
+  bind(vm.api_.createtable, "lua_createtable");
+  bind(vm.api_.getfield, "lua_getfield");
+  bind(vm.api_.setfield, "lua_setfield");
+  bind(vm.api_.rawget, "lua_rawget");
+  bind(vm.api_.rawset, "lua_rawset");
+  bind(vm.api_.rawgeti, "lua_rawgeti");
+  bind(vm.api_.rawseti, "lua_rawseti");
+  bind(vm.api_.getmetatable, "lua_getmetatable");
+  bind(vm.api_.setmetatable, "lua_setmetatable");
+  bind(vm.api_.getfenv, "lua_getfenv");
+  bind(vm.api_.setfenv, "lua_setfenv");
+  bind(vm.api_.remove, "lua_remove");
+  bind(vm.api_.replace, "lua_replace");
+
+  // luaL_* helpers.
+  bind(vm.api_.errorl, "luaL_errorL");
+  bind(vm.api_.argerrorl, "luaL_argerrorL");
+  bind(vm.api_.typeerrorl, "luaL_typeerrorL");
+  bind(vm.api_.checklstring, "luaL_checklstring");
+  bind(vm.api_.checknumber, "luaL_checknumber");
+  bind(vm.api_.checkinteger, "luaL_checkinteger");
+  bind(vm.api_.checktype, "luaL_checktype");
+  bind(vm.api_.checkany, "luaL_checkany");
+  bind(vm.api_.checkstackl, "luaL_checkstack");
+  bind(vm.api_.optinteger, "luaL_optinteger");
+  bind(vm.api_.optlstring, "luaL_optlstring");
+  bind(vm.api_.getmetafield, "luaL_getmetafield");
+  bind(vm.api_.newmetatable, "luaL_newmetatable");
+  bind(vm.api_.typename_, "luaL_typename");
+  bind(vm.api_.where, "luaL_where");
+
   return vm;
 }
 
@@ -38,21 +86,64 @@ bool LuauVm::isInProcess() const {
 std::vector<std::string> LuauVm::invalidEntryPoints() const {
   std::vector<std::string> invalid;
   if (!game_) return invalid;
-  const auto check = [&](const char* name, uintptr_t address) {
+  const auto check = [&](const char* name, auto pointer) {
+    const uintptr_t address = reinterpret_cast<uintptr_t>(pointer);
     if (address == 0) return;
     if (!game_->isExecutableAddress(address)) invalid.emplace_back(name);
   };
-  check("lua_newthread", reinterpret_cast<uintptr_t>(api_.newthread));
-  check("luau_load", reinterpret_cast<uintptr_t>(api_.load));
-  check("lua_resume", reinterpret_cast<uintptr_t>(api_.resume));
-  check("lua_pcall", reinterpret_cast<uintptr_t>(api_.pcall));
-  check("lua_error", reinterpret_cast<uintptr_t>(api_.error));
-  check("lua_checkstack", reinterpret_cast<uintptr_t>(api_.checkstack));
-  check("lua_pushthread", reinterpret_cast<uintptr_t>(api_.pushthread));
-  check("lua_newstate", reinterpret_cast<uintptr_t>(api_.newstate));
-  check("luaL_tolstring", reinterpret_cast<uintptr_t>(api_.tolstring));
-  check("lua_settop", reinterpret_cast<uintptr_t>(api_.settop));
-  check("luaD_rawrunprotected", reinterpret_cast<uintptr_t>(api_.rawrunprotected));
+  check("lua_newthread", api_.newthread);
+  check("luau_load", api_.load);
+  check("lua_resume", api_.resume);
+  check("lua_pcall", api_.pcall);
+  check("lua_error", api_.error);
+  check("lua_checkstack", api_.checkstack);
+  check("lua_pushthread", api_.pushthread);
+  check("lua_newstate", api_.newstate);
+  check("luaL_tolstring", api_.tolstring);
+  check("lua_settop", api_.settop);
+  check("lua_gettop", api_.gettop);
+  check("luaD_rawrunprotected", api_.rawrunprotected);
+  check("lua_type", api_.type);
+  check("lua_tolstring", api_.tostring);
+  check("lua_tonumberx", api_.tonumberx);
+  check("lua_tointegerx", api_.tointegerx);
+  check("lua_toboolean", api_.toboolean);
+  check("lua_pushnil", api_.pushnil);
+  check("lua_pushnumber", api_.pushnumber);
+  check("lua_pushinteger", api_.pushinteger);
+  check("lua_pushlstring", api_.pushlstring);
+  check("lua_pushstring", api_.pushstring);
+  check("lua_pushcclosurek", api_.pushcclosurek);
+  check("lua_pushboolean", api_.pushboolean);
+  check("lua_pushvalue", api_.pushvalue);
+  check("lua_createtable", api_.createtable);
+  check("lua_getfield", api_.getfield);
+  check("lua_setfield", api_.setfield);
+  check("lua_rawget", api_.rawget);
+  check("lua_rawset", api_.rawset);
+  check("lua_rawgeti", api_.rawgeti);
+  check("lua_rawseti", api_.rawseti);
+  check("lua_getmetatable", api_.getmetatable);
+  check("lua_setmetatable", api_.setmetatable);
+  check("lua_getfenv", api_.getfenv);
+  check("lua_setfenv", api_.setfenv);
+  check("lua_remove", api_.remove);
+  check("lua_replace", api_.replace);
+  check("luaL_errorL", api_.errorl);
+  check("luaL_argerrorL", api_.argerrorl);
+  check("luaL_typeerrorL", api_.typeerrorl);
+  check("luaL_checklstring", api_.checklstring);
+  check("luaL_checknumber", api_.checknumber);
+  check("luaL_checkinteger", api_.checkinteger);
+  check("luaL_checktype", api_.checktype);
+  check("luaL_checkany", api_.checkany);
+  check("luaL_checkstack", api_.checkstackl);
+  check("luaL_optinteger", api_.optinteger);
+  check("luaL_optlstring", api_.optlstring);
+  check("luaL_getmetafield", api_.getmetafield);
+  check("luaL_newmetatable", api_.newmetatable);
+  check("luaL_typename", api_.typename_);
+  check("luaL_where", api_.where);
   return invalid;
 }
 

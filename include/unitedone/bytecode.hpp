@@ -42,9 +42,11 @@ class OpcodeMap {
   // wire -> standard, kUnmapped when the map is invalid.
   uint8_t decode(uint8_t wireOpcode) const;
 
-  // Rewrites the opcode byte (bits 0..7 of each little-endian 32-bit word)
-  // in place. Returns the number of instructions left untouched: 0 for a valid
-  // map, `count` when the map is invalid.
+  // Rewrites instruction opcode bytes (bits 0..7 of each instruction's first
+  // 32-bit word) in place, walking the instruction stream with luauOpLength so
+  // the AUX word of two-word instructions is left untouched. Returns the
+  // number of instructions left untouched: 0 for a valid map, `count` when the
+  // map is invalid.
   size_t encodeInstructions(uint32_t* code, size_t count) const;
   size_t decodeInstructions(uint32_t* code, size_t count) const;
 
@@ -74,12 +76,25 @@ struct BytecodeImage {
 // malformed or unsupported input.
 U1_API std::optional<BytecodeImage> parseLuauBytecode(std::string_view data);
 
+// Instruction length in 32-bit words for a standard Luau opcode: 2 for the
+// two-word opcodes that carry an AUX word (GETGLOBAL, GETIMPORT, GETTABLEKS,
+// JUMPIFEQ*, NEWTABLE, SETLIST, FORGLOOP, LOADKX, FASTCALL2/2K/3, JUMPXEQK*,
+// the class and userdata ops), 1 otherwise. Matches the target build's
+// getOpLength and upstream release/751.
+U1_API int luauOpLength(uint8_t standardOpcode);
+
 // True when `data` is a parseable Luau bytecode chunk (source text is not).
 U1_API bool looksLikeLuauBytecode(std::string_view data);
 
 // Returns a copy of `bytecode` with every instruction's opcode rewritten from
-// standard numbering to the build's wire numbering. Returns nullopt when the
-// chunk cannot be parsed or the map is invalid.
+// standard numbering to the build's wire numbering. AUX words of two-word
+// instructions are data (constant indices, jump targets) and are left as-is.
+//
+// Chunks of 0x118 (280) bytes or more also get the 24-byte marker trailer the
+// build's luau_load authenticity gate requires (smaller chunks skip the gate);
+// see the definition for the exact layout.
+//
+// Returns nullopt when the chunk cannot be parsed or the map is invalid.
 U1_API std::optional<std::string> encodeBytecodeForBuild(std::string_view bytecode, const OpcodeMap& map);
 
 }  // namespace unitedone

@@ -224,6 +224,64 @@ RobloxLib) — `luau_load` only accepts bytecode. The device build is
    rewrites every instruction opcode to the build's wire opcode, loads it with
    `luau_load` on a fresh thread and resumes it with `lua_resume`.
 
+#### Instruction encoding: AUX words must not be remapped
+
+The loader's opcode pass (0x20e11d8) walks the code array instruction by
+instruction: `ldrb` wire opcode → lookup table → store internal opcode back →
+decode table → `getOpLength(standard)` → advance by 1 or 2 words. It only ever
+rewrites the **first** word of an instruction; the AUX word of the 33 two-word
+opcodes is data (constant index for `GETGLOBAL`/`GETIMPORT`/`JUMPXEQK*`,
+jump target, etc.). Rewriting the low byte of every 32-bit word (the first
+version of `encodeBytecodeForBuild`) corrupted those AUX words: `n == 5` and
+`s == "hello"` compared against the wrong constant, and longer chunks mis-walked
+into `unitedone: bytecode corrupted`. `luauOpLength` now drives both
+`encodeBytecodeForBuild` and `OpcodeMap::encodeInstructions`/`decodeInstructions`
+so only instruction words are remapped.
+
+#### The legacy-bytecode gate and its 24-byte marker trailer
+
+`loadHeader` (0x20e0afc) accepts bytecode versions 3..14 (or 100) and type
+versions 1..3 (type version 4+ is rejected with `bytecode type version
+mismatch`). Every chunk then goes through 0x256c5ec(L, chunkname, data, size),
+whose return value of 1 raises `%s: bytecode corrupted`:
+
+- 0x256c8a4 returns result code 1 (accepted) for any chunk shorter than
+  `0x118` (280) bytes while the runtime flag at `RobloxLib+0x65f1650` is 0.
+- For chunks ≥ 0x118 bytes it calls 0x256d324, which looks for a marker trailer
+  in the last 0x18 bytes: `(data[size-4+i] ^ data[size-0x18+i])` must be
+  `0x32 0xc4 0x6a` for i = 0..2, with i = 3 returning the marker kind
+  (`0x01`). Missing marker → result code 3 → "bytecode corrupted".
+- Kind 1 then checks the runtime config (read live from the attached process):
+  `+0x65f15d8 = 1` (max kind), `+0x65f15c0 = 1`, `+0x65f15a8 = 0x200`,
+  `+0x65f15f0 = 0` (full signature verification disabled), `+0x65f1590 = 0`.
+  With those values, `size - 0x18 < 0x200` accepts immediately; larger chunks
+  additionally require `load32(data+size-8) ^ load32(data+size-0x18) =
+  0x74171870`, and then accept without the cryptographic check.
+
+`encodeBytecodeForBuild` appends this 24-byte trailer whenever the encoded chunk
+reaches 0x118 bytes (the first word is zero, `+16` is `0x74171870`, `+20` is
+`0x016ac432`). The loader reads the chunk up to `mainid` and ignores trailing
+bytes, so the trailer does not affect execution. Verified live with chunks of
+919, 1020 and 1089 bytes (all above the 0x218 threshold) plus the 326-byte
+`error(...)` probe that used to fail with "bytecode corrupted".
+
+### Executor environment (C closures) — verified live
+
+`LuauEnvironment` installs seven C closures into the game globals table through
+`lua_pushcclosurek` + `lua_setfield(L, LUA_GLOBALSINDEX, name)` before every
+execution (`InProcessVmBackend::prepare`): `unitedone_version` (`"1.0"`),
+`unitedone_echo` (returns its string argument), `unitedone_add` (integer sum,
+`luaL_checkinteger` errors on bad types), `unitedone_enabled` (`true`),
+`unitedone_typeof` (`luaL_typename`), `getgenv` and `getrenv` (the game globals
+table). Live results on 2.751.1608: `assert(unitedone_version() == "1.0")`,
+`assert(unitedone_echo("hello") == "hello")`, `assert(#s == 5)`,
+`assert(unitedone_add(2, 3) == 5)`, `assert(n ~= 4)`, `assert(n < 6)`,
+`assert(n > 4)`, `assert(n - 5 == 0)`, `assert(unitedone_enabled() == true)`,
+`assert(unitedone_typeof(5) == "number")`, `getgenv().unitedone_version ==
+unitedone_version`, `getgenv().getgenv == getgenv`, `getrenv().print == print`
+all return `ok: true`; `unitedone_add("oops", 1)` returns the expected
+`invalid argument #1 to 'unitedone_add' (number expected, got string)`.
+
 ### lua_State layout in 2.751.1608
 
 `sizeof(lua_State) = 0x88`; `+0x00` tt (9 = thread), `+0x18` top, `+0x20`
@@ -266,3 +324,11 @@ over USB, in a live experience (place `132335197074703`):
 - Execution currently runs from the console thread (no VM-thread dispatch
   yet); the VM was not corrupted across repeated runs, but scheduling through
   the game thread remains the next hardening step.
+- Re-verified after the bytecode fixes (AUX-word walk + marker trailer,
+  rebuilt dylib with `LuauEnvironment`): `/load-offsets` 70 entries, `/attach`
+  ok (`data_model 0x1152a0c00`), `/opcodes/load` ok, and the full environment
+  suite (see "Executor environment" above) passes; `assert(...)`-based chunks
+  and the 326-byte `error(...)` comparison probe now load and execute. Large
+  chunks (919 / 1020 / 1089 bytes, compiled with `luau-compile --binary -O2
+  -g0`) execute loops, table constructors, string concatenation and
+  `getgenv()` correctly. Host suite: 578 checks, 0 failures.

@@ -35,6 +35,7 @@ set(UNITEDONE_SOURCES
   src/executor/filesystem.cpp
   src/executor/environment.cpp
   src/executor/script_engine.cpp
+  src/executor/luau_env.cpp
 )
 
 add_library(unitedone STATIC ${UNITEDONE_SOURCES} src/c_api.cpp)

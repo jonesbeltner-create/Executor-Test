@@ -54,6 +54,11 @@ void* InProcessVmBackend::newThread(void* globalState) {
   return vm_.api().newthread(static_cast<LuauVm::State*>(globalState));
 }
 
+bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
+  if (!environment_) environment_ = std::make_unique<LuauEnvironment>(vm_.api());
+  return environment_->install(globalState, reason);
+}
+
 int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::string_view source) {
   if (!thread || !vm_.api().load) return 3;
   const std::string name(chunkName);
@@ -111,6 +116,12 @@ Result<ExecutionResult> ScriptEngine::execute(std::string_view source,
         kExecutionError,
         "global Lua state is not available; add \"ScriptContext.GlobalState\" (field offset) "
         "to the runtime offset set");
+  }
+  std::string prepareReason;
+  if (!backend_->prepare(global, &prepareReason)) {
+    return Result<ExecutionResult>::failure(
+        kExecutionError,
+        prepareReason.empty() ? "failed to install the executor environment" : prepareReason);
   }
   void* thread = backend_->newThread(global);
   if (!thread) {

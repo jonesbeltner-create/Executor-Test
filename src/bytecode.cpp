@@ -150,19 +150,48 @@ bool skipConstants(Reader& r, uint32_t count, uint32_t stringCount) {
   return true;
 }
 
-// A valid map is a permutation over 0..255, so every byte has a mapping and
-// 0xFF is an ordinary opcode value, not a sentinel. Invalid maps leave the
-// instructions untouched and report every instruction as unmapped.
-size_t remapInstructions(uint32_t* code, size_t count, const uint8_t* table, bool valid) {
-  if (!code || !valid) return count;
-  for (size_t i = 0; i < count; ++i) {
-    uint8_t opcode = static_cast<uint8_t>(code[i] & 0xFFu);
-    code[i] = (code[i] & 0xFFFFFF00u) | table[opcode];
-  }
-  return 0;
-}
-
 }  // namespace
+
+int luauOpLength(uint8_t standardOpcode) {
+  switch (standardOpcode) {
+    case 7:   // LOP_GETGLOBAL
+    case 8:   // LOP_SETGLOBAL
+    case 12:  // LOP_GETIMPORT
+    case 15:  // LOP_GETTABLEKS
+    case 16:  // LOP_SETTABLEKS
+    case 20:  // LOP_NAMECALL
+    case 27:  // LOP_JUMPIFEQ
+    case 28:  // LOP_JUMPIFLE
+    case 29:  // LOP_JUMPIFLT
+    case 30:  // LOP_JUMPIFNOTEQ
+    case 31:  // LOP_JUMPIFNOTLE
+    case 32:  // LOP_JUMPIFNOTLT
+    case 53:  // LOP_NEWTABLE
+    case 55:  // LOP_SETLIST
+    case 58:  // LOP_FORGLOOP
+    case 60:  // LOP_FASTCALL3
+    case 66:  // LOP_LOADKX
+    case 74:  // LOP_FASTCALL2
+    case 75:  // LOP_FASTCALL2K
+    case 77:  // LOP_JUMPXEQKNIL
+    case 78:  // LOP_JUMPXEQKB
+    case 79:  // LOP_JUMPXEQKN
+    case 80:  // LOP_JUMPXEQKS
+    case 83:  // LOP_GETUDATAKS
+    case 84:  // LOP_SETUDATAKS
+    case 85:  // LOP_NAMECALLUDATA
+    case 86:  // LOP_NEWCLASSMEMBER
+    case 87:  // LOP_CALLFB
+    case 88:  // LOP_CMPPROTO
+    case 90:  // LOP_NEWCLASS
+    case 91:  // LOP_CONSTRUCT
+    case 93:  // LOP_GETPRIVATEFIELD
+    case 94:  // LOP_SETPRIVATEFIELD
+      return 2;
+    default:
+      return 1;
+  }
+}
 
 std::optional<OpcodeMap> OpcodeMap::fromTables(const uint8_t* lookupWireToInternal,
                                                const uint8_t* decodeInternalToStandard) {
@@ -216,11 +245,23 @@ uint8_t OpcodeMap::decode(uint8_t wireOpcode) const {
 }
 
 size_t OpcodeMap::encodeInstructions(uint32_t* code, size_t count) const {
-  return remapInstructions(code, count, standardToWire_.data(), valid_);
+  if (!code || !valid_) return count;
+  for (size_t i = 0; i < count;) {
+    uint8_t opcode = static_cast<uint8_t>(code[i] & 0xFFu);
+    code[i] = (code[i] & 0xFFFFFF00u) | standardToWire_[opcode];
+    i += static_cast<size_t>(luauOpLength(opcode));
+  }
+  return 0;
 }
 
 size_t OpcodeMap::decodeInstructions(uint32_t* code, size_t count) const {
-  return remapInstructions(code, count, wireToStandard_.data(), valid_);
+  if (!code || !valid_) return count;
+  for (size_t i = 0; i < count;) {
+    uint8_t opcode = wireToStandard_[static_cast<uint8_t>(code[i] & 0xFFu)];
+    code[i] = (code[i] & 0xFFFFFF00u) | opcode;
+    i += static_cast<size_t>(luauOpLength(opcode));
+  }
+  return 0;
 }
 
 std::optional<BytecodeImage> parseLuauBytecode(std::string_view data) {
@@ -379,10 +420,32 @@ std::optional<std::string> encodeBytecodeForBuild(std::string_view bytecode, con
 
   std::string out(bytecode);
   for (const BytecodeProto& proto : image->protos) {
-    for (size_t i = 0; i < proto.codeCount; ++i) {
+    for (size_t i = 0; i < proto.codeCount;) {
       uint8_t* instruction = reinterpret_cast<uint8_t*>(out.data()) + proto.codeOffset + i * 4;
-      instruction[0] = map.encode(instruction[0]);
+      uint8_t opcode = instruction[0];
+      instruction[0] = map.encode(opcode);
+      i += static_cast<size_t>(luauOpLength(opcode));
     }
+  }
+
+  // Roblox's luau_load routes every valid chunk through a legacy-bytecode gate
+  // (the check that raises "%s: bytecode corrupted"). Chunks shorter than
+  // 0x118 bytes are waved through; larger chunks must carry a 24-byte trailer
+  // at the end that the gate validates:
+  //   byte[i] at [size-0x18+i] XOR byte at [size-0x18+(i&3)]  -> 0x32 0xc4 0x6a
+  //     for i = 20..22, with byte 23 XOR byte 3 = 1 (marker kind 1)
+  //   word at [size-8] XOR word at [size-0x18]                -> 0x74171870
+  // The loader parses the chunk up to mainid and ignores trailing bytes, so
+  // the trailer is appended as-is. Zeroing the first word and filling the two
+  // words at +16/+20 satisfies both checks.
+  constexpr size_t kLegacyGateThreshold = 0x118;
+  if (out.size() >= kLegacyGateThreshold) {
+    static constexpr uint8_t kTrailer[24] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0x70, 0x18, 0x17, 0x74,  // 0x74171870: word at [size-8] ^ word at [size-0x18]
+        0x32, 0xc4, 0x6a, 0x01,  // 0x016ac432: word at [size-4] ^ word at [size-0x18]
+    };
+    out.append(reinterpret_cast<const char*>(kTrailer), sizeof(kTrailer));
   }
   return out;
 }
