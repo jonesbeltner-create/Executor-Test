@@ -80,8 +80,15 @@ FLAGS=(-target arm64-apple-ios15.0 -isysroot "$SDK" -resource-dir "$RES" -stdlib
 cd "$REPO"
 rm -f "$CACHE"/obj/*.o
 echo "== Compiling C++ sources"
+LUAU_INC=(-I"$REPO/third_party/luau/Common/include" -I"$REPO/third_party/luau/Ast/include" \
+  -I"$REPO/third_party/luau/Bytecode/include" -I"$REPO/third_party/luau/Compiler/include")
 for f in src/*.cpp src/executor/*.cpp; do
-  "$CC" "${FLAGS[@]}" -c "$f" -o "$CACHE/obj/$(echo "$f" | tr '/' '_').o"
+  "$CC" "${FLAGS[@]}" "${LUAU_INC[@]}" -c "$f" -o "$CACHE/obj/$(echo "$f" | tr '/' '_').o"
+done
+echo "== Compiling vendored Luau compiler"
+for f in third_party/luau/Common/src/*.cpp third_party/luau/Ast/src/*.cpp \
+  third_party/luau/Bytecode/src/*.cpp third_party/luau/Compiler/src/*.cpp; do
+  "$CC" "${FLAGS[@]}" "${LUAU_INC[@]}" -w -c "$f" -o "$CACHE/obj/$(echo "$f" | tr '/' '_').o"
 done
 echo "== Compiling Objective-C++ bridge"
 for f in ios/UnitedOne.mm ios/UnitedOneBootstrap.mm; do

@@ -1,5 +1,8 @@
 #include "unitedone/executor/script_engine.hpp"
 
+#include "unitedone/bytecode.hpp"
+#include "unitedone/luau_compiler.hpp"
+
 namespace unitedone::executor {
 
 InProcessVmBackend::InProcessVmBackend(LuauVm vm, void* globalStateOverride)
@@ -56,20 +59,37 @@ void* InProcessVmBackend::newThread(void* globalState) {
 
 bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
   if (!environment_) environment_ = std::make_unique<LuauEnvironment>(vm_.api());
+  environment_->setOpcodeMap(opcodeMap_);
   return environment_->install(globalState, reason);
 }
 
 int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::string_view source) {
   if (!thread || !vm_.api().load) return 3;
   const std::string name(chunkName);
+  std::string compiled;
+  std::string_view chunk = source;
+  if (!looksLikeLuauBytecode(source)) {
+    // The client ships no Luau compiler, so source text is compiled here with
+    // the vendored release/751 compiler and then encoded for the build.
+    LuauCompileResult result = compileLuauSource(source);
+    if (!result.ok) {
+      if (vm_.api().pushstring) {
+        vm_.api().pushstring(static_cast<LuauVm::State*>(thread), result.error.c_str());
+        return 1;
+      }
+      return 3;
+    }
+    compiled = std::move(result.bytecode);
+    chunk = compiled;
+  }
   if (opcodeMap_ && opcodeMap_->valid()) {
-    if (auto encoded = encodeBytecodeForBuild(source, *opcodeMap_)) {
+    if (auto encoded = encodeBytecodeForBuild(chunk, *opcodeMap_)) {
       return vm_.api().load(static_cast<LuauVm::State*>(thread), name.c_str(), encoded->data(),
                             encoded->size(), 0);
     }
   }
-  return vm_.api().load(static_cast<LuauVm::State*>(thread), name.c_str(), source.data(),
-                        source.size(), 0);
+  return vm_.api().load(static_cast<LuauVm::State*>(thread), name.c_str(), chunk.data(),
+                        chunk.size(), 0);
 }
 
 int InProcessVmBackend::resume(void* thread, void* from, int argCount) {

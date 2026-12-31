@@ -31,6 +31,7 @@ set(UNITEDONE_SOURCES
   src/fflags.cpp
   src/signal.cpp
   src/luau.cpp
+  src/luau_compiler.cpp
   src/bytecode.cpp
   src/executor/filesystem.cpp
   src/executor/environment.cpp
@@ -38,10 +39,51 @@ set(UNITEDONE_SOURCES
   src/executor/luau_env.cpp
 )
 
+# Vendored Luau compiler (upstream release/751): Ast, Bytecode builder, Compiler
+# and Common. Used to compile source text to bytecode inside the process.
+set(UNITEDONE_LUAU_SOURCES
+  third_party/luau/Common/src/BytecodeWire.cpp
+  third_party/luau/Common/src/StringUtils.cpp
+  third_party/luau/Common/src/TimeTrace.cpp
+  third_party/luau/Ast/src/Allocator.cpp
+  third_party/luau/Ast/src/Ast.cpp
+  third_party/luau/Ast/src/Confusables.cpp
+  third_party/luau/Ast/src/Cst.cpp
+  third_party/luau/Ast/src/Lexer.cpp
+  third_party/luau/Ast/src/Location.cpp
+  third_party/luau/Ast/src/Parser.cpp
+  third_party/luau/Ast/src/PrettyPrinter.cpp
+  third_party/luau/Bytecode/src/BytecodeBuilder.cpp
+  third_party/luau/Bytecode/src/BytecodeDump.cpp
+  third_party/luau/Bytecode/src/BytecodeGraph.cpp
+  third_party/luau/Bytecode/src/Sccp.cpp
+  third_party/luau/Compiler/src/Compiler.cpp
+  third_party/luau/Compiler/src/Builtins.cpp
+  third_party/luau/Compiler/src/BuiltinFolding.cpp
+  third_party/luau/Compiler/src/ConstantFolding.cpp
+  third_party/luau/Compiler/src/CostModel.cpp
+  third_party/luau/Compiler/src/TableShape.cpp
+  third_party/luau/Compiler/src/Types.cpp
+  third_party/luau/Compiler/src/ValueTracking.cpp
+  third_party/luau/Compiler/src/lcode.cpp
+)
+add_library(unitedone_luau STATIC ${UNITEDONE_LUAU_SOURCES})
+target_include_directories(unitedone_luau PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/luau/Common/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/luau/Ast/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/luau/Bytecode/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/luau/Compiler/include)
+target_compile_features(unitedone_luau PUBLIC cxx_std_17)
+if(MSVC)
+  target_compile_definitions(unitedone_luau PRIVATE _CRT_SECURE_NO_WARNINGS)
+  target_compile_options(unitedone_luau PRIVATE /w)
+endif()
+
 add_library(unitedone STATIC ${UNITEDONE_SOURCES} src/c_api.cpp)
 add_library(unitedone::unitedone ALIAS unitedone)
 target_include_directories(unitedone PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(unitedone PUBLIC cxx_std_20)
+target_link_libraries(unitedone PUBLIC unitedone_luau)
 if(WIN32)
   target_compile_definitions(unitedone PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
   target_link_libraries(unitedone PUBLIC ws2_32)
@@ -53,6 +95,7 @@ endif()
 if(UNITEDONE_BUILD_SHARED)
   add_library(unitedone_shared SHARED ${UNITEDONE_SOURCES} src/c_api.cpp)
   target_include_directories(unitedone_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(unitedone_shared PRIVATE unitedone_luau)
   target_compile_definitions(unitedone_shared PRIVATE UNITEDONE_BUILD_SHARED _CRT_SECURE_NO_WARNINGS NOMINMAX)
   set_target_properties(unitedone_shared PROPERTIES OUTPUT_NAME unitedone)
   if(WIN32)

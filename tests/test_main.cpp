@@ -8,6 +8,7 @@
 
 #include "unitedone/bytecode.hpp"
 #include "unitedone/c_api.h"
+#include "unitedone/luau_compiler.hpp"
 #include "unitedone/local_server.hpp"
 #include "unitedone/game.hpp"
 #include "unitedone/json.hpp"
@@ -1528,6 +1529,12 @@ struct FakeLuauVm {
   std::string checkString = "abc";
   int checkInts[2] = {3, 4};
   const char* typeName = "number";
+  int loadStatus = 0;
+  std::string loadedName;
+  std::string loadedBytecode;
+  int pushNilCount = 0;
+  int replaceCount = 0;
+  int replaceIndex = 0;
 } g_fakeLuau;
 
 const char* fakePushString(LuauVm::State*, const char* s) {
@@ -1556,6 +1563,26 @@ void fakePushBoolean(LuauVm::State*, int value) { g_fakeLuau.booleans.push_back(
 void fakePushValue(LuauVm::State*, int index) { g_fakeLuau.values.push_back(index); }
 void fakeCheckAny(LuauVm::State*, int) {}
 const char* fakeTypename(LuauVm::State*, int) { return g_fakeLuau.typeName; }
+int fakeLoad(LuauVm::State*, const char* name, const char* data, size_t size, int) {
+  g_fakeLuau.loadedName = name ? name : "";
+  g_fakeLuau.loadedBytecode.assign(data ? data : "", size);
+  return g_fakeLuau.loadStatus;
+}
+const char* fakeTolstring(LuauVm::State*, int, size_t* length) {
+  static const std::string message = "load failed";
+  if (length) *length = message.size();
+  return message.c_str();
+}
+void fakePushNil(LuauVm::State*) { ++g_fakeLuau.pushNilCount; }
+void fakeReplace(LuauVm::State*, int index) {
+  ++g_fakeLuau.replaceCount;
+  g_fakeLuau.replaceIndex = index;
+}
+const char* fakeOptLString(LuauVm::State*, int, const char* def, size_t* length) {
+  const char* value = def ? def : "";
+  if (length) *length = std::char_traits<char>::length(value);
+  return value;
+}
 
 void testLuauEnvironment() {
   LuauVm::Api api;
@@ -1570,6 +1597,11 @@ void testLuauEnvironment() {
   api.pushvalue = fakePushValue;
   api.checkany = fakeCheckAny;
   api.typename_ = fakeTypename;
+  api.load = fakeLoad;
+  api.tolstring = fakeTolstring;
+  api.pushnil = fakePushNil;
+  api.replace = fakeReplace;
+  api.optlstring = fakeOptLString;
 
   int fakeState = 0;
   executor::LuauEnvironment env(api);
@@ -1579,8 +1611,8 @@ void testLuauEnvironment() {
   CHECK(env.installed());
   CHECK(env.installedState() == &fakeState);
   const char* const* names = executor::LuauEnvironment::globalNames();
-  CHECK_EQ(g_fakeLuau.globals.size(), size_t(7));
-  for (size_t i = 0; i < g_fakeLuau.globals.size() && i < 7; ++i) {
+  CHECK_EQ(g_fakeLuau.globals.size(), size_t(8));
+  for (size_t i = 0; i < g_fakeLuau.globals.size() && i < 8; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
     CHECK(g_fakeLuau.registered[i] == names[i]);
   }
@@ -1615,6 +1647,54 @@ void testLuauEnvironment() {
   CHECK_EQ(g_fakeLuau.functions[6](&fakeState), 1);
   CHECK_EQ(g_fakeLuau.values.size(), size_t(2));
 
+  // loadstring compiles source in-process and hands the chunk to lua_load.
+  g_fakeLuau.checkString = "local x = 5\nreturn x + 1";
+  g_fakeLuau.loadStatus = 0;
+  g_fakeLuau.loadedBytecode.clear();
+  g_fakeLuau.loadedName.clear();
+  CHECK_EQ(g_fakeLuau.functions[7](&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.loadedName, std::string("=loadstring"));
+  CHECK(!g_fakeLuau.loadedBytecode.empty());
+  CHECK(looksLikeLuauBytecode(g_fakeLuau.loadedBytecode));
+  // With an opcode map set, loadstring encodes the chunk for the build.
+  uint8_t lookup[256];
+  uint8_t decode[256];
+  for (int wire = 0; wire < 256; ++wire) lookup[wire] = static_cast<uint8_t>(wire * 7 + 3);
+  for (int internal = 0; internal < 256; ++internal) decode[internal] = static_cast<uint8_t>(internal * 5 + 1);
+  auto map = OpcodeMap::fromTables(lookup, decode);
+  CHECK(map.has_value());
+  if (map) {
+    env.setOpcodeMap(*map);
+    g_fakeLuau.loadedBytecode.clear();
+    CHECK_EQ(g_fakeLuau.functions[7](&fakeState), 1);
+    CHECK(!g_fakeLuau.loadedBytecode.empty());
+    CHECK(g_fakeLuau.loadedBytecode != std::string());
+  }
+  // Compile errors return nil, message and never call lua_load.
+  g_fakeLuau.checkString = "local x = ";
+  g_fakeLuau.loadedBytecode.clear();
+  g_fakeLuau.pushNilCount = 0;
+  g_fakeLuau.replaceCount = 0;
+  g_fakeLuau.strings.clear();
+  CHECK_EQ(g_fakeLuau.functions[7](&fakeState), 2);
+  CHECK(g_fakeLuau.loadedBytecode.empty());
+  CHECK_EQ(g_fakeLuau.pushNilCount, 1);
+  CHECK_EQ(g_fakeLuau.replaceCount, 0);
+  CHECK(!g_fakeLuau.strings.empty());
+  // Load failures become nil, message through lua_replace.
+  g_fakeLuau.checkString = "return 1";
+  g_fakeLuau.loadStatus = 1;
+  g_fakeLuau.pushNilCount = 0;
+  g_fakeLuau.replaceCount = 0;
+  g_fakeLuau.strings.clear();
+  CHECK_EQ(g_fakeLuau.functions[7](&fakeState), 2);
+  CHECK_EQ(g_fakeLuau.pushNilCount, 1);
+  CHECK_EQ(g_fakeLuau.replaceCount, 1);
+  CHECK_EQ(g_fakeLuau.replaceIndex, -3);
+  CHECK(!g_fakeLuau.loadedBytecode.empty());
+  g_fakeLuau.loadStatus = 0;
+  g_fakeLuau.checkString = "abc";
+
   LuauVm::Api empty;
   executor::LuauEnvironment broken(empty);
   std::string missingReason;
@@ -1622,6 +1702,106 @@ void testLuauEnvironment() {
   CHECK(!missingReason.empty());
   CHECK(!broken.installed());
   CHECK(!broken.install(nullptr, &missingReason));
+
+  // Without lua_load the environment still installs, minus loadstring.
+  LuauVm::Api noLoad = api;
+  noLoad.load = nullptr;
+  g_fakeLuau.globals.clear();
+  g_fakeLuau.registered.clear();
+  g_fakeLuau.functions.clear();
+  int secondState = 0;
+  executor::LuauEnvironment basic(noLoad);
+  CHECK(basic.install(&secondState, &reason));
+  CHECK_EQ(g_fakeLuau.globals.size(), size_t(7));
+}
+
+void testLuauCompiler() {
+  // Byte-identical to upstream luau-compile --binary -O2 -g0 (release/751)
+  // for the same source.
+  {
+    auto tiny = compileLuauSource("return 1 + 2");
+    CHECK(tiny.ok);
+    const char* expected =
+        "0e030000011b010000010a0003410000000400030016000200000001000000000000";
+    std::string hex;
+    static const char* digits = "0123456789abcdef";
+    for (unsigned char c : tiny.bytecode) {
+      hex.push_back(digits[c >> 4]);
+      hex.push_back(digits[c & 0xF]);
+    }
+    CHECK_EQ(hex, std::string(expected));
+  }
+  auto compiled = compileLuauSource("local x = 5\nif x == 5 then return x + 1 end\nreturn 0");
+  CHECK(compiled.ok);
+  CHECK(!compiled.bytecode.empty());
+  CHECK(looksLikeLuauBytecode(compiled.bytecode));
+  auto image = parseLuauBytecode(compiled.bytecode);
+  CHECK(image.has_value());
+  if (image) {
+    CHECK_EQ(static_cast<int>(image->version), 14);
+    CHECK_EQ(static_cast<int>(image->typesVersion), 3);
+  }
+  auto bad = compileLuauSource("local x = ");
+  CHECK(!bad.ok);
+  CHECK(!bad.error.empty());
+  CHECK(bad.error.find(':') != std::string::npos);
+  CHECK(!looksLikeLuauBytecode(bad.bytecode));
+
+  uint8_t lookup[256];
+  uint8_t decode[256];
+  for (int wire = 0; wire < 256; ++wire) lookup[wire] = static_cast<uint8_t>(wire * 7 + 3);
+  for (int internal = 0; internal < 256; ++internal) decode[internal] = static_cast<uint8_t>(internal * 5 + 1);
+  auto map = OpcodeMap::fromTables(lookup, decode);
+  CHECK(map.has_value());
+  if (map && image) {
+    auto encoded = encodeBytecodeForBuild(compiled.bytecode, *map);
+    CHECK(encoded.has_value());
+    if (encoded) {
+      CHECK_EQ(encoded->size(), compiled.bytecode.size() + (compiled.bytecode.size() >= 0x118 ? 24 : 0));
+      CHECK(encoded->compare(0, compiled.bytecode.size(), compiled.bytecode) != 0);
+      std::string decoded(*encoded);
+      for (const BytecodeProto& proto : image->protos) {
+        for (size_t i = 0; i < proto.codeCount;) {
+          size_t at = proto.codeOffset + i * 4;
+          uint8_t std = map->decode(static_cast<uint8_t>(decoded[at]));
+          decoded[at] = static_cast<char>(std);
+          i += static_cast<size_t>(luauOpLength(std));
+        }
+      }
+      CHECK(decoded.compare(0, compiled.bytecode.size(), compiled.bytecode) == 0);
+    }
+  }
+
+  // Two-word comparison instructions (JUMPXEQKN / JUMPXEQKS) keep their AUX
+  // constant indices through the encode/decode round trip.
+  auto cmp = compileLuauSource(
+      "local function check(s, n)\n"
+      "  if s == \"abc\" then return n == 7 end\n"
+      "  return false\n"
+      "end\n"
+      "return check(\"abc\", 7)");
+  CHECK(cmp.ok);
+  auto cmpImage = parseLuauBytecode(cmp.bytecode);
+  CHECK(cmpImage.has_value());
+  if (cmp.ok && cmpImage && map) {
+    auto encoded = encodeBytecodeForBuild(cmp.bytecode, *map);
+    CHECK(encoded.has_value());
+    if (encoded) {
+      std::string decoded(*encoded);
+      bool sawTwoWord = false;
+      for (const BytecodeProto& proto : cmpImage->protos) {
+        for (size_t i = 0; i < proto.codeCount;) {
+          size_t at = proto.codeOffset + i * 4;
+          uint8_t std = map->decode(static_cast<uint8_t>(decoded[at]));
+          if (luauOpLength(std) == 2) sawTwoWord = true;
+          decoded[at] = static_cast<char>(std);
+          i += static_cast<size_t>(luauOpLength(std));
+        }
+      }
+      CHECK(sawTwoWord);
+      CHECK(decoded.compare(0, cmp.bytecode.size(), cmp.bytecode) == 0);
+    }
+  }
 }
 
 }  // namespace
@@ -1651,6 +1831,7 @@ int main() {
       {"script engine real", testScriptEngineReal},
       {"script engine bytecode", testScriptEngineBytecode},
       {"luau environment", testLuauEnvironment},
+      {"luau compiler", testLuauCompiler},
       {"c api real", testCApiReal},
       {"local server", testLocalServer},
   };

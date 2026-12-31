@@ -698,7 +698,9 @@ The page has sections numbered 0 to 4. Go in order.
 #### Section 3 — Execute Luau
 
 1. The script box already contains `print("hello from UnitedOne")`.
-2. Tap **Execute**.
+2. Tap **Execute**. (The game globals receive the environment closures
+   `getgenv`, `getrenv`, `loadstring`, `unitedone_version`, …; try
+   `print(loadstring("return 6 * 7")())` too.)
 3. Success shows:
 
 ```json
@@ -708,14 +710,15 @@ The page has sections numbered 0 to 4. Go in order.
 4. An error shows `{ "ok": false, "error": "..." }`. Copy it and send it with
    your diagnostics.
 
-> **Important for the current iOS build:** Roblox's `luau_load` on iOS takes
-> **bytecode**, not Luau source. The bytecode compiler + opcode re-encoder +
-> `luau_load` hook pipeline is not wired into UnitedOne yet (see
-> `docs/IOS_REVERSING_NOTES.md`). So on iOS, **Execute is expected to return
-> an error in this round** — that is not a tester mistake. The goal of this
-> device test is: console opens, offsets load, **Attach succeeds**, and
-> **diagnostics are all green**. Still copy and send the Execute error text;
-> it tells the builder which step of the pipeline to build next.
+> **Note for the current iOS build (2.751.1608):** Roblox's `luau_load` on iOS
+> only accepts **bytecode**, so UnitedOne now compiles Luau source on-device
+> with the vendored upstream `release/751` compiler, re-encodes the opcodes for
+> this build and loads the chunk into the game VM (see
+> `docs/IOS_REVERSING_NOTES.md` §7). Plain source in the script box — including
+> `loadstring(...)` — executes directly. If Execute returns an error, copy the
+> exact text and send it with your diagnostics; if Roblox itself closes right
+> after a fresh launch when you tap Execute immediately, reopen Roblox and try
+> again, and mention it in the report (known intermittent first-run issue).
 
 #### Section 4 — Log
 

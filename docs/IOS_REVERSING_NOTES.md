@@ -265,15 +265,64 @@ bytes, so the trailer does not affect execution. Verified live with chunks of
 919, 1020 and 1089 bytes (all above the 0x218 threshold) plus the 326-byte
 `error(...)` probe that used to fail with "bytecode corrupted".
 
+### On-device compilation and `loadstring`
+
+Since the client ships no source compiler, the executor vendors the upstream
+`release/751` compiler in `third_party/luau/` (see `third_party/luau/README.md`)
+and compiles on-device:
+
+- `compileLuauSource(source, optimizationLevel, debugLevel)` in
+  `src/luau_compiler.cpp` wraps `Luau::compile` and returns the bytecode chunk
+  (or the compile error text from the version-0 error chunk).
+- `InProcessVmBackend::load` compiles the request body in-process whenever it
+  does not look like Luau bytecode (`looksLikeLuauBytecode`), pushes a compile
+  error string and returns 1 on failure; the bytecode then goes through
+  `encodeBytecodeForBuild` as before (AUX-word-safe remap + marker trailer for
+  chunks ≥ 0x118 bytes).
+- `InProcessVmBackend::prepare` calls `LuauEnvironment::setOpcodeMap` so the
+  environment can encode chunks with the same wire opcode map.
+- `loadstring(source, chunkname?)` is registered as an eighth C closure when
+  `load`, `tolstring`, `pushnil`, `replace` and `optlstring` are all available
+  (7 closures otherwise). It checks a string argument, defaults the chunkname to
+  `"=loadstring"`, compiles with `optimizationLevel = 1, debugLevel = 1`,
+  encodes with the backend opcode map and calls `lua_load`; on success it
+  returns the loaded function, on a load error the message + `nil`, and on a
+  compile error `nil, message`.
+
+Live results on 2.751.1608 (warm process, dylib built with the vendored
+compiler):
+
+- `/execute` with plain source: `return 1` → 200; `return 1 + 2` → 200;
+  `error("src-err-ok")` → 422 `src-err-ok`; `local x = ` → 422
+  `:1: Expected identifier when parsing expression, got <eof>`; empty body →
+  200; the environment chunk (`unitedone_version`, `unitedone_add(40,2)==42`,
+  `getgenv().getgenv==getgenv`) → 422 `env ok`; a loop/table chunk → 422
+  `sum=55`.
+- `loadstring`: `loadstring("return 6 * 7", "=ls")` returns a function and
+  calling it gives 42 (→ 422 `loadstring ok`); `loadstring("return )")` returns
+  `nil` plus `:1: Expected identifier when parsing expression, got ')'`.
+- The compiled output of `compileLuauSource` is byte-identical to upstream
+  `luau-compile --binary -O2 -g0` for `return 1 + 2`
+  (`0e030000011b010000010a0003410000000400030016000200000001000000000000`),
+  asserted by the host suite.
+
+Known issue: the first `/execute` (source `return 1 + 2`) issued ~5 s after a
+fresh `dvt launch` crashed once with `EXC_BAD_ACCESS` (pc=0, lr in
+`RobloxLib+0x20cce08` inside `lua_resume` → interpreter) — the execution ran on
+the console thread while the game's VM thread was still initialising. It did
+not reproduce on a warm process or after relaunch, but execution still runs on
+the console thread; dispatching onto the game's scheduler thread is the next
+hardening step.
+
 ### Executor environment (C closures) — verified live
 
-`LuauEnvironment` installs seven C closures into the game globals table through
+`LuauEnvironment` installs eight C closures into the game globals table through
 `lua_pushcclosurek` + `lua_setfield(L, LUA_GLOBALSINDEX, name)` before every
 execution (`InProcessVmBackend::prepare`): `unitedone_version` (`"1.0"`),
 `unitedone_echo` (returns its string argument), `unitedone_add` (integer sum,
 `luaL_checkinteger` errors on bad types), `unitedone_enabled` (`true`),
-`unitedone_typeof` (`luaL_typename`), `getgenv` and `getrenv` (the game globals
-table). Live results on 2.751.1608: `assert(unitedone_version() == "1.0")`,
+`unitedone_typeof` (`luaL_typename`), `getgenv`, `getrenv` (the game globals
+table) and `loadstring` (on-device compile + load). Live results on 2.751.1608: `assert(unitedone_version() == "1.0")`,
 `assert(unitedone_echo("hello") == "hello")`, `assert(#s == 5)`,
 `assert(unitedone_add(2, 3) == 5)`, `assert(n ~= 4)`, `assert(n < 6)`,
 `assert(n > 4)`, `assert(n - 5 == 0)`, `assert(unitedone_enabled() == true)`,
@@ -332,3 +381,12 @@ over USB, in a live experience (place `132335197074703`):
   chunks (919 / 1020 / 1089 bytes, compiled with `luau-compile --binary -O2
   -g0`) execute loops, table constructors, string concatenation and
   `getgenv()` correctly. Host suite: 578 checks, 0 failures.
+- Re-verified after adding the vendored on-device compiler and `loadstring`
+  (rebuilt dylib, installed through the pipeline): `/load-offsets` 200,
+  `/attach` ok, `/opcodes/load` ok, source `/execute` (`return 1`, `return 1 +
+  2`, `error("src-err-ok")`, syntax error, empty body, environment chunk,
+  loop/table chunk) and `loadstring` (`return 6 * 7` → 42, `loadstring("return
+  )")` → nil + error string) all behave as listed in "On-device compilation and
+  `loadstring`" above. The host suite now runs 622 checks, 0 failures. The
+  device locked before the large-chunk (≥ 536 bytes) and bytecode-route
+  re-checks could be repeated with this build.
