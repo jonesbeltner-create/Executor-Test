@@ -183,3 +183,23 @@ Steps:
 Optional cable-free setup: in iloader choose **Install SideStore** while the
 iPhone is connected; SideStore stores the free certificate and can re-sign and
 install apps over Wi-Fi (refresh before the 7-day expiry).
+
+## Cable-free with a free Apple ID (no USB): isidecli + GitHub Pages
+
+If the iPhone cannot be connected by USB, the free Apple ID certificate can be
+created entirely through Apple's developer API and the signed IPA installed
+over the air:
+
+1. Get the iPhone UDID without a cable: in Safari on the iPhone open
+   `https://www.udid.my/` (or `https://get.udid.io/`), install the profile and
+   copy the UDID it shows.
+2. `isidecli` (Rust CLI from github.com/nab138/isideload) is installed at
+   `C:\Users\rayan\.cargo\bin\isidecli.exe`. Run `bash tools/ota/free_sign.sh`:
+   it prompts for the Apple ID email, password (hidden), the 2FA code and the
+   UDID, then runs `isidecli sign dist/patched.ipa --register-device --udid <UDID>`
+   which registers the device, creates the free development certificate and
+   provisioning profile and writes `dist/patched_signed.ipa`.
+3. Publish + QR: `python tools/ota/ota_install.py --ipa dist/patched_signed.ipa --mode pages`
+   then scan the QR with the iPhone camera.
+4. Free certificates expire after 7 days: re-run `isidecli sign ...` (the
+   session is stored in the Windows Credential Manager) and re-publish.
