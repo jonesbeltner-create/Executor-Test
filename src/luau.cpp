@@ -123,6 +123,10 @@ LuauVm LuauVm::fromGame(const Game& game) {
   layoutField(vm.layout_.tstringLength, "TStringLength");
   layoutField(vm.layout_.stateTop, "StateTop");
   layoutField(vm.layout_.stateBase, "StateBase");
+  layoutField(vm.layout_.stateCi, "StateCi");
+  layoutField(vm.layout_.stateBaseCi, "StateBaseCi");
+  layoutField(vm.layout_.callInfoSize, "CallInfoSize");
+  layoutField(vm.layout_.callInfoFunc, "CallInfoFunc");
 
   return vm;
 }

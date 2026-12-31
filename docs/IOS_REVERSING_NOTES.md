@@ -493,9 +493,9 @@ Live verification on the installed build (pid 1024, iPhone19,3, iOS 27.2.1 24B15
 
 Host suite: 1172 checks, 0 failures.
 
-### Debug proto helpers — Closure/Proto layout in 2.751.1608 (host-tested, live verification pending)
+### Debug proto + stack helpers — Closure/Proto/CallInfo layout in 2.751.1608 (host-tested, live verification pending)
 
-The offset set now carries 105 entries. New RVAs (from `RobloxLib` 0x20cd2a8 / 0x20cd448 / 0x20cd52c / 0x20ce8ac):
+The offset set now carries 109 entries. New RVAs (from `RobloxLib` 0x20cd2a8 / 0x20cd448 / 0x20cd52c / 0x20ce8ac):
 
 - `Luau.luaF_newLclosure` = 0x20cd2a8 (34394792) — `Closure* luaF_newLclosure(L, int nups, Table* env, Proto* p)`. Allocates `0x20 + 16*nups` bytes via `luaM_newgco`, writes tt=7 at +0, `stacksize` (+3) from `Proto+4`, isC=0/nupvalues, `env` at +0x10, `l.p` at +0x18, nil-inits the `l.uprefs` TValue array at +0x20. (The loader calls it for `LBC_CONSTANT_CLOSURE` and sets `Closure.preload` (+4) to `nups != 0`; OP_CLOSURE calls it with `cl->env` and fills uprefs via `luaF_findupval` (kind 1) or copies the parent's TValue (kind 2).)
 - `Luau.luaF_findupval` = 0x20cd448 (34395208) — `UpVal* luaF_findupval(L, StkId level)`. Allocates a 0x28-byte UpVal (tt=0xf), `v` (+8) = stack slot, links it into `L->openupval` (`L+8` via +0x20) and the global list (`gs+0x1c0` sentinel via +0x10/+0x18).
@@ -508,7 +508,8 @@ Layout offsets (all overridable via `"Luau.<Name>"` entries, defaults in `LuauVm
 - **Proto** (from `loadProto` 0x20e0e00, x28 = Proto*): +3/+4/+7 header bytes (`maxstacksize`/`numparams`/`is_vararg`), +5 `nups`, +6 `flags`; +0x18 `p` (Proto**) +0xb4 `sizep`; +0x20/+0xa8 lineinfo (with +0x30 pointing into the same block); +0x40/+0xa0 debugname (TString* + index); **+0x48 `k` (TValue*) +0xa4 `sizek`**; +0x50 `code` +0xb0 `sizecode` (the loader remaps opcode bytes in place with `OpcodeLookupTable`/`OpcodeDecodeTable`); +0x58 code pointer copy; +0x78/+0x9c `locvars` (24-byte entries: TString* name, startpc, endpc, reg byte); +0x80/+0x98 bytecode/source byte buffer; +0x88/+0xb8 upvalue name TStrings; +0xbc `linegaplog2`; +0xc0/+0xc8 typeinfo (16-byte entries, version >= 11); +0xd0 Roblox proto chain used by `luaD_precall`; +0xe0 extra pointer. The earlier Leeksov ABI (`Proto.k` 120, `sizek` 152, `p` 64) does not match this build.
 - **TValue** (16 bytes): value at +0, `tt` (int32) at +0xc. Tags: 0 nil, 1 boolean (int at +0), 3 number (double at +0), 4 vector (3 floats), 5 string (`TString*` at +0), 6 table, 7 function, 0xf upvalue.
 - **TString**: +0x14 length (int32), +0x18 `data` (allocation is `len + 0x19` bytes).
-- **lua_State**: +0x18 `top`, +0x30 `base` (verified in `lua_type` 0x20bd188: `ldr x9, [x8, #0x30]; add x9, x9, w1, u32 #4; sub x0, x9, #0x10`).
+- **lua_State**: +0x18 `top`, +0x30 `base`, +0x40 `ci` (CallInfo*), +0x80 `base_ci` (CallInfo*) — `lua_getstack` 0x20ca700 walks `ci = L->ci - level*0x30` and checks `(L->ci - L->base_ci)/0x30` against the level; `lua_type` 0x20bd188 confirms `base` (`ldr x9, [x8, #0x30]; add x9, x9, w1, u32 #4; sub x0, x9, #0x10`).
+- **CallInfo** (stride 0x30, contiguous array): +0x00 `base` (StkId = func+1, first register/argument), +0x08 `func` (StkId; the TValue slot holding the Closure*), +0x10 `top` (frame stack limit), +0x18 Proto* (this Roblox fork; walked via `Proto+0xd0` in `luaD_precall`), +0x20 savedpc, +0x28 `nresults` (int32), +0x2c flags. The live top of a caller frame is the `func` slot of the next (callee) CallInfo: `*(ci+0x30+8)`.
 - **Bytecode constant kinds** the loader accepts (switch at 0x20e1318): 0 nil, 1 boolean, 2 number (double), 3 string, 4 import (resolved at load time through `luaV_getimport` 0x20dfecc into the actual value in `k`), 5 table template, 6 proto closure, 7 vector (3 floats), 8 and 10 Roblox extras, 11 vector from 3 doubles.
 
 `LuauEnvironment` adds five closures to the wrapped `debug` table (gated on `hasProtoApi`: `topointer`, `type`, `checktype`, `checkinteger`, `checkany`, `createtable`, `rawseti`, `pushnil`, `pushboolean`, `pushnumber`, `pushlstring`, `checkstack`, `newlclosure`, `findupval`, `closeupvals`, `barrier`, `toboolean`, `error`):
@@ -518,9 +519,11 @@ Layout offsets (all overridable via `"Luau.<Name>"` entries, defaults in `LuauVm
 - **`debug.setconstant(f, i, v)`**: copies the raw 16-byte TValue of argument 3 (from `L->base + 2*16`) into `k[i-1]`, raises `debug.setconstant: constant index out of range` otherwise, and calls `luaC_barrier(L, proto, gcvalue)` for GC values (tag >= 5).
 - **`debug.getprotos(f)`**: array of fresh Lua closures for `Proto.p[0..sizep-1]`, built with `luaF_newLclosure(L, proto->nups, parent->env, childProto)` and pushed by writing a TValue (tt 7) at `L->top` (+16). For `nups > 0` each upvalue is initialized to a closed nil upvalue: push nil at top, `luaF_findupval(L, slot)`, `luaF_close(L, slot)`, store `{UpVal*, tt=0xf}` into `closure+0x20+16*i`.
 - **`debug.getproto(f, i, activated?)`**: index into `Proto.p`; without `activated` returns the fresh closure, with `activated == true` returns `{ [1] = closure }` (UNC's `debug.getproto(test, 1, true)[1]`). Out-of-range raises `debug.getproto: proto index out of range`.
+- **`debug.getstack(level, index?)`**: `level` 1 = the function that called `debug.getstack` (level 0 is the debug C closure itself and raises `C closures are not supported`, matching sUNC); walks `CallInfo` (`ci - level*0x30`), rejects frames whose closure is C (isC at Closure+5), and reads the frame's live register window `[ci->base, nextCi->func)`. With `index` returns that register's value (raw TValue copy for function/table/vector, API push for primitives), without `index` returns a 1-based array of all live registers; out-of-range index returns `nil`, bad level raises `debug.getstack: level out of range`.
+- **`debug.setstack(level, index, value)`**: copies the raw 16-byte TValue of argument 3 (from `L->base + 2*16`) into `ci->base + (index-1)*16`; raises `debug.setstack: index out of range` when the slot is outside the live window. Used by UNC (`return "fail", debug.setstack(1, 1, "success")` → returns `success`) and sUNC (`debug.setstack(2, 1, 100)` rewrites the parent frame's local).
 - C closures raise `debug.get*: C closures are not supported` (isC byte at Closure+5). Both `getproto` and `getprotos` return callable closures (UNC calls the non-activated result; sUNC notes inactive protos "should not be callable" — here they are real closures whose upvalues read as `nil`, not the live captured cells, since no GC scan of active closures is done).
 
-Host suite: 1250 checks, 0 failures (new fake Closure/Proto/TString memory in `tests/test_main.cpp`).
+Host suite: 1285 checks, 0 failures (fake Closure/Proto/TString/CallInfo memory in `tests/test_main.cpp`).
 
 ### lua_State layout in 2.751.1608
 

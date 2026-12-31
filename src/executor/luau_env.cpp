@@ -858,6 +858,81 @@ int u1Request(State* L) {
   return 1;
 }
 
+// Resolves the stack window [base, top) of the call frame at `level` (0 = the
+// debug function's own C frame, 1 = its caller). C frames are rejected.
+bool resolveFrame(State* L, int level, const char* name, char** baseOut, char** topOut) {
+  const LuauVm::Layout& l = layout();
+  char* ci = readField<char*>(L, l.stateCi);
+  char* baseCi = readField<char*>(L, l.stateBaseCi);
+  if (!ci || !baseCi || level < 0) {
+    raise(L, std::string(name) + ": level out of range");
+    return false;
+  }
+  char* target = ci - static_cast<uint64_t>(level) * l.callInfoSize;
+  if (target < baseCi) {
+    raise(L, std::string(name) + ": level out of range");
+    return false;
+  }
+  char* func = readField<char*>(target, l.callInfoFunc);
+  void* closure = func ? readField<void*>(func, 0) : nullptr;
+  if (!closure || readField<uint8_t>(closure, l.closureIsC) != 0) {
+    raise(L, std::string(name) + ": C closures are not supported");
+    return false;
+  }
+  char* base = readField<char*>(target, l.callInfoBase);
+  char* top = target == ci ? readField<char*>(L, l.stateTop)
+                           : readField<char*>(target + l.callInfoSize, l.callInfoFunc);
+  if (!base || !top || top < base) top = base;
+  *baseOut = base;
+  *topOut = top;
+  return true;
+}
+
+int u1GetStack(State* L) {
+  const int level = g_api->checkinteger(L, 1);
+  const bool hasIndex = g_api->type(L, 2) != kTypeNil;
+  int index = 0;
+  if (hasIndex) index = g_api->checkinteger(L, 2);
+  char* base = nullptr;
+  char* top = nullptr;
+  if (!resolveFrame(L, level, "debug.getstack", &base, &top)) return 0;
+  const LuauVm::Layout& l = layout();
+  const int count = static_cast<int>((top - base) / static_cast<int64_t>(l.tvalueSize));
+  if (hasIndex) {
+    if (index < 1 || index > count) {
+      g_api->pushnil(L);
+      return 1;
+    }
+    pushConstant(L, base + static_cast<uint64_t>(index - 1) * l.tvalueSize);
+    return 1;
+  }
+  g_api->createtable(L, count, 0);
+  for (int i = 0; i < count; ++i) {
+    pushConstant(L, base + static_cast<uint64_t>(i) * l.tvalueSize);
+    g_api->rawseti(L, -2, i + 1);
+  }
+  return 1;
+}
+
+int u1SetStack(State* L) {
+  const int level = g_api->checkinteger(L, 1);
+  const int index = g_api->checkinteger(L, 2);
+  g_api->checkany(L, 3);
+  char* base = nullptr;
+  char* top = nullptr;
+  if (!resolveFrame(L, level, "debug.setstack", &base, &top)) return 0;
+  const LuauVm::Layout& l = layout();
+  const int count = static_cast<int>((top - base) / static_cast<int64_t>(l.tvalueSize));
+  if (index < 1 || index > count) {
+    return raise(L, "debug.setstack: index out of range");
+  }
+  const char* frameBase = readField<const char*>(L, l.stateBase);
+  if (!frameBase) return raise(L, "debug.setstack: stack base unavailable");
+  char* slot = base + static_cast<uint64_t>(index - 1) * l.tvalueSize;
+  std::memcpy(slot, frameBase + 2 * l.tvalueSize, l.tvalueSize);
+  return 0;
+}
+
 struct GlobalBinding {
   const char* name;
   LuauVm::CFunc function;
@@ -932,6 +1007,12 @@ bool hasProtoApi(const LuauVm::Api& api) {
          api.createtable && api.rawseti && api.pushnil && api.pushboolean && api.pushnumber &&
          api.pushlstring && api.checkstack && api.newlclosure && api.findupval &&
          api.closeupvals && api.barrier && api.toboolean && api.error;
+}
+
+bool hasStackApi(const LuauVm::Api& api) {
+  return api.type && api.checkinteger && api.checkany && api.createtable && api.rawseti &&
+         api.pushnil && api.pushboolean && api.pushnumber && api.pushlstring && api.checkstack &&
+         api.error;
 }
 
 bool hasRequestApi(const LuauVm::Api& api) {
@@ -1033,6 +1114,20 @@ bool installLibraryWrappers(const LuauVm::Api& api, State* L) {
         {"getproto", u1GetProto},
     };
     for (const auto& entry : debugProtoFunctions) {
+      api.pushcclosurek(L, entry.function, entry.name, 0, nullptr);
+      if (api.topointer && g_env) g_env->registerClosure(api.topointer(L, -1));
+      api.setfield(L, -2, entry.name);
+    }
+  }
+  if (hasStackApi(api)) {
+    const struct {
+      const char* name;
+      LuauVm::CFunc function;
+    } debugStackFunctions[] = {
+        {"getstack", u1GetStack},
+        {"setstack", u1SetStack},
+    };
+    for (const auto& entry : debugStackFunctions) {
       api.pushcclosurek(L, entry.function, entry.name, 0, nullptr);
       if (api.topointer && g_env) g_env->registerClosure(api.topointer(L, -1));
       api.setfield(L, -2, entry.name);

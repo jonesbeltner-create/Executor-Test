@@ -46,6 +46,11 @@ class LuauVm {
     uint64_t tstringLength = 0x14;       // TString.len (int)
     uint64_t stateTop = 0x18;            // lua_State.top (StkId)
     uint64_t stateBase = 0x30;           // lua_State.base (StkId)
+    uint64_t stateCi = 0x40;             // lua_State.ci (CallInfo*)
+    uint64_t stateBaseCi = 0x80;         // lua_State.base_ci (CallInfo*)
+    uint64_t callInfoSize = 0x30;        // sizeof(CallInfo)
+    uint64_t callInfoBase = 0;           // CallInfo.base (StkId)
+    uint64_t callInfoFunc = 8;           // CallInfo.func (StkId)
   };
 
   struct Api {

@@ -1976,7 +1976,7 @@ void testLuauEnvironment() {
     if (name == "toclipboard" || name == "http_request") continue;
     CHECK(registeredIndex(names[i]) != static_cast<size_t>(-1));
   }
-  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 11);
+  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 13);
   CHECK_EQ(g_fakeLuau.registered.size(), g_fakeLuau.functions.size());
   CHECK_EQ(g_fakeLuau.closurePointers.size(), g_fakeLuau.functions.size());
   // getgenv table: __index wired to the game globals, anchored in the globals;
@@ -2002,7 +2002,8 @@ void testLuauEnvironment() {
     if (field.first == -2 && (field.second == "getupvalue" || field.second == "setupvalue" ||
                               field.second == "getupvalues" || field.second == "getconstants" ||
                               field.second == "getconstant" || field.second == "setconstant" ||
-                              field.second == "getprotos" || field.second == "getproto")) {
+                              field.second == "getprotos" || field.second == "getproto" ||
+                              field.second == "getstack" || field.second == "setstack")) {
       ++debugUpvalueFields;
     }
   }
@@ -2012,7 +2013,7 @@ void testLuauEnvironment() {
   CHECK(sawTaskTable);
   CHECK(sawDebugTable);
   CHECK(sawGetinfoAlias);
-  CHECK_EQ(debugUpvalueFields, 8);
+  CHECK_EQ(debugUpvalueFields, 10);
   // genv plus the wrapped coroutine, task and debug tables fall through to the
   // originals through an __index metatable.
   CHECK_EQ(indexMetatableCount, 4);
@@ -2818,6 +2819,121 @@ void testLuauEnvironment() {
     g_fakeLuau.argTypes.clear();
     g_fakeLuau.argPointers.clear();
     g_fakeLuau.argBooleans.clear();
+    g_fakeLuau.checkInts[1] = 4;
+  }
+
+  // debug.getstack / debug.setstack walk the CallInfo array (stride 0x30).
+  {
+    const LuauVm::Layout layout{};
+    alignas(16) unsigned char fakeStateBytes[0x200] = {};
+    auto* state = reinterpret_cast<LuauVm::State*>(fakeStateBytes);
+    auto put = [](void* base, uint64_t offset, const auto& value) {
+      std::memcpy(static_cast<char*>(base) + offset, &value, sizeof(value));
+    };
+    alignas(8) unsigned char fakeString[0x40] = {};
+    alignas(8) unsigned char fakeArgString[0x40] = {};
+    alignas(8) unsigned char fakeCallerClosure[0x40] = {};
+    alignas(8) unsigned char fakeCClosure[0x40] = {};
+    put(fakeString, layout.tstringLength, uint32_t(2));
+    std::memcpy(fakeString + layout.tstringData, "ab", 2);
+    put(fakeArgString, layout.tstringLength, uint32_t(7));
+    std::memcpy(fakeArgString + layout.tstringData, "success", 7);
+    put(fakeCClosure, layout.closureIsC, uint8_t(1));
+    // Caller frame registers: [0] "ab", [1] 6, [2] nil, [3] true.
+    put(fakeStateBytes + 0x100, 0, static_cast<const void*>(fakeString));
+    put(fakeStateBytes + 0x100, layout.tvalueTag, uint32_t(5));
+    put(fakeStateBytes + 0x110, 0, double(6));
+    put(fakeStateBytes + 0x110, layout.tvalueTag, uint32_t(3));
+    put(fakeStateBytes + 0x120, layout.tvalueTag, uint32_t(0));
+    put(fakeStateBytes + 0x130, 0, uint32_t(1));
+    put(fakeStateBytes + 0x130, layout.tvalueTag, uint32_t(1));
+    // base_ci = 0x20 (caller Lua frame), ci = 0x50 (this C frame).
+    put(fakeStateBytes + 0x20, layout.callInfoBase,
+        reinterpret_cast<char*>(fakeStateBytes + 0x100));
+    put(fakeStateBytes + 0x20, layout.callInfoFunc,
+        reinterpret_cast<char*>(fakeStateBytes + 0xf0));
+    put(fakeStateBytes + 0xf0, 0, static_cast<void*>(fakeCallerClosure));
+    put(fakeStateBytes + 0x50, layout.callInfoFunc,
+        reinterpret_cast<char*>(fakeStateBytes + 0x140));
+    put(fakeStateBytes + 0x140, 0, static_cast<void*>(fakeCClosure));
+    put(fakeStateBytes + 0x50, layout.callInfoBase,
+        reinterpret_cast<char*>(fakeStateBytes + 0x150));
+    put(fakeStateBytes, layout.stateCi, reinterpret_cast<char*>(fakeStateBytes + 0x50));
+    put(fakeStateBytes, layout.stateBaseCi, reinterpret_cast<char*>(fakeStateBytes + 0x20));
+    put(fakeStateBytes, layout.stateBase, reinterpret_cast<const char*>(fakeStateBytes + 0x150));
+    put(fakeStateBytes, layout.stateTop, reinterpret_cast<char*>(fakeStateBytes + 0x1b0));
+    // Argument 3 of the C call: "success".
+    put(fakeStateBytes + 0x150 + 2 * 16, 0, static_cast<const void*>(fakeArgString));
+    put(fakeStateBytes + 0x150 + 2 * 16, layout.tvalueTag, uint32_t(5));
+
+    // getstack(1, 1) -> register 0 of the caller ("ab").
+    g_fakeLuau.argTypes = {0, 3};
+    g_fakeLuau.checkInts[0] = 1;
+    g_fakeLuau.checkInts[1] = 1;
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getstack")(state), 1);
+    CHECK_EQ(g_fakeLuau.strings.back(), std::string("ab"));
+    g_fakeLuau.checkInts[1] = 2;
+    g_fakeLuau.numbers.clear();
+    CHECK_EQ(fn("getstack")(state), 1);
+    CHECK_EQ(g_fakeLuau.numbers.back(), 6.0);
+    g_fakeLuau.checkInts[1] = 4;
+    g_fakeLuau.booleans.clear();
+    CHECK_EQ(fn("getstack")(state), 1);
+    CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+    g_fakeLuau.checkInts[1] = 9;
+    g_fakeLuau.pushNilCount = 0;
+    CHECK_EQ(fn("getstack")(state), 1);
+    CHECK_EQ(g_fakeLuau.pushNilCount, 1);
+    // getstack(1) -> table of the four live registers.
+    g_fakeLuau.argTypes = {0, 0};
+    g_fakeLuau.modelTables = true;
+    g_fakeLuau.stack.clear();
+    g_fakeLuau.tables.clear();
+    CHECK_EQ(fn("getstack")(state), 1);
+    CHECK_EQ(g_fakeLuau.tables.size(), size_t(1));
+    if (!g_fakeLuau.tables.empty()) {
+      const auto& table = g_fakeLuau.tables[0];
+      CHECK_EQ(table.size(), size_t(4));
+      if (table.size() == 4) {
+        CHECK_EQ(table[0], std::string("ab"));
+        CHECK_EQ(table[1], std::string("6"));
+        CHECK_EQ(table[3], std::string("true"));
+      }
+    }
+    g_fakeLuau.modelTables = false;
+    // level 0 is the C closure itself -> rejected; out-of-range levels raise.
+    g_fakeLuau.argTypes = {0, 3};
+    g_fakeLuau.checkInts[0] = 0;
+    g_fakeLuau.errorCount = 0;
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getstack")(state), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    CHECK(g_fakeLuau.strings.back().find("C closures") != std::string::npos);
+    g_fakeLuau.checkInts[0] = 5;
+    g_fakeLuau.errorCount = 0;
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getstack")(state), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    CHECK(g_fakeLuau.strings.back().find("level out of range") != std::string::npos);
+    // setstack(1, 1, "success") overwrites register 0 with argument 3's TValue.
+    g_fakeLuau.checkInts[0] = 1;
+    g_fakeLuau.checkInts[1] = 1;
+    CHECK_EQ(fn("setstack")(state), 0);
+    void* overwritten = nullptr;
+    std::memcpy(&overwritten, fakeStateBytes + 0x100, sizeof(void*));
+    CHECK(overwritten == static_cast<void*>(fakeArgString));
+    uint32_t overwrittenTag = 0;
+    std::memcpy(&overwrittenTag, fakeStateBytes + 0x100 + layout.tvalueTag, sizeof(uint32_t));
+    CHECK_EQ(overwrittenTag, uint32_t(5));
+    g_fakeLuau.checkInts[1] = 9;
+    g_fakeLuau.errorCount = 0;
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("setstack")(state), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    CHECK(g_fakeLuau.strings.back().find("index out of range") != std::string::npos);
+    g_fakeLuau.argTypes.clear();
+    g_fakeLuau.checkInts[0] = 3;
     g_fakeLuau.checkInts[1] = 4;
   }
 

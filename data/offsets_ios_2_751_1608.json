@@ -389,6 +389,22 @@
     "Luau.StateBase": {
       "kind": "offset",
       "value": 48
+    },
+    "Luau.StateCi": {
+      "kind": "offset",
+      "value": 64
+    },
+    "Luau.StateBaseCi": {
+      "kind": "offset",
+      "value": 128
+    },
+    "Luau.CallInfoSize": {
+      "kind": "offset",
+      "value": 48
+    },
+    "Luau.CallInfoFunc": {
+      "kind": "offset",
+      "value": 8
     }
   }
 }
