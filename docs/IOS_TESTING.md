@@ -23,6 +23,26 @@ physical iPhone:
   u1_api_version() = 1`** and **console reachable** at
   `http://127.0.0.1:38470` (token `unitedone`)
 
+### Patched Roblox 2.751.1608 — Attach + Execute verified (2026-12-31)
+
+On the same iPhone, the decrypted Roblox 2.751.1608 IPA patched with
+`dist/libUnitedOne.dylib` (bundle `com.roblox.robloxmobile.33X46SHF55`) was
+attached and executed against the live game:
+
+- Offsets: `data/offsets_ios_2_751_1608.json` (26 entries, `module RobloxLib`,
+  channel `0.751.0.7511608`). `node tools/check_offsets.mjs` → READY.
+- `POST /load-offsets` → ok; `POST /attach` → ok (`data_model 0x14f9c82c0`);
+  in a live experience `place_id = 132335197074703`, `game_loaded = true`.
+- `GET /diagnostics`: all checks pass except `fflags.registry` (FFlags offsets
+  not in the set yet). TaskScheduler: 73 jobs including `Heartbeat` and
+  `WaitingHybridScriptsJob`; `luau.globalstate` at `0x1135040d0`
+  (`ScriptContext.GlobalStateXor = 0x3e8`).
+- `POST /opcodes/load` → ok, non-identity map read from the device's
+  `OpcodeLookupTable` / `OpcodeDecodeTable`.
+- `POST /execute-bytecode` / `POST /execute` with `luau-compile --binary -O2 -g0`
+  output (bytecode v14): `return 1 + 1` → ok; loop + table → ok; `print(...)`
+  → ok; `error("unitedone_probe")` → `ok:false, error:"unitedone_probe"`.
+
 Note for free-account testers: iOS blocks **OTA** (`itms-services://`) installs
 of apps signed with a free-account profile (`LocalProvision = true`) — the
 install ends in "Unable to Install — Please try again later" even with a valid

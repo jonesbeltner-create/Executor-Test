@@ -184,7 +184,7 @@ cross-checked against live memory of the running app; values are RVAs in
 | `TaskScheduler.Pointer` | `rva 0x68c5920` | Global `TaskScheduler*` singleton (0x2c6be6c `operator new(0x208)` + ctor 0x2c6de64, `str x20,[x21,#0x920]` with x21 = 0x68c5000). |
 | `TaskScheduler.JobStart` / `JobEnd` | `0xd0` / `0xd8` | `TaskSchedulerImpl` keeps `std::vector<std::shared_ptr<Job>>` at +0xd0; push_back 0x2c6fcb4, iteration 0x2c6d3b0 (`ldp x21,x22,[x20,#0xd0]`, stride 0x10). |
 | `TaskScheduler.JobName` | `0x18` | `TaskScheduler::Job` constructor 0x2c70ef0 builds a libc++ string from the name argument at `[job+0x18]`; `Job::start` (0x2c7136c) logs it from `job+0x18`. |
-| `ScriptContext.GlobalStateXor` | `0x298` | Lua VM init 0x2539220 writes the `lua_State*` from `lua_newstate` XOR-obfuscated with the low 32 bits of the field address: `stored_lo = lo32(L) ^ key`, `stored_hi = hi32(L) ^ key`, `key = low32(sc+0x298)`. The backend decodes it and validates `tt == 9` (thread) at `[L]`. |
+| `ScriptContext.GlobalStateXor` | `0x3e8` | `[sc+0x3e8]` holds the VM's `lua_State*` XOR-obfuscated with the low 32 bits of the field address: `stored_lo = lo32(L) ^ key`, `stored_hi = hi32(L) ^ key`, `key = low32(sc+0x3e8)`. Live (in-game): decodes to `0x1135040d0`, `tt == 9`, `global` at `L+0x90`. A second obfuscated `lua_State*` sits at `sc+0x708` (decoded `0x11352e0d0`, a separate VM); `0x3e8` is the game VM used for execution. Both fields are 0 on the home screen — the VM is created when a game is joined. |
 | `Luau.luau_load` | `rva 0x20dffbc` | Bytecode-only loader (`readFunction`/`loadProto` at 0x20e0e00, `checkHeader` 0x20e0afc accepts versions 3..14, type versions 1..3). |
 | `Luau.lua_newthread` | `rva 0x20bcbb8` | Coroutine `luaL_Reg` table entry `create`; allocates a 0x88-byte thread (`tt = 9`). |
 | `Luau.lua_resume` | `rva 0x20cc330` | 3-argument `lua_resume(L, from, nargs)`. No `lua_pcall` exists in this build. |
@@ -227,7 +227,35 @@ RobloxLib) — `luau_load` only accepts bytecode. The device build is
 ### lua_State layout in 2.751.1608
 
 `sizeof(lua_State) = 0x88`; `+0x00` tt (9 = thread), `+0x18` top, `+0x20`
-global, `+0x38` stack, `+0x40` ci, `+0x48` stacksize (45), `+0x70` gt; the
-`global_State` of the main thread is embedded at `L+0x90` (`lua_newstate`
-0x20d671c allocates 0x5800 bytes). This differs from the Leeksov reference ABI
-in §5 — do not mix them.
+global, `+0x38` stack, `+0x40` ci, `+0x48` stacksize (low 32 bits, 45),
+`+0x70` gt; the `global_State` of the main thread is embedded at `L+0x90`
+(`lua_newstate` 0x20d671c allocates 0x5800 bytes). This differs from the
+Leeksov reference ABI in §5 — do not mix them.
+
+### Live verification — 2026-12-31 (iPhone19,3, iOS 27.2.1 24B156)
+
+Patched Roblox 2.751.1608 (`com.roblox.robloxmobile.33X46SHF55`, injected
+`dist/libUnitedOne.dylib`, signed with the free profile) on a physical iPhone
+over USB, in a live experience (place `132335197074703`):
+
+- `POST /load-offsets` with `data/offsets_ios_2_751_1608.json` → `ok`, 26
+  offsets, `module RobloxLib`.
+- `POST /attach` → `ok`, `data_model 0x14f9c82c0` (outer `0x14f9c80d0`).
+- `GET /status` → `place_id 132335197074703`, `game_loaded true`,
+  `script_context 0x14eb510e0`.
+- `GET /diagnostics` → every check passes (`datamodel.name` reads `LuaApp` on
+  the home screen and `Ugc` in-game; 73 TaskScheduler jobs with `Heartbeat` and
+  `WaitingHybridScriptsJob`; `luau.globalstate` at `0x1135040d0`). Only
+  `fflags.registry` fails — `FFlags.Registry` is not in the 26-entry set yet.
+- `POST /opcodes/load` → `ok`, `identity false`; `standard_to_wire[i] =
+  (-29 * i) mod 256`, matching the static table extraction.
+- `POST /execute-bytecode` and `POST /execute` (bytecode body) with chunks
+  compiled by upstream `luau-compile --binary -O2 -g0` (bytecode v14):
+  - `return 1 + 1` → `ok: true`
+  - loop + table chunk → `ok: true`
+  - `print("unitedone live test")` → `ok: true` (globals of the game VM)
+  - `error("unitedone_probe")` → `ok: false, error: "unitedone_probe"`
+    (`luaL_tolstring` error path)
+- Execution currently runs from the console thread (no VM-thread dispatch
+  yet); the VM was not corrupted across repeated runs, but scheduling through
+  the game thread remains the next hardening step.

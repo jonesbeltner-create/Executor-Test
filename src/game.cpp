@@ -391,7 +391,9 @@ SelfTestReport Game::runSelfTest() const {
   if (dm) {
     const Instance root(this, *dm);
     auto name = root.name();
-    add("datamodel.name", name.has_value() && *name == "Game",
+    // The DataModel name is "LuaApp" on the home screen and the experience
+    // name ("Ugc", "Game", ...) in-game, so any readable non-empty name passes.
+    add("datamodel.name", name.has_value() && !name->empty(),
         name ? "name '" + *name + "'" : "name not readable");
     auto place = placeId();
     add("datamodel.placeid", place.has_value(),

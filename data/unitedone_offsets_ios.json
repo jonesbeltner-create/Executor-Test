@@ -36,7 +36,7 @@
     "TaskScheduler.JobName": 24,
     "ScriptContext.GlobalStateXor": {
       "kind": "offset",
-      "value": 664
+      "value": 1000
     },
     "Luau.luau_load": {
       "kind": "rva",
