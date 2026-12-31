@@ -56,6 +56,10 @@ LuauVm LuauVm::fromGame(const Game& game) {
   bind(vm.api_.next, "lua_next");
   bind(vm.api_.getupvalue, "lua_getupvalue");
   bind(vm.api_.setupvalue, "lua_setupvalue");
+  bind(vm.api_.newlclosure, "luaF_newLclosure");
+  bind(vm.api_.findupval, "luaF_findupval");
+  bind(vm.api_.closeupvals, "luaF_close");
+  bind(vm.api_.barrier, "luaC_barrier");
   bind(vm.api_.pushnil, "lua_pushnil");
   bind(vm.api_.pushnumber, "lua_pushnumber");
   bind(vm.api_.pushinteger, "lua_pushinteger");
@@ -98,6 +102,27 @@ LuauVm LuauVm::fromGame(const Game& game) {
   if (auto offset = game.field("Luau.CallbacksPostResume")) {
     vm.postResumeOffset_ = *offset;
   }
+
+  const auto layoutField = [&](uint64_t& target, const char* name) {
+    if (auto value = game.field(std::string("Luau.") + name)) target = *value;
+  };
+  layoutField(vm.layout_.closureProto, "ClosureProto");
+  layoutField(vm.layout_.closureEnv, "ClosureEnv");
+  layoutField(vm.layout_.closureUpvalues, "ClosureUpvalues");
+  layoutField(vm.layout_.closureIsC, "ClosureIsC");
+  layoutField(vm.layout_.closureNupvalues, "ClosureNupvalues");
+  layoutField(vm.layout_.closurePreload, "ClosurePreload");
+  layoutField(vm.layout_.protoConstants, "ProtoConstants");
+  layoutField(vm.layout_.protoConstantCount, "ProtoConstantCount");
+  layoutField(vm.layout_.protoProtos, "ProtoProtos");
+  layoutField(vm.layout_.protoProtoCount, "ProtoProtoCount");
+  layoutField(vm.layout_.protoNups, "ProtoNups");
+  layoutField(vm.layout_.tvalueTag, "TValueTag");
+  layoutField(vm.layout_.tvalueSize, "TValueSize");
+  layoutField(vm.layout_.tstringData, "TStringData");
+  layoutField(vm.layout_.tstringLength, "TStringLength");
+  layoutField(vm.layout_.stateTop, "StateTop");
+  layoutField(vm.layout_.stateBase, "StateBase");
 
   return vm;
 }
@@ -144,6 +169,10 @@ std::vector<std::string> LuauVm::invalidEntryPoints() const {
   check("lua_next", api_.next);
   check("lua_getupvalue", api_.getupvalue);
   check("lua_setupvalue", api_.setupvalue);
+  check("luaF_newLclosure", api_.newlclosure);
+  check("luaF_findupval", api_.findupval);
+  check("luaF_close", api_.closeupvals);
+  check("luaC_barrier", api_.barrier);
   check("lua_pushnil", api_.pushnil);
   check("lua_pushnumber", api_.pushnumber);
   check("lua_pushinteger", api_.pushinteger);

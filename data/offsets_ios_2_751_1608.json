@@ -305,6 +305,90 @@
     "Luau.CallbacksPostResume": {
       "kind": "offset",
       "value": 1664
+    },
+    "Luau.luaF_newLclosure": {
+      "kind": "rva",
+      "value": 34394792
+    },
+    "Luau.luaF_findupval": {
+      "kind": "rva",
+      "value": 34395208
+    },
+    "Luau.luaF_close": {
+      "kind": "rva",
+      "value": 34395436
+    },
+    "Luau.luaC_barrier": {
+      "kind": "rva",
+      "value": 34400428
+    },
+    "Luau.ClosureProto": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.ClosureEnv": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.ClosureUpvalues": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.ClosureIsC": {
+      "kind": "offset",
+      "value": 5
+    },
+    "Luau.ClosureNupvalues": {
+      "kind": "offset",
+      "value": 6
+    },
+    "Luau.ClosurePreload": {
+      "kind": "offset",
+      "value": 4
+    },
+    "Luau.ProtoConstants": {
+      "kind": "offset",
+      "value": 72
+    },
+    "Luau.ProtoConstantCount": {
+      "kind": "offset",
+      "value": 164
+    },
+    "Luau.ProtoProtos": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.ProtoProtoCount": {
+      "kind": "offset",
+      "value": 180
+    },
+    "Luau.ProtoNups": {
+      "kind": "offset",
+      "value": 5
+    },
+    "Luau.TValueTag": {
+      "kind": "offset",
+      "value": 12
+    },
+    "Luau.TValueSize": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.TStringData": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.TStringLength": {
+      "kind": "offset",
+      "value": 20
+    },
+    "Luau.StateTop": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.StateBase": {
+      "kind": "offset",
+      "value": 48
     }
   }
 }

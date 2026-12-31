@@ -77,6 +77,7 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
   if (!environment_) environment_ = std::make_unique<LuauEnvironment>(vm_.api());
   environment_->setOpcodeMap(opcodeMap_);
   environment_->setFilesystem(filesystem_);
+  environment_->setLayout(vm_.layout());
 #if defined(__APPLE__)
   LuauEnvironment::Platform platform;
   platform.readClipboard = []() -> std::string {

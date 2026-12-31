@@ -79,12 +79,19 @@ class LuauEnvironment {
   void setOpcodeMap(std::optional<OpcodeMap> map) { opcodeMap_ = std::move(map); }
   const std::optional<OpcodeMap>& opcodeMap() const { return opcodeMap_; }
 
+  // Object layout used by the debug proto helpers (debug.getconstants/...).
+  // Defaults match the 2.751.1608 build; the runtime overrides them from the
+  // "Luau.<Name>" offset entries.
+  void setLayout(const LuauVm::Layout& layout) { layout_ = layout; }
+  const LuauVm::Layout& layout() const { return layout_; }
+
   // Globals registered by install(), in registration order.
   static const char* const* globalNames();
 
  private:
   LuauVm::Api api_;
   std::optional<OpcodeMap> opcodeMap_;
+  LuauVm::Layout layout_;
   void* installedState_ = nullptr;
   SandboxFilesystem* filesystem_ = nullptr;
   Platform platform_;

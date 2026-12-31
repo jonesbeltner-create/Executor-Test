@@ -24,6 +24,30 @@ class LuauVm {
   using CFunc = int (*)(State*);
   using Continuation = int (*)(State*, int);
 
+  // Offsets of the 0.751 object layouts the debug helpers walk (Closure ->
+  // Proto -> constants/protos, TString, TValue, lua_State stack). Every field
+  // is overridable through the "Luau.<Name>" offset set entries; the defaults
+  // are the 2.751.1608 build (see docs/IOS_REVERSING_NOTES.md).
+  struct Layout {
+    uint64_t closureProto = 0x18;        // Closure.l.p (Proto*)
+    uint64_t closureEnv = 0x10;          // Closure.env (Table*)
+    uint64_t closureUpvalues = 0x20;     // Closure.l.uprefs (TValue[])
+    uint64_t closureIsC = 5;             // Closure.isC
+    uint64_t closureNupvalues = 6;       // Closure.nupvalues
+    uint64_t closurePreload = 4;         // Closure.preload
+    uint64_t protoConstants = 0x48;      // Proto.k (TValue*)
+    uint64_t protoConstantCount = 0xa4;  // Proto.sizek (int)
+    uint64_t protoProtos = 0x18;         // Proto.p (Proto**)
+    uint64_t protoProtoCount = 0xb4;     // Proto.sizep (int)
+    uint64_t protoNups = 5;              // Proto.nups
+    uint64_t tvalueTag = 0xc;            // TValue.tt (int)
+    uint64_t tvalueSize = 16;            // sizeof(TValue)
+    uint64_t tstringData = 0x18;         // TString.data
+    uint64_t tstringLength = 0x14;       // TString.len (int)
+    uint64_t stateTop = 0x18;            // lua_State.top (StkId)
+    uint64_t stateBase = 0x30;           // lua_State.base (StkId)
+  };
+
   struct Api {
     State* (*newthread)(State*) = nullptr;
     int (*load)(State*, const char*, const char*, size_t, int) = nullptr;
@@ -57,6 +81,11 @@ class LuauVm {
     int (*next)(State*, int) = nullptr;               // lua_next
     const char* (*getupvalue)(State*, int, int) = nullptr;  // lua_getupvalue
     const char* (*setupvalue)(State*, int, int) = nullptr;  // lua_setupvalue
+    // Internal GC/closure helpers used by debug.getproto(s).
+    void* (*newlclosure)(State*, int, void*, void*) = nullptr;  // luaF_newLclosure
+    void* (*findupval)(State*, void*) = nullptr;                // luaF_findupval
+    void (*closeupvals)(State*, void*) = nullptr;               // luaF_close
+    void (*barrier)(State*, void*, void*) = nullptr;            // luaC_barrier
     void (*pushnil)(State*) = nullptr;
     void (*pushnumber)(State*, double) = nullptr;
     void (*pushinteger)(State*, int) = nullptr;
@@ -101,6 +130,7 @@ class LuauVm {
 
   bool valid() const { return game_ != nullptr; }
   const Api& api() const { return api_; }
+  const Layout& layout() const { return layout_; }
   const std::vector<std::string>& missing() const { return missing_; }
   bool isInProcess() const;
 
@@ -126,6 +156,7 @@ class LuauVm {
  private:
   const Game* game_ = nullptr;
   Api api_{};
+  Layout layout_{};
   std::vector<std::string> missing_;
   uint64_t postResumeOffset_ = 0;
 };

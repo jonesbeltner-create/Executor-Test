@@ -25,6 +25,14 @@ constexpr int kTypeString = 5;
 constexpr int kTypeTable = 6;
 constexpr int kTypeFunction = 7;
 
+// TValue tags (same numbering as lua_type for the values constants can hold).
+constexpr uint32_t kTagNil = 0;
+constexpr uint32_t kTagBoolean = 1;
+constexpr uint32_t kTagNumber = 3;
+constexpr uint32_t kTagString = 5;
+constexpr uint32_t kTagFunction = 7;
+constexpr uint32_t kTagUpvalue = 0xf;
+
 // Key holding the executor environment table (getgenv) in the game globals.
 constexpr const char* kGenvKey = "__unitedone_genv";
 
@@ -540,6 +548,244 @@ int u1GetUpvalues(State* L) {
   return 1;
 }
 
+template <typename T>
+T readField(const void* base, uint64_t offset) {
+  T value{};
+  if (base) std::memcpy(&value, static_cast<const char*>(base) + offset, sizeof(T));
+  return value;
+}
+
+template <typename T>
+void writeField(void* base, uint64_t offset, const T& value) {
+  if (base) std::memcpy(static_cast<char*>(base) + offset, &value, sizeof(T));
+}
+
+const LuauVm::Layout& layout() {
+  static const LuauVm::Layout fallback{};
+  return g_env ? g_env->layout() : fallback;
+}
+
+// Resolves the Proto* backing the Luau closure at stack index `index`.
+// Raises for non-functions and C closures (which have no prototype).
+void* protoOfFunction(State* L, int index, const char* name, void** closureOut) {
+  const LuauVm::Layout& l = layout();
+  if (g_api->type(L, index) != kTypeFunction) {
+    raise(L, std::string(name) + ": expected function");
+    return nullptr;
+  }
+  void* closure = const_cast<void*>(g_api->topointer(L, index));
+  if (!closure) {
+    raise(L, std::string(name) + ": function has no closure object");
+    return nullptr;
+  }
+  if (readField<uint8_t>(closure, l.closureIsC) != 0) {
+    raise(L, std::string(name) + ": C closures are not supported");
+    return nullptr;
+  }
+  void* proto = readField<void*>(closure, l.closureProto);
+  if (!proto) {
+    raise(L, std::string(name) + ": function has no prototype");
+    return nullptr;
+  }
+  if (closureOut) *closureOut = closure;
+  return proto;
+}
+
+// Copies the 16-byte TValue at `slot` onto the top of L's stack (used for
+// constants that have no push API equivalent: resolved imports/functions,
+// tables, vectors).
+void pushRawTValue(State* L, const void* slot) {
+  const LuauVm::Layout& l = layout();
+  g_api->checkstack(L, 1);
+  char* top = readField<char*>(L, l.stateTop);
+  std::memcpy(top, slot, l.tvalueSize);
+  writeField<char*>(L, l.stateTop, top + l.tvalueSize);
+}
+
+// Pushes the constant stored in the 16-byte TValue at `slot`.
+void pushConstant(State* L, const void* slot) {
+  const LuauVm::Layout& l = layout();
+  const uint32_t tag = readField<uint32_t>(slot, l.tvalueTag);
+  switch (tag) {
+    case kTagNil:
+      g_api->pushnil(L);
+      break;
+    case kTagBoolean:
+      g_api->pushboolean(L, readField<uint32_t>(slot, 0) != 0 ? 1 : 0);
+      break;
+    case kTagNumber:
+      g_api->pushnumber(L, readField<double>(slot, 0));
+      break;
+    case kTagString: {
+      const void* text = readField<const void*>(slot, 0);
+      if (!text) {
+        g_api->pushnil(L);
+        break;
+      }
+      const char* data = static_cast<const char*>(text) + l.tstringData;
+      const uint32_t length = readField<uint32_t>(text, l.tstringLength);
+      g_api->pushlstring(L, data, length);
+      break;
+    }
+    default:
+      // Functions (e.g. GETIMPORT constants resolved at load time), tables
+      // and vectors are pushed as their raw TValue.
+      pushRawTValue(L, slot);
+      break;
+  }
+}
+
+// Creates a fresh Lua closure for `proto` with the env of `parentClosure` and
+// pushes it onto `L`'s stack. Upvalues are initialized to closed nil upvalues
+// so the closure is safe to call (the real captured values of active closures
+// are not reproduced).
+bool pushProtoClosure(State* L, void* parentClosure, void* proto) {
+  const LuauVm::Layout& l = layout();
+  if (!proto || !g_api->newlclosure) return false;
+  const int nups = readField<uint8_t>(proto, l.protoNups);
+  void* env = readField<void*>(parentClosure, l.closureEnv);
+  g_api->checkstack(L, 2);
+  void* closure = g_api->newlclosure(L, nups, env, proto);
+  if (!closure) return false;
+  char* top = readField<char*>(L, l.stateTop);
+  writeField<void*>(top, 0, closure);
+  writeField<uint32_t>(top, l.tvalueTag, kTagFunction);
+  top += l.tvalueSize;
+  writeField<char*>(L, l.stateTop, top);
+  if (nups <= 0) return true;
+  // Temporary nil stack slot that the closed upvalues capture.
+  writeField<uint32_t>(top, l.tvalueTag, kTagNil);
+  char* slot = top;
+  top += l.tvalueSize;
+  writeField<char*>(L, l.stateTop, top);
+  for (int i = 0; i < nups; ++i) {
+    void* upvalue = g_api->findupval(L, slot);
+    g_api->closeupvals(L, slot);
+    if (!upvalue) break;
+    char* ref = static_cast<char*>(closure) + l.closureUpvalues +
+                static_cast<uint64_t>(i) * l.tvalueSize;
+    writeField<void*>(ref, 0, upvalue);
+    writeField<uint32_t>(ref, l.tvalueTag, kTagUpvalue);
+  }
+  writeField<char*>(L, l.stateTop, slot);
+  return true;
+}
+
+int u1GetConstants(State* L) {
+  g_api->checktype(L, 1, kTypeFunction);
+  void* proto = protoOfFunction(L, 1, "debug.getconstants", nullptr);
+  if (!proto) return 0;
+  const LuauVm::Layout& l = layout();
+  int count = readField<int32_t>(proto, l.protoConstantCount);
+  const void* constants = readField<const void*>(proto, l.protoConstants);
+  if (count < 0 || !constants) count = 0;
+  g_api->createtable(L, count, 0);
+  for (int i = 0; i < count; ++i) {
+    const void* slot = static_cast<const char*>(constants) +
+                       static_cast<uint64_t>(i) * l.tvalueSize;
+    pushConstant(L, slot);
+    g_api->rawseti(L, -2, i + 1);
+  }
+  return 1;
+}
+
+int u1GetConstant(State* L) {
+  g_api->checktype(L, 1, kTypeFunction);
+  const int index = g_api->checkinteger(L, 2);
+  void* proto = protoOfFunction(L, 1, "debug.getconstant", nullptr);
+  if (!proto) return 0;
+  const LuauVm::Layout& l = layout();
+  const int count = readField<int32_t>(proto, l.protoConstantCount);
+  const void* constants = readField<const void*>(proto, l.protoConstants);
+  if (index < 1 || index > count || !constants) {
+    g_api->pushnil(L);
+    return 1;
+  }
+  const void* slot = static_cast<const char*>(constants) +
+                     static_cast<uint64_t>(index - 1) * l.tvalueSize;
+  pushConstant(L, slot);
+  return 1;
+}
+
+int u1SetConstant(State* L) {
+  g_api->checktype(L, 1, kTypeFunction);
+  const int index = g_api->checkinteger(L, 2);
+  g_api->checkany(L, 3);
+  void* proto = protoOfFunction(L, 1, "debug.setconstant", nullptr);
+  if (!proto) return 0;
+  const LuauVm::Layout& l = layout();
+  const int count = readField<int32_t>(proto, l.protoConstantCount);
+  void* constants = readField<void*>(proto, l.protoConstants);
+  if (index < 1 || index > count || !constants) {
+    return raise(L, "debug.setconstant: constant index out of range");
+  }
+  void* slot = static_cast<char*>(constants) +
+               static_cast<uint64_t>(index - 1) * l.tvalueSize;
+  const char* base = readField<const char*>(L, l.stateBase);
+  if (!base) return raise(L, "debug.setconstant: stack base unavailable");
+  // Argument 3's raw TValue (base is the frame's first argument slot).
+  const void* value = base + 2 * l.tvalueSize;
+  std::memcpy(slot, value, l.tvalueSize);
+  const uint32_t tag = readField<uint32_t>(slot, l.tvalueTag);
+  if (tag >= kTagString) {
+    void* object = readField<void*>(slot, 0);
+    if (object && g_api->barrier) g_api->barrier(L, proto, object);
+  }
+  return 0;
+}
+
+int u1GetProtos(State* L) {
+  g_api->checktype(L, 1, kTypeFunction);
+  void* closure = nullptr;
+  void* proto = protoOfFunction(L, 1, "debug.getprotos", &closure);
+  if (!proto) return 0;
+  const LuauVm::Layout& l = layout();
+  int count = readField<int32_t>(proto, l.protoProtoCount);
+  const void* protos = readField<const void*>(proto, l.protoProtos);
+  if (count < 0 || !protos) count = 0;
+  g_api->createtable(L, count, 0);
+  for (int i = 0; i < count; ++i) {
+    void* child = readField<void*>(static_cast<const char*>(protos) +
+                                       static_cast<uint64_t>(i) * sizeof(void*),
+                                   0);
+    if (!pushProtoClosure(L, closure, child)) g_api->pushnil(L);
+    g_api->rawseti(L, -2, i + 1);
+  }
+  return 1;
+}
+
+int u1GetProto(State* L) {
+  g_api->checktype(L, 1, kTypeFunction);
+  const int index = g_api->checkinteger(L, 2);
+  bool activated = false;
+  if (g_api->type(L, 3) != kTypeNil) {
+    g_api->checktype(L, 3, kTypeBoolean);
+    activated = g_api->toboolean(L, 3) != 0;
+  }
+  void* closure = nullptr;
+  void* proto = protoOfFunction(L, 1, "debug.getproto", &closure);
+  if (!proto) return 0;
+  const LuauVm::Layout& l = layout();
+  const int count = readField<int32_t>(proto, l.protoProtoCount);
+  const void* protos = readField<const void*>(proto, l.protoProtos);
+  if (index < 1 || index > count || !protos) {
+    return raise(L, "debug.getproto: proto index out of range");
+  }
+  void* child = readField<void*>(static_cast<const char*>(protos) +
+                                     static_cast<uint64_t>(index - 1) * sizeof(void*),
+                                 0);
+  if (!activated) {
+    if (!pushProtoClosure(L, closure, child)) {
+      g_api->pushnil(L);
+    }
+    return 1;
+  }
+  g_api->createtable(L, 1, 0);
+  if (!pushProtoClosure(L, closure, child)) g_api->pushnil(L);
+  g_api->rawseti(L, -2, 1);
+  return 1;
+}
+
 int u1Request(State* L) {
   g_api->checktype(L, 1, kTypeTable);
   if (!g_env || !g_env->platform().httpRequest) {
@@ -681,6 +927,13 @@ bool hasUpvalueApi(const LuauVm::Api& api) {
          api.insert;
 }
 
+bool hasProtoApi(const LuauVm::Api& api) {
+  return api.topointer && api.type && api.checktype && api.checkinteger && api.checkany &&
+         api.createtable && api.rawseti && api.pushnil && api.pushboolean && api.pushnumber &&
+         api.pushlstring && api.checkstack && api.newlclosure && api.findupval &&
+         api.closeupvals && api.barrier && api.toboolean && api.error;
+}
+
 bool hasRequestApi(const LuauVm::Api& api) {
   return api.checktype && api.getfield && api.type && api.tostring && api.next && api.pushnil &&
          api.settop && api.pushboolean && api.pushinteger && api.pushlstring && api.createtable &&
@@ -763,6 +1016,23 @@ bool installLibraryWrappers(const LuauVm::Api& api, State* L) {
         {"getupvalues", u1GetUpvalues},
     };
     for (const auto& entry : debugFunctions) {
+      api.pushcclosurek(L, entry.function, entry.name, 0, nullptr);
+      if (api.topointer && g_env) g_env->registerClosure(api.topointer(L, -1));
+      api.setfield(L, -2, entry.name);
+    }
+  }
+  if (hasProtoApi(api)) {
+    const struct {
+      const char* name;
+      LuauVm::CFunc function;
+    } debugProtoFunctions[] = {
+        {"getconstants", u1GetConstants},
+        {"getconstant", u1GetConstant},
+        {"setconstant", u1SetConstant},
+        {"getprotos", u1GetProtos},
+        {"getproto", u1GetProto},
+    };
+    for (const auto& entry : debugProtoFunctions) {
       api.pushcclosurek(L, entry.function, entry.name, 0, nullptr);
       if (api.topointer && g_env) g_env->registerClosure(api.topointer(L, -1));
       api.setfield(L, -2, entry.name);
