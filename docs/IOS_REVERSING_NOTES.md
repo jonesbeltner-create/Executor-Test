@@ -207,6 +207,8 @@ Additional Luau C API entries verified by disassembly against upstream `release/
 | `Luau.lua_callyieldable` | `rva 0x20bf9ac` | Calls `lua_call`, checks `L->status == 1` (yield) or `6` → returns `-1` (`C_CALL_YIELD`), otherwise tail-calls `cl->c.cont` at `Closure+0x20`. |
 | `Luau.lua_clonefunction` | `rva 0x20c11f8` | Lua closures only: calls `luaF_newLclosure` 0x20cd2a8, copies `nupvalues` (`Closure+6`), `l.uprefs` (`+0x20`), `l.p` (`+0x18`); `L->gt` at `L+0x70`. |
 | `Luau.lua_next` | `rva 0x20c0170` | Calls `luaH_next` 0x20da814 (table traversal; not yet used by a closure). |
+| `Luau.lua_getupvalue` | `rva 0x20c0784` | `luaC_threadbarrier` + `ensure_stack(L, 1)` + `index2addr(funcindex)` + inlined `aux_upvalue` (0x20c088c): checks tag 7, `isC` at `Closure+5`; C closures use `nupvalues` at `Closure+6` and `c.upvals` at `Closure+0x30`; Lua closures use `l.p` at `Closure+0x18`, `Proto.nups` at `Proto+5`, `l.uprefs` at `Closure+0x20` (tag 0xf = upval → `upvalue->v` at `+8`), name table `Proto.upvalues` at `Proto+0x88` with `Proto.sizeupvalues` at `Proto+0xb8`, `TString.data` at `+0x18`. Pushes the value and returns the name (empty when the proto has no debug names). |
+| `Luau.lua_setupvalue` | `rva 0x20c0930` | Same `aux_upvalue` helper; pops the top value, writes it into the upvalue slot, runs `luaC_barrier` (0x20ce8ac) when the new value is collectable, returns the name. |
 
 #### Opcode mapping verified against the binary
 
@@ -452,6 +454,24 @@ Live verification on the installed build (pid 997, iPhone19,3, iOS 27.2.1 24B156
 - Note: `/execute` reports HTTP 200 `{"ok":true,"message":"script yielded"}` when a top-level script yields; the script continues on the game scheduler after the yield.
 
 Host suite: 1081 checks, 0 failures.
+
+### Environment expansion 3 — upvalues, debug helpers, identifyexecutor (verified live 2026-12-31)
+
+The offset set now carries 84 entries (`Luau.lua_getupvalue`, `Luau.lua_setupvalue` added). `LuauEnvironment` installs 40 globals:
+
+- **`identifyexecutor` / `getexecutorname`**: return `"UnitedOne", "1.0"` and `"UnitedOne"`.
+- **`getupvalue` / `setupvalue` / `getupvalues`**: `getupvalue(f, n)` returns `name, value` (single `nil` when `lua_getupvalue` returns `NULL`), `setupvalue(f, n, v)` pushes a copy of `v` and calls `lua_setupvalue`, returning the name or `nil`, and `getupvalues(f)` fills a 1-based array until `lua_getupvalue` returns `NULL`. Gated on `hasUpvalueApi`.
+- **`debug` table**: `installLibraryWrappers` wraps the game's `debug` table with `__index` fall-through, copies `info` to `getinfo` and installs `debug.getupvalue`/`debug.setupvalue`/`debug.getupvalues` (the same closures, registered as executor closures). Roblox's debug table only has `info`, `traceback`, `profilebegin`, `profileend` and the memory-category setters.
+- **Compile debug info**: `/execute` (`InProcessVmBackend::load`), `loadstring` and `loadfile` now call `compileLuauSource(source, 1, 2)` — baseline optimization plus full debug info (line numbers, function names, upvalue names). Previously `/execute` used the default `(2, 0)` (no debug info) and `loadstring`/`loadfile` used `(1, 1)` (lines only). Note Luau inlines immutable captured locals at every optimization level (checked with `luau-compile --text -O1/-O2 -g2`), so `local x = 5; local function f() return x end` has no upvalues — only mutated captures produce them, as in Roblox.
+
+Live verification on the installed build (pid 1011, iPhone19,3, iOS 27.2.1 24B156, place `123974602339071`): 25/25 previous live checks + 35/35 v2 checks + 15/15 v3 checks + 30/30 stress in 1.19 s (39.6 ms/req), no new crash reports, workspace clean:
+
+- `identifyexecutor()` → `UnitedOne,1.0`; `getexecutorname()` → `UnitedOne`.
+- `getupvalue(bump, 1)` → `counter,5`, `getupvalue(bump, 2)` → `nil`; `setupvalue(bump, 1, 40)` → `counter`, `bump(1)` → 41, `setupvalue(bump, 9, 1)` → one `nil`; `getupvalues(f)` → `2,10,20`; `getupvalues(loadstring("return 1"))` → `table,0`; `getupvalue(newcclosure(function() end), 1)` → `,function,false` (empty name, Lua value); `pcall(getupvalue, 5, 1)` → false with `function` in the error.
+- Shared upvalue cells: `setupvalue(a, 1, 99)` → `b()` returns 99, `getupvalue(b, 1)` name `x`; nested closure `v,3,11`; `loadstring` chunk inner function `y,3,4`; `loadfile` chunk inner function `state,5,6`.
+- `debug` table: `debug.getinfo == debug.info`, `debug.getupvalue`/`setupvalue`/`getupvalues` → `x,1,x,7,1,7`, `debug.info(f, "a")/"s"/"n"/"l"` → `2,string,f,3`, `debug == getrenv().debug` is false while `debug.traceback`/`debug.profilebegin` still resolve; error messages now carry line numbers (`unitedone:8: ...`).
+
+Host suite: 1127 checks, 0 failures.
 
 ### lua_State layout in 2.751.1608
 

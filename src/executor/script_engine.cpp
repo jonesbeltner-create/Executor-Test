@@ -100,7 +100,9 @@ int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::stri
   if (!looksLikeLuauBytecode(source)) {
     // The client ships no Luau compiler, so source text is compiled here with
     // the vendored release/751 compiler and then encoded for the build.
-    LuauCompileResult result = compileLuauSource(source);
+    // Baseline optimization with full debug info (line numbers and names) so
+    // debug.info / getupvalue behave like Roblox-compiled scripts.
+    LuauCompileResult result = compileLuauSource(source, 1, 2);
     if (!result.ok) {
       if (vm_.api().pushstring) {
         vm_.api().pushstring(static_cast<LuauVm::State*>(thread), result.error.c_str());

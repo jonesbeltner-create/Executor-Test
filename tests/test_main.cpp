@@ -1537,6 +1537,7 @@ struct FakeLuauVm {
   std::vector<std::pair<int, std::string>> fieldSets;
   std::string checkString = "abc";
   std::vector<std::string> argStrings;
+  std::vector<std::string> upvalueNames;
   int checkInts[2] = {3, 4};
   const char* typeName = "number";
   int loadStatus = 0;
@@ -1641,7 +1642,7 @@ int fakeType(LuauVm::State*, int index) {
     // Negative indices only appear in the environment's library wrappers: the
     // fetched library table is a table, its members are functions.
     const std::string& key = g_fakeLuau.lastGetFieldKey;
-    if (key == "coroutine" || key == "task") return 6;
+    if (key == "coroutine" || key == "task" || key == "debug") return 6;
     return 7;
   }
   if (index >= 1 && static_cast<size_t>(index - 1) < g_fakeLuau.argTypes.size()) {
@@ -1766,6 +1767,18 @@ void fakeCloneFunction(LuauVm::State*, int index) {
   g_fakeLuau.ops.push_back("clonefunction:" + std::to_string(index));
   g_fakeLuau.lastPushedPointer = &g_fakeClonedClosureObject;
 }
+const char* fakeGetUpvalue(LuauVm::State*, int index, int n) {
+  g_fakeLuau.ops.push_back("getupvalue:" + std::to_string(index) + ":" + std::to_string(n));
+  if (n < 1 || static_cast<size_t>(n - 1) >= g_fakeLuau.upvalueNames.size()) return nullptr;
+  const std::string& name = g_fakeLuau.upvalueNames[static_cast<size_t>(n - 1)];
+  g_fakeLuau.stack.push_back({0, name, -1});
+  return name.c_str();
+}
+const char* fakeSetupValue(LuauVm::State*, int index, int n) {
+  g_fakeLuau.ops.push_back("setupvalue:" + std::to_string(index) + ":" + std::to_string(n));
+  if (n < 1 || static_cast<size_t>(n - 1) >= g_fakeLuau.upvalueNames.size()) return nullptr;
+  return g_fakeLuau.upvalueNames[static_cast<size_t>(n - 1)].c_str();
+}
 int fakeError(LuauVm::State*) {
   ++g_fakeLuau.errorCount;
   g_fakeLuau.ops.push_back("error");
@@ -1815,6 +1828,8 @@ void testLuauEnvironment() {
   api.insert = fakeInsert;
   api.callyieldable = fakeCallyieldable;
   api.clonefunction = fakeCloneFunction;
+  api.getupvalue = fakeGetUpvalue;
+  api.setupvalue = fakeSetupValue;
 
   int fakeState = 0;
   executor::LuauEnvironment env(api);
@@ -1828,7 +1843,7 @@ void testLuauEnvironment() {
   const char* const* names = executor::LuauEnvironment::globalNames();
   size_t nameCount = 0;
   while (names[nameCount]) ++nameCount;
-  CHECK_EQ(nameCount, size_t(35));
+  CHECK_EQ(nameCount, size_t(40));
   CHECK_EQ(g_fakeLuau.globals.size(), nameCount);
   for (size_t i = 0; i < g_fakeLuau.globals.size() && i < nameCount; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
@@ -1844,7 +1859,7 @@ void testLuauEnvironment() {
   for (size_t i = 0; i < nameCount; ++i) {
     CHECK(registeredIndex(names[i]) != static_cast<size_t>(-1));
   }
-  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 5);
+  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 8);
   CHECK_EQ(g_fakeLuau.registered.size(), g_fakeLuau.functions.size());
   CHECK_EQ(g_fakeLuau.closurePointers.size(), g_fakeLuau.functions.size());
   // getgenv table: __index wired to the game globals, anchored in the globals;
@@ -1853,6 +1868,9 @@ void testLuauEnvironment() {
   bool sawGenvAnchor = false;
   bool sawCoroutineTable = false;
   bool sawTaskTable = false;
+  bool sawDebugTable = false;
+  bool sawGetinfoAlias = false;
+  int debugUpvalueFields = 0;
   int indexMetatableCount = 0;
   for (const auto& field : g_fakeLuau.fieldSets) {
     if (field.first == -2 && field.second == "__index") {
@@ -1862,15 +1880,24 @@ void testLuauEnvironment() {
     if (field.first == -10002 && field.second == "__unitedone_genv") sawGenvAnchor = true;
     if (field.first == -3 && field.second == "coroutine") sawCoroutineTable = true;
     if (field.first == -3 && field.second == "task") sawTaskTable = true;
+    if (field.first == -3 && field.second == "debug") sawDebugTable = true;
+    if (field.first == -2 && field.second == "getinfo") sawGetinfoAlias = true;
+    if (field.first == -2 && (field.second == "getupvalue" || field.second == "setupvalue" ||
+                              field.second == "getupvalues")) {
+      ++debugUpvalueFields;
+    }
   }
   CHECK(sawIndexMetatable);
   CHECK(sawGenvAnchor);
   CHECK(sawCoroutineTable);
   CHECK(sawTaskTable);
-  // genv plus the wrapped coroutine and task tables fall through to the
+  CHECK(sawDebugTable);
+  CHECK(sawGetinfoAlias);
+  CHECK_EQ(debugUpvalueFields, 3);
+  // genv plus the wrapped coroutine, task and debug tables fall through to the
   // originals through an __index metatable.
-  CHECK_EQ(indexMetatableCount, 3);
-  CHECK_EQ(g_fakeLuau.setMetatableCalls, 3);
+  CHECK_EQ(indexMetatableCount, 4);
+  CHECK_EQ(g_fakeLuau.setMetatableCalls, 4);
   CHECK_EQ(g_fakeLuau.setTopValue, 0);
 
   auto fnIndex = [&](const char* name) -> size_t { return registeredIndex(name); };
@@ -2379,6 +2406,56 @@ void testLuauEnvironment() {
   CHECK_EQ(fn("isgameactive")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.booleans.back(), 0);
   env.setPlatform(executor::LuauEnvironment::Platform{});
+
+  // identifyexecutor / getexecutorname.
+  g_fakeLuau.strings.clear();
+  CHECK_EQ(fn("identifyexecutor")(&fakeState), 2);
+  CHECK_EQ(g_fakeLuau.strings.size(), size_t(2));
+  CHECK_EQ(g_fakeLuau.strings[0], std::string("UnitedOne"));
+  CHECK_EQ(g_fakeLuau.strings[1], std::string("1.0"));
+  g_fakeLuau.strings.clear();
+  CHECK_EQ(fn("getexecutorname")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.strings.size(), size_t(1));
+  CHECK_EQ(g_fakeLuau.strings[0], std::string("UnitedOne"));
+
+  // getupvalue / setupvalue / getupvalues through lua_getupvalue / lua_setupvalue.
+  g_fakeLuau.upvalueNames = {"first", "second"};
+  g_fakeLuau.checkInts[1] = 1;
+  g_fakeLuau.strings.clear();
+  g_fakeLuau.ops.clear();
+  CHECK_EQ(fn("getupvalue")(&fakeState), 2);
+  CHECK_EQ(g_fakeLuau.ops.size(), size_t(2));
+  CHECK_EQ(g_fakeLuau.ops[0], std::string("getupvalue:1:1"));
+  CHECK_EQ(g_fakeLuau.ops[1], std::string("insert:-2"));
+  CHECK_EQ(g_fakeLuau.strings.back(), std::string("first"));
+  g_fakeLuau.checkInts[1] = 9;
+  g_fakeLuau.pushNilCount = 0;
+  CHECK_EQ(fn("getupvalue")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.pushNilCount, 1);
+  g_fakeLuau.checkInts[1] = 2;
+  g_fakeLuau.values.clear();
+  g_fakeLuau.strings.clear();
+  g_fakeLuau.ops.clear();
+  CHECK_EQ(fn("setupvalue")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.values.back(), 3);
+  CHECK_EQ(g_fakeLuau.ops[0], std::string("pushvalue:3"));
+  CHECK_EQ(g_fakeLuau.ops[1], std::string("setupvalue:1:2"));
+  CHECK_EQ(g_fakeLuau.strings.back(), std::string("second"));
+  g_fakeLuau.checkInts[1] = 9;
+  g_fakeLuau.pushNilCount = 0;
+  CHECK_EQ(fn("setupvalue")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.pushNilCount, 1);
+  g_fakeLuau.stack.clear();
+  g_fakeLuau.tables.clear();
+  CHECK_EQ(fn("getupvalues")(&fakeState), 1);
+  CHECK_EQ(g_fakeLuau.tables.size(), size_t(1));
+  if (!g_fakeLuau.tables.empty()) {
+    CHECK_EQ(g_fakeLuau.tables[0].size(), size_t(2));
+    CHECK_EQ(g_fakeLuau.tables[0][0], std::string("first"));
+    CHECK_EQ(g_fakeLuau.tables[0][1], std::string("second"));
+  }
+  g_fakeLuau.upvalueNames.clear();
+  g_fakeLuau.checkInts[1] = 4;
 
   // coroutine.create/wrap and task.spawn/defer/delay wrappers.
   const size_t createIndex = registeredIndex("create");

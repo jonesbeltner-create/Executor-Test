@@ -93,9 +93,9 @@ int u1LoadString(State* L) {
   const char* name = g_api->optlstring(L, 2, "=loadstring", &nameLength);
   std::string chunkName(name ? name : "=loadstring", nameLength);
 
-  // Roblox's loadstring defaults: baseline optimization with line info so
-  // runtime errors report line numbers.
-  LuauCompileResult compiled = compileLuauSource(source, 1, 1);
+  // Baseline optimization with full debug info (line numbers and names) so
+  // debug.info / getupvalue behave like Roblox-compiled scripts.
+  LuauCompileResult compiled = compileLuauSource(source, 1, 2);
   if (!compiled.ok) {
     g_api->pushnil(L);
     g_api->pushlstring(L, compiled.error.data(), compiled.error.size());
@@ -403,7 +403,7 @@ int loadFileChunk(State* L, const std::string& path, std::string* errorOut) {
     *errorOut = "loadfile: " + file.error().message;
     return 1;
   }
-  LuauCompileResult compiled = compileLuauSource(file.value(), 1, 1);
+  LuauCompileResult compiled = compileLuauSource(file.value(), 1, 2);
   if (!compiled.ok) {
     *errorOut = compiled.error;
     return 1;
@@ -483,6 +483,55 @@ int u1IsActive(State* L) {
   return 1;
 }
 
+int u1IdentifyExecutor(State* L) {
+  g_api->pushstring(L, "UnitedOne");
+  g_api->pushstring(L, "1.0");
+  return 2;
+}
+
+int u1GetExecutorName(State* L) {
+  g_api->pushstring(L, "UnitedOne");
+  return 1;
+}
+
+int u1GetUpvalue(State* L) {
+  g_api->checktype(L, 1, kTypeFunction);
+  const int index = g_api->checkinteger(L, 2);
+  const char* name = g_api->getupvalue(L, 1, index);
+  if (!name) {
+    g_api->pushnil(L);
+    return 1;
+  }
+  g_api->pushstring(L, name);
+  g_api->insert(L, -2);
+  return 2;
+}
+
+int u1SetUpvalue(State* L) {
+  g_api->checktype(L, 1, kTypeFunction);
+  const int index = g_api->checkinteger(L, 2);
+  g_api->checkany(L, 3);
+  g_api->pushvalue(L, 3);
+  const char* name = g_api->setupvalue(L, 1, index);
+  if (!name) {
+    g_api->pushnil(L);
+    return 1;
+  }
+  g_api->pushstring(L, name);
+  return 1;
+}
+
+int u1GetUpvalues(State* L) {
+  g_api->checktype(L, 1, kTypeFunction);
+  g_api->createtable(L, 0, 0);
+  for (int i = 1;; ++i) {
+    const char* name = g_api->getupvalue(L, 1, i);
+    if (!name) break;
+    g_api->rawseti(L, -2, i);
+  }
+  return 1;
+}
+
 struct GlobalBinding {
   const char* name;
   LuauVm::CFunc function;
@@ -546,6 +595,12 @@ bool hasClipboardApi(const LuauVm::Api& api) {
   return api.checklstring && api.pushlstring && api.pushboolean && api.error;
 }
 
+bool hasUpvalueApi(const LuauVm::Api& api) {
+  return api.getupvalue && api.setupvalue && api.checktype && api.checkinteger && api.checkany &&
+         api.pushvalue && api.pushstring && api.pushnil && api.createtable && api.rawseti &&
+         api.insert;
+}
+
 // Wraps coroutine.create/wrap and task.spawn/defer/delay in the executor
 // environment so the functions they run are registered as executor threads
 // (checkcaller) and yield through the wrapper cleanly.
@@ -594,6 +649,41 @@ bool installLibraryWrappers(const LuauVm::Api& api, State* L) {
     api.setfield(L, -3, tableName);  // env[tableName] = wrapped
     api.remove(L, -1);               // pop real table
   }
+  // debug: fall through to the real debug table and add the upvalue helpers
+  // (Roblox's debug library only ships info/traceback/profile*).
+  api.getfield(L, kGlobalsIndex, "debug");  // [env, real]
+  if (api.type(L, -1) != kTypeTable) {
+    api.remove(L, -1);
+    return true;
+  }
+  api.createtable(L, 0, 6);       // [env, real, wrapped]
+  api.createtable(L, 0, 1);       // [env, real, wrapped, mt]
+  api.pushvalue(L, -3);           // [env, real, wrapped, mt, real]
+  api.setfield(L, -2, "__index"); // [env, real, wrapped, mt]
+  api.setmetatable(L, -2);        // [env, real, wrapped]
+  api.getfield(L, -2, "info");    // [env, real, wrapped, info?]
+  if (api.type(L, -1) == kTypeFunction) {
+    api.setfield(L, -2, "getinfo");
+  } else {
+    api.remove(L, -1);
+  }
+  if (hasUpvalueApi(api)) {
+    const struct {
+      const char* name;
+      LuauVm::CFunc function;
+    } debugFunctions[] = {
+        {"getupvalue", u1GetUpvalue},
+        {"setupvalue", u1SetUpvalue},
+        {"getupvalues", u1GetUpvalues},
+    };
+    for (const auto& entry : debugFunctions) {
+      api.pushcclosurek(L, entry.function, entry.name, 0, nullptr);
+      if (api.topointer && g_env) g_env->registerClosure(api.topointer(L, -1));
+      api.setfield(L, -2, entry.name);
+    }
+  }
+  api.setfield(L, -3, "debug");  // env.debug = wrapped
+  api.remove(L, -1);             // pop real table
   return true;
 }
 
@@ -635,7 +725,9 @@ const char* const* LuauEnvironment::globalNames() {
       "listfiles",         "isfile",            "isfolder",        "delfile",
       "delfolder",         "makefolder",        "loadfile",        "dofile",
       "newcclosure",       "clonefunction",     "setclipboard",    "getclipboard",
-      "toclipboard",       "isrbxactive",       "isgameactive",    nullptr,
+      "toclipboard",       "isrbxactive",       "isgameactive",    "identifyexecutor",
+      "getexecutorname",   "getupvalue",        "setupvalue",      "getupvalues",
+      nullptr,
   };
   return names;
 }
@@ -702,6 +794,13 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1SetClipboard, "toclipboard");
     registerGlobal(L, u1IsActive, "isrbxactive");
     registerGlobal(L, u1IsActive, "isgameactive");
+  }
+  registerGlobal(L, u1IdentifyExecutor, "identifyexecutor");
+  registerGlobal(L, u1GetExecutorName, "getexecutorname");
+  if (hasUpvalueApi(api_)) {
+    registerGlobal(L, u1GetUpvalue, "getupvalue");
+    registerGlobal(L, u1SetUpvalue, "setupvalue");
+    registerGlobal(L, u1GetUpvalues, "getupvalues");
   }
   installedState_ = globalState;
   return true;

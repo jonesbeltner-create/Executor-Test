@@ -54,6 +54,8 @@ LuauVm LuauVm::fromGame(const Game& game) {
   bind(vm.api_.callyieldable, "lua_callyieldable");
   bind(vm.api_.clonefunction, "lua_clonefunction");
   bind(vm.api_.next, "lua_next");
+  bind(vm.api_.getupvalue, "lua_getupvalue");
+  bind(vm.api_.setupvalue, "lua_setupvalue");
   bind(vm.api_.pushnil, "lua_pushnil");
   bind(vm.api_.pushnumber, "lua_pushnumber");
   bind(vm.api_.pushinteger, "lua_pushinteger");
@@ -140,6 +142,8 @@ std::vector<std::string> LuauVm::invalidEntryPoints() const {
   check("lua_callyieldable", api_.callyieldable);
   check("lua_clonefunction", api_.clonefunction);
   check("lua_next", api_.next);
+  check("lua_getupvalue", api_.getupvalue);
+  check("lua_setupvalue", api_.setupvalue);
   check("lua_pushnil", api_.pushnil);
   check("lua_pushnumber", api_.pushnumber);
   check("lua_pushinteger", api_.pushinteger);

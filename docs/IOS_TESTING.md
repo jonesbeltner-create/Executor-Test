@@ -78,6 +78,15 @@ attached and executed against the live game:
   (the earlier coroutine gap is fixed). Verified live in-game (place
   `123974602339071`): 25/25 previous checks + 35/35 new checks + 30/30 stress
   requests in 1.20 s (39.9 ms/req), no new crash reports.
+- Latest install (2026-12-31, environment expansion 3): offsets set has 84
+  entries (adds `Luau.lua_getupvalue`, `lua_setupvalue`). `LuauEnvironment` now
+  installs 40 closures: `identifyexecutor`/`getexecutorname`,
+  `getupvalue`/`setupvalue`/`getupvalues`, and a wrapped `debug` table with
+  `debug.getinfo` (alias of `debug.info`), `debug.getupvalue`,
+  `debug.setupvalue`, `debug.getupvalues`. Scripts, `loadstring` and `loadfile`
+  compile with full debug info (line numbers, function and upvalue names).
+  Verified live in-game (place `123974602339071`): 25/25 + 35/35 + 15/15 live
+  checks + 30/30 stress requests in 1.19 s (39.6 ms/req), no new crash reports.
 
 Note for free-account testers: iOS blocks **OTA** (`itms-services://`) installs
 of apps signed with a free-account profile (`LocalProvision = true`) — the

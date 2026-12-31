@@ -294,6 +294,14 @@
       "kind": "rva",
       "value": 34341232
     },
+    "Luau.lua_getupvalue": {
+      "kind": "rva",
+      "value": 34342788
+    },
+    "Luau.lua_setupvalue": {
+      "kind": "rva",
+      "value": 34343216
+    },
     "Luau.CallbacksPostResume": {
       "kind": "offset",
       "value": 1664

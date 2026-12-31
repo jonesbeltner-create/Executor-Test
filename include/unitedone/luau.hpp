@@ -55,6 +55,8 @@ class LuauVm {
     int (*callyieldable)(State*, int, int) = nullptr; // lua_callyieldable
     void (*clonefunction)(State*, int) = nullptr;     // lua_clonefunction
     int (*next)(State*, int) = nullptr;               // lua_next
+    const char* (*getupvalue)(State*, int, int) = nullptr;  // lua_getupvalue
+    const char* (*setupvalue)(State*, int, int) = nullptr;  // lua_setupvalue
     void (*pushnil)(State*) = nullptr;
     void (*pushnumber)(State*, double) = nullptr;
     void (*pushinteger)(State*, int) = nullptr;
