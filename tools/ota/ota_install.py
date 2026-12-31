@@ -200,10 +200,15 @@ def wait_until_served(manifest_url, ipa_url, timeout=60):
 # --------------------------------------------------------------------------- staging
 def stage(ipa_path, stage_dir, meta):
     os.makedirs(stage_dir, exist_ok=True)
-    shutil.copyfile(ipa_path, os.path.join(stage_dir, "patched.ipa"))
+    dest = os.path.join(stage_dir, "patched.ipa")
+    try:
+        import repack_ipa
+        repack_ipa.repack(ipa_path, dest)
+    except Exception:
+        shutil.copyfile(ipa_path, dest)
     make_icon(os.path.join(stage_dir, "icon.png"), 512)
     make_icon(os.path.join(stage_dir, "icon-57.png"), 57)
-    return os.path.join(stage_dir, "patched.ipa")
+    return dest
 
 
 MANIFEST_NAME = "manifest.xml"

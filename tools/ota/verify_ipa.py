@@ -189,8 +189,11 @@ def main():
             problems += p
     for n in names:
         if n in (app + "/" + exe,) or (n.startswith(app + "/Frameworks/") and n.endswith(".dylib")):
-            mode = z.getinfo(n).external_attr >> 16
-            print(f"mode {oct(mode & 0o777)}  {n}")
+            zi = z.getinfo(n)
+            mode = zi.external_attr >> 16
+            print(f"mode {oct(mode & 0o777)}  unix={zi.create_system == 3}  {n}")
+            if zi.create_system != 3:
+                problems.append(f"{n}: zip entry create_system={zi.create_system} (not Unix); iOS ignores the mode bits and extracts it non-executable")
             if not (mode & 0o111):
                 problems.append(f"{n} is not executable (mode {oct(mode & 0o777)})")
     if problems:
