@@ -203,21 +203,27 @@ def stage(ipa_path, stage_dir, meta):
     return os.path.join(stage_dir, "patched.ipa")
 
 
+MANIFEST_NAME = "manifest.xml"
+
+
 def write_manifest(stage_dir, base_url, meta):
     base = base_url.rstrip("/")
     manifest = build_manifest(f"{base}/patched.ipa", f"{base}/icon.png", meta)
-    with open(os.path.join(stage_dir, "manifest.plist"), "wb") as fh:
-        fh.write(manifest)
+    # Served as .xml so static hosts (GitHub Pages) send an XML content type;
+    # iOS OTA expects application/xml or text/xml for the manifest.
+    for name in ("manifest.plist", MANIFEST_NAME):
+        with open(os.path.join(stage_dir, name), "wb") as fh:
+            fh.write(manifest)
     index = f"""<!doctype html><html><head><meta charset="utf-8"><title>UnitedOne OTA</title></head>
 <body style="font-family:sans-serif;max-width:640px;margin:2rem auto">
 <h2>UnitedOne OTA install</h2>
 <p><b>{meta['title']}</b> ({meta['bundle_id']} {meta['version']})</p>
-<p><a href="itms-services://?action=download-manifest&amp;url={urllib.parse.quote(base + '/manifest.plist', safe='')}">Install on iPhone</a></p>
-<ul><li><a href="manifest.plist">manifest.plist</a></li><li><a href="patched.ipa">patched.ipa</a></li></ul>
+<p><a href="itms-services://?action=download-manifest&amp;url={urllib.parse.quote(base + '/' + MANIFEST_NAME, safe='')}">Install on iPhone</a></p>
+<ul><li><a href="{MANIFEST_NAME}">{MANIFEST_NAME}</a></li><li><a href="manifest.plist">manifest.plist</a></li><li><a href="patched.ipa">patched.ipa</a></li></ul>
 </body></html>"""
     with open(os.path.join(stage_dir, "index.html"), "w", encoding="utf-8") as fh:
         fh.write(index)
-    return os.path.join(stage_dir, "manifest.plist")
+    return os.path.join(stage_dir, MANIFEST_NAME)
 
 
 # --------------------------------------------------------------------------- modes
@@ -283,7 +289,7 @@ def mode_tunnel(args, stage_dir, meta):
         raise SystemExit("cloudflared did not print a trycloudflare.com URL")
     log(f"tunnel URL: {tunnel_url}")
     write_manifest(stage_dir, tunnel_url, meta)
-    manifest_url = f"{tunnel_url}/manifest.plist"
+    manifest_url = f"{tunnel_url}/{MANIFEST_NAME}"
     ipa_url = f"{tunnel_url}/patched.ipa"
     wait_until_served(manifest_url, ipa_url, timeout=60)
     install_url = "itms-services://?action=download-manifest&url=" + urllib.parse.quote(manifest_url, safe="")
@@ -360,7 +366,7 @@ def mode_pages(args, stage_dir, meta):
             if exc.code not in (409, 422):
                 raise SystemExit("could not enable GitHub Pages")
 
-    manifest_url = base_url + "manifest.plist"
+    manifest_url = base_url + MANIFEST_NAME
     ipa_url = base_url + "patched.ipa"
     log(f"waiting for GitHub Pages to publish {base_url} ...")
     wait_until_served(manifest_url, ipa_url, timeout=args.pages_timeout)
@@ -376,7 +382,7 @@ def mode_local(args, stage_dir, meta):
     base = f"http://127.0.0.1:{args.port}"
     write_manifest(stage_dir, base, meta)
     run_local_server(stage_dir, args.port)
-    manifest_url = base + "/manifest.plist"
+    manifest_url = base + "/" + MANIFEST_NAME
     install_url = "itms-services://?action=download-manifest&url=" + urllib.parse.quote(manifest_url, safe="")
     log(f"local server: {base}/manifest.plist and {base}/patched.ipa (plain HTTP; iOS OTA install needs HTTPS)")
     log(f"install: {install_url}")
