@@ -308,16 +308,23 @@ compiler):
 
 ### VM-thread dispatch (`lua_Callbacks::postresume`)
 
-Running a script on the console thread while the game's own script thread is
-executing Luau is a data race on a non-thread-safe VM. One such run crashed
-once (first `/execute` ~5 s after a fresh launch): `EXC_BAD_ACCESS`, pc = 0,
-lr = `RobloxLib+0x20cce08` (the return site of `luaV_execute` at 0x20e4894 in
-`luaD_call`). Both interpreter variants dispatch opcodes with an unlinked
-`br x8` through a table of handlers (variant 1: prelude 0x20e56c0 then
-`0x638d460 + opcode*8` at 0x20e570c; variant 2: `0x638d460 + opcode*8` at
-0x20e9488/0x20e9498); the 161 slots for internal opcodes that decode to
-standard opcodes ≥ 95 are zero, so any corrupted saved pc or state lands on
-pc = 0 through that jump. Executions now run on the game's VM thread.
+Scripts execute on the game's Luau VM thread (the thread that calls
+`lua_resume` for the scheduler's script threads), not on the console thread.
+
+The interpreter jumps to opcode handlers with an unlinked `br x8` through a
+table of 256 pointers (variant 1: prelude 0x20e56c0 then `0x638d460 +
+opcode*8` at 0x20e570c; variant 2: `0x638d460 + opcode*8` at 0x20e9488 /
+0x20e9498). The 161 slots for internal opcodes that decode to standard
+opcodes ≥ 95 are zero, so executing a chunk with unmapped (standard-numbered)
+opcodes lands on pc = 0 (`EXC_BAD_ACCESS`, lr = `RobloxLib+0x20cce08`, the
+return site of `luaV_execute` in `luaD_call`). That is what crashed the first
+`/execute` right after a fresh launch (14:41:35) and the in-game run at
+15:43:30: `u1_execute` (source route) never called
+`backend->setOpcodeMap`, only `u1_execute_bytecode` did, so source chunks
+compiled on-device were loaded without the build's opcode remap. Fixed by
+applying the map in `ensureBackend()` / `u1_opcode_map_load()`, and
+`InProcessVmBackend::load` now refuses to load a chunk without an opcode map
+(pushes `unitedone: opcode map not loaded` instead of calling `luau_load`).
 
 `lua_callbacks(L)` (0x20c13c0: `ldr x0,[x0,#0x20]; add x0,x0,#0x668`) gives
 the `lua_Callbacks` block at `global_State+0x668`. Offsets used in this build:
@@ -344,16 +351,33 @@ for every script thread the scheduler resumes — the VM thread.
 
 `VmThreadDispatcher` (`src/executor/vm_dispatch.cpp`) chains
 `lua_Callbacks::postresume`: `install()` saves the previous callback (if any)
-and writes its thunk into the slot (`Luau.CallbacksPostResume` = 0x680 in the
-offset set, validated with `Process::isWritable` before the write). The
-console thread's `execute()` enqueues a `DispatchRequest` and waits; the
-postresume thunk drains the queue on the VM thread with a nested
-`lua_resume(newThread, from = triggering thread, 0)` after running
-`prepare()`/`load()`, then wakes the waiter with the `ExecutionResult`.
-Re-entrant submits from the VM thread run inline, a timed-out request is
-cancelled and never runs, and the previous callback is restored on
-`uninstall()`/destruction. Host suite covers install/chaining/submit/timeout/
-re-entrancy and the `ScriptEngine` path (678 checks).
+and writes its thunk into the slot. `Luau.CallbacksPostResume` = 0x680 is
+relative to the `global_State` pointer `L->global` (`[L+0x20]`, which is
+`L+0x90` for the main thread), not to the main `lua_State` itself;
+`LuauVm::writableSlot` resolves `[L+0x20]` and validates the slot with
+`Process::isWritable` before the write. The console thread's `execute()`
+enqueues a `DispatchRequest` and waits; the postresume thunk drains the queue
+on the VM thread with a nested `lua_resume(newThread, from = triggering
+thread, 0)` after running `prepare()`/`load()`, then wakes the waiter with the
+`ExecutionResult`. Re-entrant submits from the VM thread run inline, a
+timed-out request is cancelled and never runs, and the previous callback is
+restored on `uninstall()`/destruction. Host suite covers install/chaining/
+submit/timeout/re-entrancy and the `ScriptEngine` path (678 checks).
+
+Verified live on 2.751.1608 in a game (place 189707, Natural Disaster
+Survival, pid 907): the hook fires from `lua_resume` (`RobloxLib+0x20cc3c4`
+← `+0x24e7c34`, the scheduler's script-resume path), the slot holds the
+`libUnitedOne` thunk after the first execute, and the whole suite returns in
+0.03–0.09 s per request: source `return 1` / `return 1 + 2` (200),
+`error("src-err-ok")` (422), syntax error text, empty body (200), the eight-
+closure environment chunk, loop/table chunk, `loadstring("return 6 * 7")()`
+→ 42, `loadstring("return )")` → nil + parse error, closures, large source
+chunk, host-compiled bytecode (`return 1 + 1`, `error("bc-route-ok")`,
+environment chunk, 1721-byte chunk through `/execute-bytecode` and
+`/execute`), and 40/40 mixed source+`loadstring` stress requests with no
+crash. On the Roblox home screen no `lua_resume` runs (the LuaApp is idle),
+so `execute()` returns the timeout error instead of running on the console
+thread; the process stays alive through repeated attempts.
 
 ### Executor environment (C closures) — verified live
 
@@ -411,9 +435,11 @@ over USB, in a live experience (place `132335197074703`):
   and `/execute-bytecode` runs `return 1 + 1`, a loop/table chunk, the
   `error("unitedone_probe")` error path and the `/execute` bytecode route on
   the home-screen `LuaApp` VM.
-- Execution ran from the console thread until the postresume dispatcher was
-  added; see "VM-thread dispatch" above for the hook and the one crash that
-  motivated it (live re-verification of the dispatcher build is pending).
+- Execution now runs on the game's VM thread through the postresume
+  dispatcher; verified live in-game (place 189707) with source, environment,
+  `loadstring`, large chunks and bytecode routes, plus a 40-request stress
+  loop and a fresh-launch first execute (no crash). See "VM-thread dispatch"
+  above.
 - Re-verified after the bytecode fixes (AUX-word walk + marker trailer,
   rebuilt dylib with `LuauEnvironment`): `/load-offsets` 70 entries, `/attach`
   ok (`data_model 0x1152a0c00`), `/opcodes/load` ok, and the full environment

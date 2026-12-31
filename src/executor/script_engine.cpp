@@ -83,14 +83,27 @@ int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::stri
     compiled = std::move(result.bytecode);
     chunk = compiled;
   }
-  if (opcodeMap_ && opcodeMap_->valid()) {
-    if (auto encoded = encodeBytecodeForBuild(chunk, *opcodeMap_)) {
-      return vm_.api().load(static_cast<LuauVm::State*>(thread), name.c_str(), encoded->data(),
-                            encoded->size(), 0);
+  if (!opcodeMap_ || !opcodeMap_->valid()) {
+    // Standard-numbered opcodes would be remapped a second time by the
+    // build's loader and land on null interpreter handlers.
+    if (vm_.api().pushstring) {
+      vm_.api().pushstring(static_cast<LuauVm::State*>(thread),
+                           "unitedone: opcode map not loaded (POST /opcodes/load first)");
+      return 1;
     }
+    return 3;
   }
-  return vm_.api().load(static_cast<LuauVm::State*>(thread), name.c_str(), chunk.data(),
-                        chunk.size(), 0);
+  auto encoded = encodeBytecodeForBuild(chunk, *opcodeMap_);
+  if (!encoded) {
+    if (vm_.api().pushstring) {
+      vm_.api().pushstring(static_cast<LuauVm::State*>(thread),
+                           "unitedone: chunk is not parseable Luau bytecode");
+      return 1;
+    }
+    return 3;
+  }
+  return vm_.api().load(static_cast<LuauVm::State*>(thread), name.c_str(), encoded->data(),
+                        encoded->size(), 0);
 }
 
 int InProcessVmBackend::resume(void* thread, void* from, int argCount) {
@@ -183,8 +196,8 @@ Result<ExecutionResult> ScriptEngine::run(std::string_view payload, std::string_
       }
       return Result<ExecutionResult>::failure(
           kExecutionError,
-          "timed out waiting for the game's script thread; the game may be paused or not running "
-          "scripts");
+          "timed out waiting for the game's script thread (the game's scripts are idle; join an "
+          "experience and try again)");
     }
   }
   return executeOnThread(request, nullptr);

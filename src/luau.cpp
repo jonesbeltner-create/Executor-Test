@@ -4,6 +4,12 @@
 
 namespace unitedone {
 
+namespace {
+
+constexpr uintptr_t kGlobalFieldOffset = 0x20;
+
+}  // namespace
+
 LuauVm LuauVm::fromGame(const Game& game) {
   LuauVm vm;
   vm.game_ = &game;
@@ -153,8 +159,14 @@ std::vector<std::string> LuauVm::invalidEntryPoints() const {
 
 std::optional<uintptr_t> LuauVm::writableSlot(State* globalState, uint64_t offset) const {
   if (!game_ || !globalState || offset == 0) return std::nullopt;
-  const uintptr_t slot = reinterpret_cast<uintptr_t>(globalState) + static_cast<uintptr_t>(offset);
-  if (!game_->process().isWritable(slot, sizeof(uintptr_t))) return std::nullopt;
+  const Process& process = game_->process();
+  // `globalState` is the main lua_State; its embedded global_State (the base
+  // all callback offsets are relative to) is L->global at L+0x20 (L+0x90 on
+  // 2.751.1608).
+  auto global = process.read<uintptr_t>(reinterpret_cast<uintptr_t>(globalState) + kGlobalFieldOffset);
+  if (!global || *global == 0) return std::nullopt;
+  const uintptr_t slot = static_cast<uintptr_t>(*global) + static_cast<uintptr_t>(offset);
+  if (!process.isWritable(slot, sizeof(uintptr_t))) return std::nullopt;
   return slot;
 }
 

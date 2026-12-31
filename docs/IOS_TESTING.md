@@ -711,14 +711,15 @@ The page has sections numbered 0 to 4. Go in order.
    your diagnostics.
 
 > **Note for the current iOS build (2.751.1608):** Roblox's `luau_load` on iOS
-> only accepts **bytecode**, so UnitedOne now compiles Luau source on-device
-> with the vendored upstream `release/751` compiler, re-encodes the opcodes for
-> this build and loads the chunk into the game VM (see
+> only accepts **bytecode**, so UnitedOne compiles Luau source on-device with
+> the vendored upstream `release/751` compiler, re-encodes the opcodes for this
+> build and runs the chunk on the game's own script thread (see
 > `docs/IOS_REVERSING_NOTES.md` §7). Plain source in the script box — including
-> `loadstring(...)` — executes directly. If Execute returns an error, copy the
-> exact text and send it with your diagnostics; if Roblox itself closes right
-> after a fresh launch when you tap Execute immediately, reopen Roblox and try
-> again, and mention it in the report (known intermittent first-run issue).
+> `loadstring(...)` — executes directly **while you are in a game**: the
+> script runs on the game's Luau thread, and on the Roblox home screen the
+> game's scripts are idle, so Execute returns `timed out waiting for the game's
+> script thread ...`. Join any experience, then tap Execute. If Execute returns
+> any other error, copy the exact text and send it with your diagnostics.
 
 #### Section 4 — Log
 

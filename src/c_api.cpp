@@ -663,7 +663,11 @@ executor::InProcessVmBackend* ensureBackend(u1_context* ctx) {
     ctx->engine = std::make_unique<executor::ScriptEngine>(
         std::make_unique<executor::InProcessVmBackend>(ctx->game->luau()));
   }
-  return dynamic_cast<executor::InProcessVmBackend*>(&ctx->engine->backend());
+  auto* backend = dynamic_cast<executor::InProcessVmBackend*>(&ctx->engine->backend());
+  if (backend && ctx->opcodeMap && ctx->opcodeMap->valid()) {
+    backend->setOpcodeMap(*ctx->opcodeMap);
+  }
+  return backend;
 }
 
 }  // namespace
@@ -873,6 +877,11 @@ int u1_opcode_map_load(u1_context* ctx) {
                 "opcode tables are not a permutation of 0..255 (wrong offsets or build)");
   }
   ctx->opcodeMap = *map;
+  if (ctx->engine) {
+    if (auto* backend = dynamic_cast<executor::InProcessVmBackend*>(&ctx->engine->backend())) {
+      backend->setOpcodeMap(*ctx->opcodeMap);
+    }
+  }
   clearError(ctx);
   return U1_OK;
 }
