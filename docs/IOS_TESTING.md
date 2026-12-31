@@ -65,8 +65,19 @@ attached and executed against the live game:
   `listfiles`, `isfile`, `isfolder`, `delfile`, `delfolder`, `makefolder`,
   rooted at `Documents/UnitedOne/workspace`). Verified live in-game
   (place `123974602339071`): 24/24 checks + 30/30 stress requests in 1.11 s,
-  file written from Lua confirmed in the app container over AFC. Known gap:
-  `checkcaller()` inside a script-created coroutine returns `false`.
+  file written from Lua confirmed in the app container over AFC.
+- Latest install (2026-12-31, environment expansion 2): offsets set has 82
+  entries (adds `Luau.lua_call`, `lua_insert`, `lua_callyieldable`,
+  `lua_clonefunction`, `lua_next`). `LuauEnvironment` now installs 35 closures:
+  `loadfile`/`dofile` (workspace scripts compiled on-device and run in the
+  executor env), `newcclosure`/`clonefunction` (yieldable C wrappers;
+  `lua_clonefunction` for Lua closures), `setclipboard`/`getclipboard`/
+  `toclipboard` (UIKit `UIPasteboard`), `isrbxactive`/`isgameactive`
+  (`UIApplication.applicationState`), plus wrapped `coroutine.create`/`wrap`
+  and `task.spawn`/`defer`/`delay` so `checkcaller()` is true inside them
+  (the earlier coroutine gap is fixed). Verified live in-game (place
+  `123974602339071`): 25/25 previous checks + 35/35 new checks + 30/30 stress
+  requests in 1.20 s (39.9 ms/req), no new crash reports.
 
 Note for free-account testers: iOS blocks **OTA** (`itms-services://`) installs
 of apps signed with a free-account profile (`LocalProvision = true`) — the

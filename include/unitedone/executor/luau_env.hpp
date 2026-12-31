@@ -1,7 +1,9 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 
 #include "unitedone/bytecode.hpp"
@@ -45,6 +47,16 @@ class LuauEnvironment {
   void setFilesystem(SandboxFilesystem* filesystem) { filesystem_ = filesystem; }
   SandboxFilesystem* filesystem() const { return filesystem_; }
 
+  // Platform integrations for setclipboard/getclipboard/isrbxactive. Empty
+  // handlers mean the capability is unavailable and the closure raises.
+  struct Platform {
+    std::function<std::string()> readClipboard;
+    std::function<bool(std::string_view)> writeClipboard;
+    std::function<bool()> isActive;
+  };
+  void setPlatform(Platform platform) { platform_ = std::move(platform); }
+  const Platform& platform() const { return platform_; }
+
   // Threads created by the executor (checkcaller) and closures loaded by it
   // (isexecutorclosure).
   void registerThread(void* thread) { executorThreads_.insert(thread); }
@@ -71,6 +83,7 @@ class LuauEnvironment {
   std::optional<OpcodeMap> opcodeMap_;
   void* installedState_ = nullptr;
   SandboxFilesystem* filesystem_ = nullptr;
+  Platform platform_;
   bool globalEnvReady_ = false;
   std::unordered_set<void*> executorThreads_;
   std::unordered_set<const void*> executorClosures_;

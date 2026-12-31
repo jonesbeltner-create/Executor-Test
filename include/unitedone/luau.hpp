@@ -50,6 +50,11 @@ class LuauVm {
     State* (*tothread)(State*, int) = nullptr;        // lua_tothread
     int (*getreadonly)(State*, int) = nullptr;        // lua_getreadonly
     void (*setreadonly)(State*, int, int) = nullptr;  // lua_setreadonly
+    void (*call)(State*, int, int) = nullptr;         // lua_call
+    void (*insert)(State*, int) = nullptr;            // lua_insert
+    int (*callyieldable)(State*, int, int) = nullptr; // lua_callyieldable
+    void (*clonefunction)(State*, int) = nullptr;     // lua_clonefunction
+    int (*next)(State*, int) = nullptr;               // lua_next
     void (*pushnil)(State*) = nullptr;
     void (*pushnumber)(State*, double) = nullptr;
     void (*pushinteger)(State*, int) = nullptr;

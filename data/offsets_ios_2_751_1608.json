@@ -274,6 +274,26 @@
       "kind": "rva",
       "value": 34336368
     },
+    "Luau.lua_call": {
+      "kind": "rva",
+      "value": 34339072
+    },
+    "Luau.lua_insert": {
+      "kind": "rva",
+      "value": 34328240
+    },
+    "Luau.lua_callyieldable": {
+      "kind": "rva",
+      "value": 34339244
+    },
+    "Luau.lua_clonefunction": {
+      "kind": "rva",
+      "value": 34345464
+    },
+    "Luau.lua_next": {
+      "kind": "rva",
+      "value": 34341232
+    },
     "Luau.CallbacksPostResume": {
       "kind": "offset",
       "value": 1664

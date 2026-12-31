@@ -4,6 +4,15 @@
 #include "unitedone/executor/vm_dispatch.hpp"
 #include "unitedone/luau_compiler.hpp"
 
+#if defined(__APPLE__)
+extern "C" {
+int u1_ios_clipboard_set(const char* text);
+char* u1_ios_clipboard_get(void);
+void u1_ios_clipboard_free(char* text);
+int u1_ios_is_active(void);
+}
+#endif
+
 namespace unitedone::executor {
 
 InProcessVmBackend::InProcessVmBackend(LuauVm vm, void* globalStateOverride)
@@ -64,6 +73,22 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
   if (!environment_) environment_ = std::make_unique<LuauEnvironment>(vm_.api());
   environment_->setOpcodeMap(opcodeMap_);
   environment_->setFilesystem(filesystem_);
+#if defined(__APPLE__)
+  LuauEnvironment::Platform platform;
+  platform.readClipboard = []() -> std::string {
+    char* text = u1_ios_clipboard_get();
+    if (!text) return std::string();
+    std::string value(text);
+    u1_ios_clipboard_free(text);
+    return value;
+  };
+  platform.writeClipboard = [](std::string_view text) -> bool {
+    const std::string owned(text);
+    return u1_ios_clipboard_set(owned.c_str()) != 0;
+  };
+  platform.isActive = []() -> bool { return u1_ios_is_active() != 0; };
+  environment_->setPlatform(std::move(platform));
+#endif
   return environment_->install(globalState, reason);
 }
 

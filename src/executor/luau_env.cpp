@@ -1,6 +1,7 @@
 #include "unitedone/executor/luau_env.hpp"
 
 #include <cstddef>
+#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -14,6 +15,7 @@ using State = LuauVm::State;
 
 // Luau pseudo-indices (luaconf.h: LUAI_MAXCSTACK = 8000).
 constexpr int kGlobalsIndex = -10002;
+constexpr int kUpvalue1 = kGlobalsIndex - 1;  // lua_upvalueindex(1)
 
 // Lua type tags (lua.h).
 constexpr int kTypeNil = 0;
@@ -315,6 +317,172 @@ int u1MakeFolder(State* L) {
   return 0;
 }
 
+// Forwards a call to the closure stored in upvalue 1 (the original function),
+// preserving yields and multiple results.
+int forwardCall(State* L) {
+  const int nargs = g_api->gettop(L);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->insert(L, 1);
+  return g_api->callyieldable(L, nargs, -1);
+}
+
+int u1ForwardThunk(State* L) { return forwardCall(L); }
+
+int u1CoroutineShim(State* L) {
+  if (g_env) g_env->registerThread(L);
+  return forwardCall(L);
+}
+
+int u1ForwardCont(State* L, int status) {
+  (void)status;
+  return g_api->gettop(L);
+}
+
+int u1CoroutineWrapper(State* L) {
+  g_api->checktype(L, 1, kTypeFunction);
+  g_api->pushvalue(L, 1);
+  g_api->pushcclosurek(L, u1CoroutineShim, "coroutine", 1, u1ForwardCont);
+  g_api->replace(L, 1);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->insert(L, 1);
+  g_api->call(L, 1, 1);
+  return 1;
+}
+
+int wrapTaskFunction(State* L, int argumentIndex) {
+  if (g_api->type(L, argumentIndex) == kTypeFunction) {
+    g_api->pushvalue(L, argumentIndex);
+    g_api->pushcclosurek(L, u1CoroutineShim, "task", 1, u1ForwardCont);
+    g_api->replace(L, argumentIndex);
+  }
+  const int nargs = g_api->gettop(L);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->insert(L, 1);
+  return g_api->callyieldable(L, nargs, -1);
+}
+
+int u1TaskSpawn(State* L) { return wrapTaskFunction(L, 1); }
+
+int u1TaskDelay(State* L) { return wrapTaskFunction(L, 2); }
+
+int u1NewCClosure(State* L) {
+  g_api->checktype(L, 1, kTypeFunction);
+  g_api->pushvalue(L, 1);
+  g_api->pushcclosurek(L, u1ForwardThunk, "newcclosure", 1, u1ForwardCont);
+  if (g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
+  return 1;
+}
+
+int u1CloneFunction(State* L) {
+  g_api->checktype(L, 1, kTypeFunction);
+  const bool wasExecutor =
+      g_env && g_api->topointer && g_env->isExecutorClosure(g_api->topointer(L, 1));
+  if (g_api->tocfunction(L, 1) == nullptr) {
+    g_api->clonefunction(L, 1);
+  } else {
+    // Upstream lua_clonefunction only clones Lua closures; C closures get a
+    // fresh yieldable wrapper with the same behaviour.
+    g_api->pushvalue(L, 1);
+    g_api->pushcclosurek(L, u1ForwardThunk, "clonefunction", 1, u1ForwardCont);
+  }
+  if (wasExecutor && g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
+  return 1;
+}
+
+// Compiles and loads the script at `path` (relative to the workspace) as a
+// function on top of the stack. Returns 0 on success, non-zero with the error
+// message in *errorOut on failure.
+int loadFileChunk(State* L, const std::string& path, std::string* errorOut) {
+  SandboxFilesystem* filesystem = g_env ? g_env->filesystem() : nullptr;
+  if (!filesystem || !filesystem->hasWorkspace()) {
+    *errorOut = "loadfile: workspace is not configured";
+    return 1;
+  }
+  auto file = filesystem->readFile(path);
+  if (!file) {
+    *errorOut = "loadfile: " + file.error().message;
+    return 1;
+  }
+  LuauCompileResult compiled = compileLuauSource(file.value(), 1, 1);
+  if (!compiled.ok) {
+    *errorOut = compiled.error;
+    return 1;
+  }
+  std::string chunk = std::move(compiled.bytecode);
+  if (g_env->opcodeMap() && g_env->opcodeMap()->valid()) {
+    if (auto encoded = encodeBytecodeForBuild(chunk, *g_env->opcodeMap())) {
+      chunk = std::move(*encoded);
+    }
+  }
+  const std::string chunkName = "@" + path;
+  const int status = g_api->load(L, chunkName.c_str(), chunk.data(), chunk.size(), 0);
+  if (status != 0) {
+    size_t length = 0;
+    const char* text = g_api->tolstring(L, -1, &length);
+    *errorOut = text ? std::string(text, length) : std::string("loadfile failed");
+    g_api->settop(L, -3);
+    return 1;
+  }
+  if (g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
+  g_env->applyGlobalEnvironment(L);
+  return 0;
+}
+
+int u1LoadFile(State* L) {
+  size_t length = 0;
+  const char* path = g_api->checklstring(L, 1, &length);
+  std::string error;
+  if (loadFileChunk(L, std::string(path ? path : "", length), &error) != 0) {
+    g_api->pushnil(L);
+    g_api->pushlstring(L, error.data(), error.size());
+    return 2;
+  }
+  return 1;
+}
+
+int u1DoFile(State* L) {
+  size_t length = 0;
+  const char* path = g_api->checklstring(L, 1, &length);
+  std::string error;
+  if (loadFileChunk(L, std::string(path ? path : "", length), &error) != 0) {
+    return raise(L, error);
+  }
+  // Move the chunk to slot 1 and drop the path argument so its results land at
+  // the base of the frame.
+  g_api->pushvalue(L, -1);
+  g_api->replace(L, 1);
+  g_api->settop(L, 1);
+  g_api->call(L, 0, -1);
+  return g_api->gettop(L);
+}
+
+int u1SetClipboard(State* L) {
+  size_t length = 0;
+  const char* text = g_api->checklstring(L, 1, &length);
+  if (!g_env || !g_env->platform().writeClipboard) {
+    return raise(L, "setclipboard: clipboard is not available on this platform");
+  }
+  if (!g_env->platform().writeClipboard(std::string_view(text ? text : "", length))) {
+    return raise(L, "setclipboard: failed to write to the clipboard");
+  }
+  return 0;
+}
+
+int u1GetClipboard(State* L) {
+  if (!g_env || !g_env->platform().readClipboard) {
+    return raise(L, "getclipboard: clipboard is not available on this platform");
+  }
+  const std::string text = g_env->platform().readClipboard();
+  g_api->pushlstring(L, text.data(), text.size());
+  return 1;
+}
+
+int u1IsActive(State* L) {
+  const bool active = g_env && g_env->platform().isActive && g_env->platform().isActive();
+  g_api->pushboolean(L, active ? 1 : 0);
+  return 1;
+}
+
 struct GlobalBinding {
   const char* name;
   LuauVm::CFunc function;
@@ -359,6 +527,76 @@ bool hasFilesystemApi(const LuauVm::Api& api) {
          api.rawseti && api.pushboolean && api.error;
 }
 
+bool hasCoroutineApi(const LuauVm::Api& api) {
+  return api.call && api.insert && api.callyieldable && api.gettop && api.pushvalue &&
+         api.pushcclosurek && api.replace && api.checktype && api.type;
+}
+
+bool hasCloneFunctionApi(const LuauVm::Api& api) {
+  return api.clonefunction && api.tocfunction && api.type && api.checktype && api.pushcclosurek &&
+         api.pushvalue && api.callyieldable && api.insert && api.gettop;
+}
+
+bool hasLoadFileApi(const LuauVm::Api& api) {
+  return api.load && api.tolstring && api.pushnil && api.pushlstring && api.checklstring &&
+         api.settop && api.call && api.gettop && api.error && api.pushvalue && api.replace;
+}
+
+bool hasClipboardApi(const LuauVm::Api& api) {
+  return api.checklstring && api.pushlstring && api.pushboolean && api.error;
+}
+
+// Wraps coroutine.create/wrap and task.spawn/defer/delay in the executor
+// environment so the functions they run are registered as executor threads
+// (checkcaller) and yield through the wrapper cleanly.
+bool installLibraryWrappers(const LuauVm::Api& api, State* L) {
+  if (!api.createtable || !api.getfield || !api.setfield || !api.pushcclosurek || !api.type ||
+      !api.remove || !api.callyieldable || !api.insert || !api.call || !api.gettop ||
+      !api.pushvalue || !api.replace || !api.setmetatable) {
+    return false;
+  }
+  // stack: [env]
+  const struct {
+    const char* table;
+    const char* function;
+    LuauVm::CFunc wrapper;
+    LuauVm::Continuation continuation;
+  } functions[] = {
+      {"coroutine", "create", u1CoroutineWrapper, nullptr},
+      {"coroutine", "wrap", u1CoroutineWrapper, nullptr},
+      {"task", "spawn", u1TaskSpawn, u1ForwardCont},
+      {"task", "defer", u1TaskSpawn, u1ForwardCont},
+      {"task", "delay", u1TaskDelay, u1ForwardCont},
+  };
+  const char* tables[] = {"coroutine", "task"};
+  for (const char* tableName : tables) {
+    api.getfield(L, kGlobalsIndex, tableName);  // [env, real]
+    if (api.type(L, -1) != kTypeTable) {
+      api.remove(L, -1);
+      continue;
+    }
+    api.createtable(L, 0, 3);       // [env, real, wrapped]
+    api.createtable(L, 0, 1);       // [env, real, wrapped, mt]
+    api.pushvalue(L, -3);           // [env, real, wrapped, mt, real]
+    api.setfield(L, -2, "__index"); // [env, real, wrapped, mt]
+    api.setmetatable(L, -2);        // [env, real, wrapped]
+    for (const auto& entry : functions) {
+      if (std::strcmp(entry.table, tableName) != 0) continue;
+      api.getfield(L, -2, entry.function);  // [env, real, wrapped, original]
+      if (api.type(L, -1) != kTypeFunction) {
+        api.remove(L, -1);
+        continue;
+      }
+      api.pushcclosurek(L, entry.wrapper, entry.function, 1, entry.continuation);
+      if (api.topointer && g_env) g_env->registerClosure(api.topointer(L, -1));
+      api.setfield(L, -2, entry.function);
+    }
+    api.setfield(L, -3, tableName);  // env[tableName] = wrapped
+    api.remove(L, -1);               // pop real table
+  }
+  return true;
+}
+
 void createGlobalEnvironment(const LuauVm::Api& api, State* L, bool* ready) {
   if (!api.createtable || !api.setmetatable || !api.setfield || !api.getfield || !api.pushvalue ||
       !api.gettop || !api.settop) {
@@ -371,6 +609,7 @@ void createGlobalEnvironment(const LuauVm::Api& api, State* L, bool* ready) {
   api.pushvalue(L, kGlobalsIndex);           // [env, mt, globals]
   api.setfield(L, -2, "__index");            // [env, mt]
   api.setmetatable(L, -2);                   // [env]
+  installLibraryWrappers(api, L);            // [env]
   api.pushvalue(L, -1);                      // [env, env]
   api.setfield(L, kGlobalsIndex, kGenvKey);  // [env]
   api.settop(L, top);
@@ -388,15 +627,15 @@ LuauEnvironment::~LuauEnvironment() {
 
 const char* const* LuauEnvironment::globalNames() {
   static const char* names[] = {
-      "unitedone_version", "unitedone_echo",   "unitedone_add",
-      "unitedone_enabled", "unitedone_typeof", "getgenv",
-      "getrenv",           "loadstring",       "checkcaller",
-      "iscclosure",        "islclosure",       "isexecutorclosure",
-      "getrawmetatable",   "setrawmetatable",  "isreadonly",
-      "setreadonly",       "makewriteable",    "readfile",
-      "writefile",         "appendfile",       "listfiles",
-      "isfile",            "isfolder",         "delfile",
-      "delfolder",         "makefolder",       nullptr,
+      "unitedone_version", "unitedone_echo",   "unitedone_add",   "unitedone_enabled",
+      "unitedone_typeof",  "getgenv",           "getrenv",         "loadstring",
+      "checkcaller",       "iscclosure",        "islclosure",      "isexecutorclosure",
+      "getrawmetatable",   "setrawmetatable",   "isreadonly",      "setreadonly",
+      "makewriteable",     "readfile",          "writefile",       "appendfile",
+      "listfiles",         "isfile",            "isfolder",        "delfile",
+      "delfolder",         "makefolder",        "loadfile",        "dofile",
+      "newcclosure",       "clonefunction",     "setclipboard",    "getclipboard",
+      "toclipboard",       "isrbxactive",       "isgameactive",    nullptr,
   };
   return names;
 }
@@ -450,6 +689,19 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1DelFile, "delfile");
     registerGlobal(L, u1DelFolder, "delfolder");
     registerGlobal(L, u1MakeFolder, "makefolder");
+  }
+  if (hasLoadFileApi(api_)) {
+    registerGlobal(L, u1LoadFile, "loadfile");
+    registerGlobal(L, u1DoFile, "dofile");
+  }
+  if (hasCoroutineApi(api_)) registerGlobal(L, u1NewCClosure, "newcclosure");
+  if (hasCloneFunctionApi(api_)) registerGlobal(L, u1CloneFunction, "clonefunction");
+  if (hasClipboardApi(api_)) {
+    registerGlobal(L, u1SetClipboard, "setclipboard");
+    registerGlobal(L, u1GetClipboard, "getclipboard");
+    registerGlobal(L, u1SetClipboard, "toclipboard");
+    registerGlobal(L, u1IsActive, "isrbxactive");
+    registerGlobal(L, u1IsActive, "isgameactive");
   }
   installedState_ = globalState;
   return true;

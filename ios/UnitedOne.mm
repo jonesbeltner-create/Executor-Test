@@ -1,5 +1,8 @@
 #import "UnitedOne.h"
 
+#import <UIKit/UIKit.h>
+
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -260,3 +263,52 @@ NSError *makeError(u1_context *ctx, int rc, NSString *fallback) {
 }
 
 @end
+
+// Platform hooks for the Luau environment's clipboard/isrbxactive bindings.
+// UIKit is main-thread only, so work is dispatched synchronously to the main
+// queue when called from the VM thread.
+namespace {
+
+void u1RunOnMain(dispatch_block_t work) {
+  if ([NSThread isMainThread]) {
+    work();
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), work);
+  }
+}
+
+}  // namespace
+
+extern "C" int u1_ios_clipboard_set(const char *text) {
+  if (!text) return 0;
+  NSString *value = [NSString stringWithUTF8String:text];
+  if (!value) return 0;
+  __block BOOL ok = NO;
+  u1RunOnMain(^{
+    [UIPasteboard generalPasteboard].string = value;
+    ok = [UIPasteboard generalPasteboard].string != nil;
+  });
+  return ok ? 1 : 0;
+}
+
+extern "C" char *u1_ios_clipboard_get(void) {
+  __block NSString *value = nil;
+  u1RunOnMain(^{
+    value = [UIPasteboard generalPasteboard].string;
+  });
+  if (!value) return nullptr;
+  const char *utf8 = value.UTF8String;
+  return utf8 ? strdup(utf8) : nullptr;
+}
+
+extern "C" void u1_ios_clipboard_free(char *text) {
+  free(text);
+}
+
+extern "C" int u1_ios_is_active(void) {
+  __block BOOL active = NO;
+  u1RunOnMain(^{
+    active = [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
+  });
+  return active ? 1 : 0;
+}
