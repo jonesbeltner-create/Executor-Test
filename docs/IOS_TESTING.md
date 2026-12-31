@@ -10,6 +10,27 @@ word, every file, and every tap. Follow it top to bottom.
 
 ---
 
+## Real-device verification status (2026-12-31)
+
+The UnitedOne iOS dylib and its in-process HTTP console have been verified on a
+physical iPhone:
+
+- Device: iPhone UDID `00008160-00113DCA1021400A`, **iOS 27.2.1**
+- Build: `dist/libUnitedOne.dylib` (arm64, iOS 15.0+), injected into the
+  `UnitedOneDeviceTest` app, signed with a free Apple ID profile via
+  `rcodesign`, installed over USB with `isidecli device install`
+- Result: `App installed successfully`; app reports **`dylib loaded,
+  u1_api_version() = 1`** and **console reachable** at
+  `http://127.0.0.1:38470` (token `unitedone`)
+
+Note for free-account testers: iOS blocks **OTA** (`itms-services://`) installs
+of apps signed with a free-account profile (`LocalProvision = true`) — the
+install ends in "Unable to Install — Please try again later" even with a valid
+signature. Install over USB instead (`isidecli device install`, Sideloadly,
+AltStore). Details: [`docs/OTA_INSTALL.md`](OTA_INSTALL.md).
+
+---
+
 ## Testers — get `libUnitedOne.dylib` (no Mac needed)
 
 **Fastest — direct download from Releases** (no GitHub account, no build,

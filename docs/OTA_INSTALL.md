@@ -1,5 +1,56 @@
 # OTA install of the patched IPA (QR code, no cable)
 
+> ## Verified on a real iPhone (2026-12-31) — and the one thing that does not work
+>
+> Test device: iPhone UDID `00008160-00113DCA1021400A`, iOS 27.2.1, free Apple ID
+> (Personal Team `33X46SHF55`), Developer Mode ON.
+>
+> **OTA (`itms-services://`) is blocked by iOS for free-account profiles.**
+> The provisioning profile Apple issues for a free Personal Team contains
+> `LocalProvision = true`; iOS deliberately prevents over-the-air / web-based
+> installation of apps signed with a local profile. Every OTA attempt fails
+> with *"Unable to Install — Please try again later"* right after the phone
+> downloads the manifest and the full IPA — even when the signature is valid
+> (SHA-256 CodeDirectory, canonical DER entitlements, Apple timestamp, cert
+> chain), the profile lists the device UDID, Developer Mode is ON, and the IPA
+> is packed with Unix zip attributes. Re-signing does not help; a paid Apple
+> Developer account is the only way to get a non-local profile that installs
+> over the air.
+>
+> **Working cable route for free accounts:** sign the IPA with `rcodesign`
+> (Apple-canonical `codesign` format) and install it over USB through the
+> device's lockdown channel with `isidecli` (or Sideloadly / AltStore):
+>
+> ```bash
+> # 1. entitlements from the profile
+> python - <<'PY'
+> import plistlib, re
+> raw = open('dist/profile.mobileprovision','rb').read()
+> pl = plistlib.loads(re.search(rb'<\?xml.*?</plist>', raw, re.S).group(0))
+> open('entitlements.plist','wb').write(plistlib.dumps(pl['Entitlements'], fmt=plistlib.FMT_XML))
+> PY
+> # 2. sign the extracted .app bundle with rcodesign (cargo install apple-codesign)
+> rcodesign sign --p12-file cert_mac.p12 --p12-password <pass> \
+>   --entitlements-xml-file entitlements.plist Payload/UnitedOneDeviceTest.app
+> # 3. repack with Unix zip attributes (create_system=3, 0755 binary/dylib)
+> python tools/ota/repack_ipa.py in.ipa dist/codesign_unix.ipa
+> python tools/ota/verify_ipa.py dist/codesign_unix.ipa --udid <UDID>
+> # 4. install over USB (iPhone unlocked, "Trust This Computer" accepted)
+> isidecli device list
+> isidecli device install dist/codesign_unix.ipa
+> ```
+>
+> Result on the real iPhone: `Installing: 100%` → **`App installed successfully`**;
+> opening the app shows **`dylib loaded, u1_api_version() = 1`** and
+> **console reachable** (`http://127.0.0.1:38470/status`).
+> On first launch iOS may ask to trust the developer: Settings → General →
+> VPN & Device Management → trust the Apple ID.
+>
+> `tools/ota/verify_ipa.py` now checks everything that matters: platform keys,
+> profile app id / UDID / expiry, SHA-256 CodeDirectory, special slots, code
+> pages, CMS chain, CodeResources hashes, executable permissions **and** that
+> the zip entries were created on Unix (`create_system=3`).
+
 This is the cable-free pipeline for putting a patched IPA onto an iPhone over
 the air (`itms-services://`), using only free tools on Windows/WSL:
 
