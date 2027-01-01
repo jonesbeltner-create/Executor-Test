@@ -110,6 +110,26 @@ def check_revocation(cert_pem):
     return True
 
 
+def strip_plugins(ipa, out):
+    """Removes Payload/*.app/PlugIns (app extensions).
+
+    An extension needs its own embedded.mobileprovision matching its bundle
+    id; an in-house profile is issued for one App ID, so the widget and the
+    notification extension of Roblox cannot be signed validly with it and
+    installd rejects the whole app. Roblox runs fine without them (no widget,
+    no push notifications).
+    """
+    import zipfile
+    with zipfile.ZipFile(ipa) as zin, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        dropped = 0
+        for item in zin.infolist():
+            if "/PlugIns/" in item.filename:
+                dropped += 1
+                continue
+            zout.writestr(item, zin.read(item.filename))
+    print(f"stripped PlugIns ({dropped} entries)")
+
+
 def sign_with_zsign(p12, profile, password, ipa, out, zsign):
     expected = out
     if zsign:
@@ -139,6 +159,8 @@ def main():
     parser.add_argument("--out", default="dist/UnitedOne-signed.ipa")
     parser.add_argument("--zsign", default=None)
     parser.add_argument("--skip-ocsp", action="store_true")
+    parser.add_argument("--strip-plugins", action="store_true",
+                        help="drop Payload/*.app/PlugIns (app extensions) before signing")
     args = parser.parse_args()
 
     if not args.password:
@@ -182,7 +204,11 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         raw = os.path.join(tmp, "signed.ipa")
-        sign_with_zsign(args.p12, args.profile, args.password, args.ipa, raw, args.zsign)
+        source = args.ipa
+        if args.strip_plugins:
+            source = os.path.join(tmp, "stripped.ipa")
+            strip_plugins(args.ipa, source)
+        sign_with_zsign(args.p12, args.profile, args.password, source, raw, args.zsign)
         fixed = os.path.abspath(args.out)
         result = run([sys.executable, os.path.join(ROOT, "tools", "ota", "repack_ipa.py"), raw, fixed])
         sys.stdout.write(result.stdout[-400:])

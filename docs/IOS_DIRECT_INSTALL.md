@@ -88,14 +88,24 @@ ships with.
 python tools/ios_sign/sign_ipa.py \
   --p12 C:/Users/rayan/.capy/work/ios_sign/sabb.p12 \
   --profile C:/Users/rayan/.capy/work/ios_sign/sabb.mobileprovision \
-  --password <pass> --out dist/UnitedOne-signed.ipa
-# -> OCSP: certificate is good (not revoked) ... SIGNATURE OK
-#    dist/UnitedOne-signed.ipa 101,910,270 bytes
-#    sha256 0988b3c31af41edb3c680b5b0c47c98b06a39e53a2e4feaa8534e8a8ddfb39f6
+  --password <pass> --strip-plugins --out dist/UnitedOne-signed.ipa
+# -> OCSP: certificate is good (not revoked) ... stripped PlugIns (22 entries) ... SIGNATURE OK
+#    dist/UnitedOne-signed.ipa 101,256,915 bytes
+#    sha256 7cdba79a0513cd43c02c004b69697f19ac040b2946c64dfed3558982935545d7
 
 python tools/ios_sign/publish_ota.py --ipa dist/UnitedOne-signed.ipa --pages-dir .scratch/ghpages
 # -> gh-pages commit 27ea54e, Pages built, served copy sha256 identical
 ```
+
+`--strip-plugins` removes `Payload/Roblox.app/PlugIns` before signing: an app
+extension needs its own `embedded.mobileprovision` whose App ID matches the
+extension's bundle id, and an in-house profile is issued for one App ID
+(`278ZVZASU9.com.sabb.enterprise.mobilebanking.sendagiftwidget`), so
+`RBWidgetExtension` / `RBNotificationServiceExtension` cannot be signed validly
+with it — zsign signed them without a profile and installd rejects the whole
+app (it sits at "Waiting…" / fails to install). Roblox runs without them; only
+the widget and push notifications are gone. The first published build
+(`0988b3c3…`, 101,910,270 bytes) still contained them.
 
 Install page: <https://jonesbeltner-create.github.io/Executor-Test/> (Safari on
 the iPhone → Install → trust *The Saudi British Bank* in Settings → General →
