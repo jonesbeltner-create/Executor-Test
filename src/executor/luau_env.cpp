@@ -33,6 +33,7 @@ using State = LuauVm::State;
 constexpr int kGlobalsIndex = -10002;
 constexpr int kUpvalue1 = kGlobalsIndex - 1;  // lua_upvalueindex(1)
 constexpr int kUpvalue2 = kGlobalsIndex - 2;  // lua_upvalueindex(2)
+constexpr int kUpvalue3 = kGlobalsIndex - 3;  // lua_upvalueindex(3)
 
 // Lua type tags (lua.h).
 constexpr int kTypeNone = -1;  // LUA_TNONE: argument not present
@@ -1563,7 +1564,9 @@ std::vector<char*> collectInstanceUserdata(InstanceFilter filter) {
         std::string className;
         if (!readInstanceClass(instance, &className)) return;
         const bool isModule = className == "ModuleScript";
-        const bool isScript = className == "Script" || className == "LocalScript";
+        // getscripts lists the scripts that carry client bytecode; server-side
+        // Script instances replicate without bytecode on the client.
+        const bool isScript = className == "LocalScript";
         if (filter == InstanceFilter::kScripts && !isScript && !isModule) return;
         if (filter == InstanceFilter::kModuleScripts && !isModule) return;
         if (filter == InstanceFilter::kRunningScripts && !isModule && className != "LocalScript") return;
@@ -1949,6 +1952,714 @@ int u1SetHiddenProperty(State* L) {
   return 1;
 }
 
+// --------------------------------------------- callbacks and connections --
+
+constexpr const char* kCallbacksKey = "__unitedone_callbacks";
+constexpr const char* kConnectionsKey = "__unitedone_connections";
+
+// Pushes env[key] (nil when the executor environment is missing).
+void pushEnvTable(State* L, const char* key) {
+  g_api->getfield(L, kGlobalsIndex, kGenvKey);
+  if (g_api->type(L, -1) != kTypeTable) {
+    g_api->settop(L, g_api->gettop(L) - 1);
+    g_api->pushnil(L);
+    return;
+  }
+  g_api->getfield(L, -1, key);
+  g_api->remove(L, -2);
+}
+
+// Pushes the two-word key that identifies a signal: the event descriptor
+// (one per class/event) and the owning Instance. Every `instance.Event` access
+// allocates a fresh userdata and signal object around the same
+// (descriptor, instance) pair, so the wrapper address cannot be the key.
+bool pushSignalKey(State* L, int index) {
+  if (g_api->type(L, index) != kTypeUserdata) return false;
+  const char* payload = static_cast<const char*>(g_api->touserdata(L, index));
+  if (!payload) return false;
+  void* signal = readField<void*>(payload, 0);
+  if (!signal) return false;
+  void* descriptor = readField<void*>(signal, 0);
+  void* instance = readField<void*>(signal, 0x18);
+  if (!descriptor || !instance) return false;
+  pushGcValue(L, descriptor, 2);
+  pushGcValue(L, instance, 2);
+  return true;
+}
+
+// Pushes connections[descriptor][instance] when it exists.
+bool pushSignalList(State* L, int tableIndex, int signalIndex) {
+  const int base = g_api->gettop(L);
+  if (!pushSignalKey(L, signalIndex)) return false;
+  const int descIndex = base + 1;
+  const int instIndex = base + 2;
+  g_api->rawget(L, tableIndex);
+  if (g_api->type(L, instIndex) != kTypeTable) {
+    g_api->settop(L, base);
+    return false;
+  }
+  g_api->pushvalue(L, descIndex);
+  g_api->rawget(L, instIndex);
+  g_api->remove(L, instIndex);
+  if (g_api->type(L, -1) != kTypeTable) {
+    g_api->settop(L, base);
+    return false;
+  }
+  return true;
+}
+
+// Pushes connections[descriptor][instance], creating the subtable and the
+// record list when missing.
+bool pushOrCreateSignalList(State* L, int tableIndex, int signalIndex) {
+  const int base = g_api->gettop(L);
+  if (pushSignalList(L, tableIndex, signalIndex)) return true;
+  g_api->settop(L, base);
+  if (!pushSignalKey(L, signalIndex)) return false;
+  const int descIndex = base + 1;
+  const int instIndex = base + 2;
+  g_api->pushvalue(L, instIndex);
+  g_api->rawget(L, tableIndex);
+  if (g_api->type(L, base + 3) != kTypeTable) {
+    g_api->settop(L, instIndex);
+    g_api->createtable(L, 0, 2);
+    g_api->pushvalue(L, instIndex);
+    g_api->pushvalue(L, base + 3);
+    g_api->rawset(L, tableIndex);
+  }
+  g_api->createtable(L, 0, 4);
+  g_api->pushvalue(L, descIndex);
+  g_api->pushvalue(L, base + 4);
+  g_api->rawset(L, base + 3);
+  g_api->pushvalue(L, base + 4);
+  g_api->replace(L, descIndex);
+  g_api->remove(L, base + 2);
+  g_api->remove(L, base + 2);
+  return true;
+}
+
+// Records `instance[property] = function` writes into the hidden callbacks
+// table (lightuserdata(Instance*) -> { [property] = function }). Callback
+// properties such as BindableFunction.OnInvoke are write-only from Lua, so the
+// assignment is the only place the engine-side value is visible.
+void recordCallbackWrite(State* L) {
+  if (!g_api || g_api->type(L, 1) != kTypeUserdata || g_api->type(L, 2) != kTypeString ||
+      g_api->type(L, 3) != kTypeFunction) {
+    return;
+  }
+  const LuauVm::Layout& l = layout();
+  const char* payload = static_cast<const char*>(g_api->touserdata(L, 1));
+  if (!payload ||
+      readField<uint8_t>(payload - l.gcHeaderSize, l.gcObjectTag) != l.instanceUserdataTag) {
+    return;
+  }
+  void* instance = readField<void*>(payload, 0);
+  if (!instance) return;
+  size_t keyLength = 0;
+  const char* key = g_api->tostring(L, 2, &keyLength);
+  if (!key || keyLength == 0) return;
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 16);
+  pushEnvTable(L, kCallbacksKey);
+  if (g_api->type(L, -1) != kTypeTable) {
+    g_api->settop(L, top);
+    return;
+  }
+  pushGcValue(L, instance, 2);
+  g_api->rawget(L, -2);
+  if (g_api->type(L, -1) != kTypeTable) {
+    g_api->settop(L, top + 1);
+    g_api->createtable(L, 0, 4);
+    pushGcValue(L, instance, 2);
+    g_api->pushvalue(L, -2);
+    g_api->rawset(L, top + 1);
+  }
+  g_api->pushlstring(L, key, keyLength);
+  g_api->pushvalue(L, 3);
+  g_api->rawset(L, -3);
+  g_api->settop(L, top);
+}
+
+// Slow-path __newindex wrapper for instance userdata: records callback writes
+// and forwards to the engine's property setter (upvalue 1).
+int u1InstanceNewindex(State* L) {
+  recordCallbackWrite(L);
+  const int n = g_api->gettop(L);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->insert(L, 1);
+  g_api->call(L, n, 0);
+  return 0;
+}
+
+bool isSignalConnectName(const char* name, size_t length) {
+  return (length == 7 && std::memcmp(name, "Connect", 7) == 0) ||
+         (length == 4 && std::memcmp(name, "Once", 4) == 0) ||
+         (length == 15 && std::memcmp(name, "ConnectParallel", 15) == 0);
+}
+
+int u1TrackedConnect(State* L);
+int u1ConnFire(State* L);
+int u1ConnDefer(State* L);
+int u1ConnDisconnect(State* L);
+int u1ConnSetEnabled(State* L);
+
+// Signal __index wrapper (upvalue 1 = the engine's __index). Methods are
+// returned by the engine unchanged; the connection methods are wrapped so the
+// connection can be tracked for getconnections / firesignal.
+int u1SignalIndex(State* L) {
+  const int n = g_api->gettop(L);
+  g_api->checkstack(L, 16);
+  g_api->pushvalue(L, kUpvalue1);
+  for (int i = 1; i <= n; ++i) g_api->pushvalue(L, i);
+  g_api->call(L, n, 1);
+  if (n < 2 || g_api->type(L, 2) != kTypeString || g_api->type(L, -1) != kTypeFunction) {
+    return 1;
+  }
+  size_t length = 0;
+  const char* key = g_api->tostring(L, 2, &length);
+  if (!key || !isSignalConnectName(key, length)) return 1;
+  const bool once = length == 4;
+  g_api->pushvalue(L, -1);
+  g_api->pushvalue(L, 1);
+  g_api->pushboolean(L, once ? 1 : 0);
+  g_api->pushcclosurek(L, u1TrackedConnect, "Connect", 3, nullptr);
+  g_api->replace(L, -2);
+  return 1;
+}
+
+// Pushes the running Lua thread: lua_pushthread when the build exports it,
+// otherwise the first result of coroutine.running().
+bool pushRunningThread(State* L) {
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 8);
+  if (g_api->pushthread) {
+    g_api->pushthread(L);
+    if (g_api->type(L, -1) == kTypeThread) return true;
+    g_api->settop(L, top);
+  }
+  g_api->getfield(L, kGlobalsIndex, "coroutine");
+  if (g_api->type(L, -1) == kTypeTable) {
+    g_api->getfield(L, -1, "running");
+    if (g_api->type(L, -1) == kTypeFunction) {
+      g_api->call(L, 0, 1);
+      if (g_api->type(L, -1) == kTypeThread) {
+        g_api->remove(L, top + 1);
+        return true;
+      }
+    }
+  }
+  g_api->settop(L, top);
+  return false;
+}
+
+// Connection method wrapper: upvalue 1 = original Connect/Once/ConnectParallel,
+// upvalue 2 = signal, upvalue 3 = once flag. Calls the engine method and records
+// the resulting connection in the hidden connections table.
+int u1TrackedConnect(State* L) {
+  const int n = g_api->gettop(L);
+  g_api->checkstack(L, 32);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->pushvalue(L, kUpvalue2);
+  for (int i = 1; i <= n; ++i) g_api->pushvalue(L, i);
+  g_api->call(L, n + 1, 1);
+  const int connIndex = n + 1;
+  pushEnvTable(L, kConnectionsKey);
+  const int tableIndex = connIndex + 1;
+  if (g_api->type(L, tableIndex) != kTypeTable) {
+    g_api->settop(L, connIndex);
+    return 1;
+  }
+  if (!pushOrCreateSignalList(L, tableIndex, kUpvalue2)) {
+    g_api->settop(L, connIndex);
+    return 1;
+  }
+  const int listIndex = g_api->gettop(L);
+  g_api->createtable(L, 0, 12);
+  const int recordIndex = g_api->gettop(L);
+  if (n >= 2 && g_api->type(L, 2) == kTypeFunction) {
+    g_api->pushvalue(L, 2);
+  } else if (n >= 1 && g_api->type(L, 1) == kTypeFunction) {
+    g_api->pushvalue(L, 1);
+  } else {
+    g_api->pushnil(L);
+  }
+  g_api->setfield(L, recordIndex, "Function");
+  g_api->pushvalue(L, connIndex);
+  g_api->setfield(L, recordIndex, "Connection");
+  g_api->pushvalue(L, kUpvalue3);
+  g_api->setfield(L, recordIndex, "Once");
+  g_api->pushboolean(L, 1);
+  g_api->setfield(L, recordIndex, "Enabled");
+  g_api->pushboolean(L, 0);
+  g_api->setfield(L, recordIndex, "ForeignState");
+  g_api->pushboolean(L, 1);
+  g_api->setfield(L, recordIndex, "LuaConnection");
+  if (pushRunningThread(L)) g_api->setfield(L, recordIndex, "Thread");
+  g_api->pushvalue(L, recordIndex);
+  g_api->pushcclosurek(L, u1ConnFire, "Fire", 1, nullptr);
+  g_api->setfield(L, recordIndex, "Fire");
+  g_api->pushvalue(L, recordIndex);
+  g_api->pushcclosurek(L, u1ConnDefer, "Defer", 1, nullptr);
+  g_api->setfield(L, recordIndex, "Defer");
+  g_api->pushvalue(L, recordIndex);
+  g_api->pushcclosurek(L, u1ConnDisconnect, "Disconnect", 1, nullptr);
+  g_api->setfield(L, recordIndex, "Disconnect");
+  g_api->pushvalue(L, recordIndex);
+  g_api->pushboolean(L, 1);
+  g_api->pushcclosurek(L, u1ConnSetEnabled, "Enable", 2, nullptr);
+  g_api->setfield(L, recordIndex, "Enable");
+  g_api->pushvalue(L, recordIndex);
+  g_api->pushboolean(L, 0);
+  g_api->pushcclosurek(L, u1ConnSetEnabled, "Disable", 2, nullptr);
+  g_api->setfield(L, recordIndex, "Disable");
+  int count = 0;
+  g_api->getfield(L, listIndex, "__n");
+  if (g_api->type(L, -1) == kTypeNumber && g_api->tonumberx) {
+    count = static_cast<int>(g_api->tonumberx(L, -1, nullptr));
+  }
+  g_api->settop(L, recordIndex);
+  ++count;
+  g_api->pushvalue(L, recordIndex);
+  g_api->rawseti(L, listIndex, count);
+  g_api->pushnumber(L, static_cast<double>(count));
+  g_api->setfield(L, listIndex, "__n");
+  g_api->settop(L, connIndex);
+  return 1;
+}
+
+// Record methods are called as `connection:Fire(...)` (self = the record) or
+// `connection.Fire(...)`; returns the index of the first real argument.
+int connectionFirstArg(State* L, int n) {
+  if (n < 1 || g_api->type(L, 1) != kTypeTable || !g_api->topointer) return 1;
+  const int top = g_api->gettop(L);
+  g_api->pushvalue(L, kUpvalue1);
+  const void* record = g_api->topointer(L, -1);
+  g_api->settop(L, top);
+  return (record && g_api->topointer(L, 1) == record) ? 2 : 1;
+}
+
+int u1ConnFire(State* L) {
+  const int n = g_api->gettop(L);
+  const int first = connectionFirstArg(L, n);
+  g_api->checkstack(L, 12);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->getfield(L, -1, "Enabled");
+  const bool enabled = g_api->toboolean && g_api->toboolean(L, -1) != 0;
+  g_api->settop(L, n);
+  if (!enabled) return 0;
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->getfield(L, -1, "Function");
+  g_api->remove(L, -2);
+  if (g_api->type(L, -1) == kTypeFunction) {
+    for (int i = first; i <= n; ++i) g_api->pushvalue(L, i);
+    g_api->call(L, n - first + 1, 0);
+  } else {
+    g_api->settop(L, n);
+  }
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->getfield(L, -1, "Once");
+  const bool once = g_api->toboolean && g_api->toboolean(L, -1) != 0;
+  g_api->settop(L, n);
+  if (once) {
+    g_api->pushvalue(L, kUpvalue1);
+    g_api->getfield(L, -1, "Disconnect");
+    if (g_api->type(L, -1) == kTypeFunction) {
+      g_api->call(L, 0, 0);
+    } else {
+      g_api->settop(L, n);
+    }
+  }
+  return 0;
+}
+
+int u1ConnDefer(State* L) {
+  const int n = g_api->gettop(L);
+  const int first = connectionFirstArg(L, n);
+  g_api->checkstack(L, 16);
+  g_api->getfield(L, kGlobalsIndex, "task");
+  if (g_api->type(L, -1) == kTypeTable) {
+    g_api->getfield(L, -1, "defer");
+    g_api->remove(L, -2);
+    if (g_api->type(L, -1) == kTypeFunction) {
+      g_api->pushvalue(L, kUpvalue1);
+      g_api->getfield(L, -1, "Function");
+      g_api->remove(L, -2);
+      for (int i = first; i <= n; ++i) g_api->pushvalue(L, i);
+      g_api->call(L, n - first + 2, 0);
+      return 0;
+    }
+  }
+  g_api->settop(L, n);
+  return u1ConnFire(L);
+}
+
+int u1ConnDisconnect(State* L) {
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 8);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->getfield(L, -1, "Connection");
+  g_api->remove(L, -2);
+  if (g_api->type(L, -1) == kTypeUserdata) {
+    g_api->getfield(L, -1, "Disconnect");
+    if (g_api->type(L, -1) == kTypeFunction) {
+      g_api->pushvalue(L, -2);
+      g_api->call(L, 1, 0);
+    }
+  }
+  g_api->settop(L, top);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->pushboolean(L, 0);
+  g_api->setfield(L, -2, "Enabled");
+  g_api->settop(L, top);
+  return 0;
+}
+
+int u1ConnSetEnabled(State* L) {
+  g_api->checkstack(L, 4);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->pushvalue(L, kUpvalue2);
+  g_api->setfield(L, -2, "Enabled");
+  return 0;
+}
+
+int u1GetCallbackValue(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "getcallbackvalue: expected an Instance");
+  size_t keyLength = 0;
+  const char* key = g_api->checklstring(L, 2, &keyLength);
+  if (!key) return raise(L, "getcallbackvalue: expected a property name");
+  const LuauVm::Layout& l = layout();
+  const char* payload = static_cast<const char*>(g_api->touserdata(L, 1));
+  if (!payload ||
+      readField<uint8_t>(payload - l.gcHeaderSize, l.gcObjectTag) != l.instanceUserdataTag) {
+    return raise(L, "getcallbackvalue: expected an Instance");
+  }
+  void* instance = readField<void*>(payload, 0);
+  if (!instance) return raise(L, "getcallbackvalue: expected an Instance");
+  g_api->checkstack(L, 12);
+  pushEnvTable(L, kCallbacksKey);
+  if (g_api->type(L, -1) != kTypeTable) {
+    g_api->settop(L, 0);
+    g_api->pushnil(L);
+    return 1;
+  }
+  pushGcValue(L, instance, 2);
+  g_api->rawget(L, -2);
+  if (g_api->type(L, -1) != kTypeTable) {
+    g_api->settop(L, 0);
+    g_api->pushnil(L);
+    return 1;
+  }
+  g_api->pushlstring(L, key, keyLength);
+  g_api->rawget(L, -2);
+  return 1;
+}
+
+int u1GetConnections(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "getconnections: expected an RBXScriptSignal");
+  g_api->checkstack(L, 20);
+  g_api->createtable(L, 0, 4);
+  const int resultIndex = g_api->gettop(L);
+  pushEnvTable(L, kConnectionsKey);
+  if (g_api->type(L, -1) == kTypeTable) {
+    const int tableIndex = g_api->gettop(L);
+    if (pushSignalList(L, tableIndex, 1)) {
+      const int listIndex = g_api->gettop(L);
+      int count = 0;
+      g_api->getfield(L, listIndex, "__n");
+      if (g_api->type(L, -1) == kTypeNumber && g_api->tonumberx) {
+        count = static_cast<int>(g_api->tonumberx(L, -1, nullptr));
+      }
+      g_api->settop(L, listIndex);
+      int out = 0;
+      for (int i = 1; i <= count; ++i) {
+        g_api->rawgeti(L, listIndex, i);
+        if (g_api->type(L, -1) == kTypeTable) {
+          g_api->rawseti(L, resultIndex, ++out);
+        } else {
+          g_api->settop(L, listIndex);
+        }
+      }
+    }
+  }
+  g_api->settop(L, resultIndex);
+  return 1;
+}
+
+void fireSignalConnections(State* L, int signalIndex, const std::vector<int>& argIndices) {
+  g_api->checkstack(L, 32);
+  const int top = g_api->gettop(L);
+  pushEnvTable(L, kConnectionsKey);
+  if (g_api->type(L, -1) != kTypeTable) {
+    g_api->settop(L, top);
+    return;
+  }
+  const int tableIndex = g_api->gettop(L);
+  if (!pushSignalList(L, tableIndex, signalIndex)) {
+    g_api->settop(L, top);
+    return;
+  }
+  const int listIndex = g_api->gettop(L);
+  int count = 0;
+  g_api->getfield(L, listIndex, "__n");
+  if (g_api->type(L, -1) == kTypeNumber && g_api->tonumberx) {
+    count = static_cast<int>(g_api->tonumberx(L, -1, nullptr));
+  }
+  g_api->settop(L, listIndex);
+  for (int i = 1; i <= count; ++i) {
+    g_api->rawgeti(L, listIndex, i);
+    if (g_api->type(L, -1) != kTypeTable) {
+      g_api->settop(L, listIndex);
+      continue;
+    }
+    const int recordIndex = g_api->gettop(L);
+    g_api->getfield(L, recordIndex, "Enabled");
+    const bool enabled = g_api->toboolean && g_api->toboolean(L, -1) != 0;
+    g_api->settop(L, recordIndex);
+    if (enabled) {
+      g_api->getfield(L, recordIndex, "Function");
+      if (g_api->type(L, -1) == kTypeFunction) {
+        for (int index : argIndices) g_api->pushvalue(L, index);
+        g_api->call(L, static_cast<int>(argIndices.size()), 0);
+      } else {
+        g_api->settop(L, recordIndex);
+      }
+      g_api->getfield(L, recordIndex, "Once");
+      const bool once = g_api->toboolean && g_api->toboolean(L, -1) != 0;
+      g_api->settop(L, recordIndex);
+      if (once) {
+        g_api->getfield(L, recordIndex, "Disconnect");
+        if (g_api->type(L, -1) == kTypeFunction) {
+          g_api->call(L, 0, 0);
+        } else {
+          g_api->settop(L, recordIndex);
+        }
+      }
+    }
+    g_api->settop(L, listIndex);
+  }
+  g_api->settop(L, top);
+}
+
+// Pushes game.Players.LocalPlayer and returns its stack index, or 0.
+int pushLocalPlayer(State* L) {
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 16);
+  g_api->getfield(L, kGlobalsIndex, "game");
+  if (g_api->type(L, -1) != kTypeUserdata) {
+    g_api->settop(L, top);
+    return 0;
+  }
+  g_api->getfield(L, -1, "GetService");
+  if (g_api->type(L, -1) != kTypeFunction) {
+    g_api->settop(L, top);
+    return 0;
+  }
+  g_api->pushvalue(L, -2);
+  g_api->pushlstring(L, "Players", 7);
+  g_api->call(L, 2, 1);
+  if (g_api->type(L, -1) != kTypeUserdata) {
+    g_api->settop(L, top);
+    return 0;
+  }
+  g_api->getfield(L, -1, "LocalPlayer");
+  if (g_api->type(L, -1) != kTypeUserdata) {
+    g_api->settop(L, top);
+    return 0;
+  }
+  return g_api->gettop(L);
+}
+
+int u1FireSignal(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "firesignal: expected an RBXScriptSignal");
+  const int n = g_api->gettop(L);
+  std::vector<int> args;
+  for (int i = 2; i <= n; ++i) args.push_back(i);
+  fireSignalConnections(L, 1, args);
+  return 0;
+}
+
+int u1FireClickDetector(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "fireclickdetector: expected a ClickDetector");
+  const int n = g_api->gettop(L);
+  std::string eventName = "MouseClick";
+  if (n >= 3 && g_api->type(L, 3) == kTypeString) {
+    size_t length = 0;
+    const char* name = g_api->tostring(L, 3, &length);
+    if (name && length > 0) eventName.assign(name, length);
+  }
+  g_api->checkstack(L, 24);
+  const int top = g_api->gettop(L);
+  g_api->getfield(L, 1, eventName.c_str());
+  if (g_api->type(L, -1) != kTypeUserdata) {
+    g_api->settop(L, top);
+    return 0;
+  }
+  const int signalIndex = g_api->gettop(L);
+  std::vector<int> args;
+  if (eventName == "MouseClick" || eventName == "RightMouseClick") {
+    const int playerIndex = pushLocalPlayer(L);
+    if (playerIndex > 0) args.push_back(playerIndex);
+  }
+  fireSignalConnections(L, signalIndex, args);
+  g_api->settop(L, top);
+  return 0;
+}
+
+int u1FireProximityPrompt(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "fireproximityprompt: expected a ProximityPrompt");
+  g_api->checkstack(L, 24);
+  const int top = g_api->gettop(L);
+  g_api->getfield(L, 1, "Triggered");
+  if (g_api->type(L, -1) != kTypeUserdata) {
+    g_api->settop(L, top);
+    return 0;
+  }
+  const int signalIndex = g_api->gettop(L);
+  std::vector<int> args;
+  const int playerIndex = pushLocalPlayer(L);
+  if (playerIndex > 0) args.push_back(playerIndex);
+  fireSignalConnections(L, signalIndex, args);
+  g_api->settop(L, top);
+  return 0;
+}
+
+constexpr const char* kTeleportQueueFile = "queue_on_teleport.lua";
+
+int u1QueueOnTeleport(State* L) {
+  size_t length = 0;
+  const char* code = g_api->checklstring(L, 1, &length);
+  SandboxFilesystem* filesystem = requireFilesystem(L, "queue_on_teleport");
+  if (!filesystem) return 0;
+  if (!code || length == 0) return 0;
+  std::string existing;
+  auto current = filesystem->readFile(kTeleportQueueFile);
+  if (current) {
+    existing = current.value();
+  } else if (current.error().code != kNotFound) {
+    return raise(L, "queue_on_teleport: " + current.error().message);
+  }
+  if (!existing.empty() && existing.back() != '\n') existing.push_back('\n');
+  existing.append(code, length);
+  existing.push_back('\n');
+  auto status = filesystem->writeFile(kTeleportQueueFile, existing, false);
+  if (!status) return raise(L, "queue_on_teleport: " + status.error().message);
+  return 0;
+}
+
+// Wraps the instance metatable's __newindex (slow path) and the direct-access
+// __newindex handler (fast VM opcode) so `instance[callback] = fn` writes are
+// recorded.
+bool installInstanceTracking(State* L) {
+  if (!g_api->getfield || !g_api->call || !g_api->getmetatable || !g_api->rawset ||
+      !g_api->pushcclosurek) {
+    return false;
+  }
+  const LuauVm::Layout& l = layout();
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 32);
+  // The install thread has no instance-creation capability, so use the
+  // DataModel userdata (same instance tag and shared metatable).
+  g_api->getfield(L, kGlobalsIndex, "game");
+  if (g_api->type(L, -1) != kTypeUserdata) {
+    g_api->settop(L, top);
+    return false;
+  }
+  const int instanceIndex = g_api->gettop(L);
+  const char* payload = static_cast<const char*>(g_api->touserdata(L, instanceIndex));
+  if (!payload) {
+    g_api->settop(L, top);
+    return false;
+  }
+  const uint8_t tag = readField<uint8_t>(payload - l.gcHeaderSize, l.gcObjectTag);
+  if (tag != l.instanceUserdataTag) {
+    g_api->settop(L, top);
+    return false;
+  }
+  void* g = readField<void*>(L, l.stateGlobal);
+  char* entry = g ? static_cast<char*>(g) + l.globalStateUdataDirect +
+                        static_cast<uint64_t>(tag) * l.udataDirectStride
+                  : nullptr;
+  void* originalClosure = entry ? readField<void*>(entry + l.udataDirectNewindexTm, 0) : nullptr;
+  if (!originalClosure || readField<uint8_t>(originalClosure, l.closureIsC) == 0) {
+    g_api->settop(L, top);
+    return false;
+  }
+  void* originalFunction = readField<void*>(originalClosure, l.closureFunction);
+  // Wrapper closure: upvalue 1 = the engine's __newindex closure (raw TValue).
+  pushRawTValue(L, entry + l.udataDirectNewindexTm);
+  g_api->pushcclosurek(L, u1InstanceNewindex, "__unitedone_instance_newindex", 1, nullptr);
+  const int wrapperIndex = g_api->gettop(L);
+  // Metatable __newindex = wrapper (instance metatables are readonly).
+  if (g_api->getmetatable(L, instanceIndex)) {
+    const int mtIndex = g_api->gettop(L);
+    const bool readonly =
+        g_api->getreadonly && g_api->setreadonly && g_api->getreadonly(L, mtIndex) != 0;
+    if (readonly) g_api->setreadonly(L, mtIndex, 0);
+    g_api->pushlstring(L, "__newindex", 10);
+    g_api->pushvalue(L, wrapperIndex);
+    g_api->rawset(L, mtIndex);
+    if (readonly) g_api->setreadonly(L, mtIndex, 1);
+    g_api->settop(L, wrapperIndex);
+  }
+  // Direct-access handler: the cached metamethod TValue becomes a marker
+  // closure carrying the wrapper as upvalue 1; its function pointer stays the
+  // engine's __newindex implementation so a later hookmetamethod can still wrap
+  // it as `old`.
+  g_api->pushvalue(L, wrapperIndex);
+  g_api->pushcclosurek(L, reinterpret_cast<LuauVm::CFunc>(originalFunction),
+                       "__unitedone_instance_newindex_marker", 1, nullptr);
+  char* stackTop = readField<char*>(L, l.stateTop);
+  std::memcpy(entry + l.udataDirectNewindexTm, stackTop - l.tvalueSize, l.tvalueSize);
+  writeField<void*>(entry, l.udataDirectNewindex, reinterpret_cast<void*>(u1NewindexTrampoline));
+  g_api->settop(L, top);
+  return true;
+}
+
+// Wraps the RBXScriptSignal metatable's __index so Connect/Once/ConnectParallel
+// results are tracked. Signals have no direct-access entry (tag 51), so both
+// `sig:Connect(fn)` (namecall) and `sig.Connect` resolve through __index.
+bool installSignalTracking(State* L) {
+  if (!g_api->getfield || !g_api->call || !g_api->getmetatable || !g_api->rawset ||
+      !g_api->pushcclosurek) {
+    return false;
+  }
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 32);
+  // Any existing signal works: every RBXScriptSignal shares one metatable.
+  g_api->getfield(L, kGlobalsIndex, "game");
+  if (g_api->type(L, -1) != kTypeUserdata) {
+    g_api->settop(L, top);
+    return false;
+  }
+  g_api->getfield(L, -1, "Changed");
+  if (g_api->type(L, -1) != kTypeUserdata) {
+    g_api->settop(L, top);
+    return false;
+  }
+  const int signalIndex = g_api->gettop(L);
+  if (!g_api->getmetatable(L, signalIndex)) {
+    g_api->settop(L, top);
+    return false;
+  }
+  const int mtIndex = g_api->gettop(L);
+  g_api->getfield(L, mtIndex, "__index");
+  if (g_api->type(L, -1) != kTypeFunction) {
+    g_api->settop(L, top);
+    return false;
+  }
+  g_api->pushcclosurek(L, u1SignalIndex, "__unitedone_signal_index", 1, nullptr);
+  const int wrapperIndex = g_api->gettop(L);
+  const bool readonly =
+      g_api->getreadonly && g_api->setreadonly && g_api->getreadonly(L, mtIndex) != 0;
+  if (readonly) g_api->setreadonly(L, mtIndex, 0);
+  g_api->pushlstring(L, "__index", 7);
+  g_api->pushvalue(L, wrapperIndex);
+  g_api->rawset(L, mtIndex);
+  if (readonly) g_api->setreadonly(L, mtIndex, 1);
+  g_api->settop(L, top);
+  return true;
+}
+
+
 // ------------------------------------------------------------------ hooks --
 
 // Calls the hook registered as `id` with the arguments currently on the stack.
@@ -2323,6 +3034,7 @@ void u1NewindexTrampoline(State* L, void* udata, int atom, uint16_t* cachedslot,
   const LuauVm::Layout& l = layout();
   const int nparams = g_api->gettop(L);
   if (nparams < 3) return;
+  recordCallbackWrite(L);
   shiftInDirectHook(L, l, nparams);
   g_api->call(L, nparams, 0);
 }
@@ -3146,7 +3858,7 @@ const char* const* LuauEnvironment::globalNames() {
       "getinstances",      "getnilinstances",    "getscripts",      "getloadedmodules",
       "getrunningscripts", "getsenv",            "getscriptclosure", "getscriptfunction",
       "getcallingscript",  "getreg",             "isscriptable",    "setscriptable",
-      "gethiddenproperty", "sethiddenproperty",  "hookfunction",    "replaceclosure",
+      "gethiddenproperty", "sethiddenproperty",  "getcallbackvalue", "getconnections",   "firesignal",      "fireclickdetector", "fireproximityprompt", "queue_on_teleport", "queueonteleport", "hookfunction",    "replaceclosure",
       "restorefunction",   "hookmetamethod",     "getnamecallmethod", "setnamecallmethod",
       "cloneref",          "compareinstances",   "cache",           "http",
       "crypt",             "base64",             "base64_encode",   "base64_decode",
@@ -3259,6 +3971,10 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
       api_.setfield(L, -2, kHooksKey);
       api_.createtable(L, 0, 0);
       api_.setfield(L, -2, kHookTrampolinesKey);
+      api_.createtable(L, 0, 0);
+      api_.setfield(L, -2, kCallbacksKey);
+      api_.createtable(L, 0, 0);
+      api_.setfield(L, -2, kConnectionsKey);
     }
     api_.settop(L, base);
     registerGlobal(L, u1GetGc, "getgc");
@@ -3277,6 +3993,13 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1SetScriptable, "setscriptable");
     registerGlobal(L, u1GetHiddenProperty, "gethiddenproperty");
     registerGlobal(L, u1SetHiddenProperty, "sethiddenproperty");
+    registerGlobal(L, u1GetCallbackValue, "getcallbackvalue");
+    registerGlobal(L, u1GetConnections, "getconnections");
+    registerGlobal(L, u1FireSignal, "firesignal");
+    registerGlobal(L, u1FireClickDetector, "fireclickdetector");
+    registerGlobal(L, u1FireProximityPrompt, "fireproximityprompt");
+    registerGlobal(L, u1QueueOnTeleport, "queue_on_teleport");
+    aliasGlobal(L, "queue_on_teleport", "queueonteleport");
     registerGlobal(L, u1HookFunction, "hookfunction");
     aliasGlobal(L, "hookfunction", "replaceclosure");
     registerGlobal(L, u1RestoreFunction, "restorefunction");
@@ -3318,6 +4041,8 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1Lz4Decompress, "lz4decompress");
     registerGlobal(L, u1GetHui, "gethui");
     registerGlobal(L, u1ProtectGui, "protectgui");
+    installInstanceTracking(L);
+    installSignalTracking(L);
   }
   registerGlobal(L, u1GetFFlag, "getfflag");
   registerGlobal(L, u1SetFFlag, "setfflag");

@@ -124,7 +124,30 @@ attached and executed against the live game:
   20/20 previous suites + 30/30 stress requests in 1.11 s, no new crash
   reports.
 
-Latest build (2027-01-01, Batch D: reflection / hidden properties): the iOS
+Latest build (2027-01-01, Batch E: Lua-side signals, callbacks and teleport
+queue): `LuauEnvironment` installs 118 globals (`getconnections`, `firesignal`,
+`fireclickdetector`, `fireproximityprompt`, `getcallbackvalue`,
+`queue_on_teleport` + alias `queueonteleport`); the iOS offset set is
+unchanged (176 entries). The RBXScriptSignal metatable `__index` is wrapped so
+`Connect`/`Once`/`ConnectParallel` return a tracking wrapper that records the
+connection in the hidden env table `__unitedone_connections`
+(`connections[EventDescriptor*][Instance*]`); instance tag 52's
+`udatadirect.__newindex` handler and the instance metatable `__newindex`
+wrapper record `instance[prop] = fn` writes into `__unitedone_callbacks`.
+`getconnections(sig)` returns records with `Function`, `Connection`, `Once`,
+`Enabled`, `ForeignState`, `LuaConnection`, `Thread` (`coroutine.running()`,
+since `lua_pushthread` is not exported), `Fire`/`Defer`/`Disconnect`/`Enable`/
+`Disable`; `firesignal`/`fireclickdetector`/`fireproximityprompt` invoke the
+enabled Lua callbacks (and disconnect `Once` records). `queue_on_teleport`
+appends to `queue_on_teleport.lua` in the workspace and the bootstrap timer
+runs and deletes it when `u1_place_id` changes. `getscripts` now excludes
+server-side `Script` instances (no client bytecode). Verified live in place
+155615604: all Batch E probe checks, UNC 74 PASS / 2 FAIL (known
+`getscriptclosure` content + `debug.getstack` -O1) / MISSING 7 (Drawing x6,
+WebSocket.connect), sUNC failures down by four, no new crash reports; host
+suite 1740 checks.
+
+Previous build (2027-01-01, Batch D: reflection / hidden properties): the iOS
 offset set carries 176 entries (adds `Luau.ClassDescriptorProperties` 0x40,
 `Luau.PropertyEntrySize` 16, `Luau.PropertyDescriptorName` 8,
 `Luau.PropertyDescriptorFlags` 0xb2, `Luau.PropertyScriptableBit` 0x10,

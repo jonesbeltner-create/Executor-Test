@@ -1074,3 +1074,39 @@ stores the real value, e.g. `size_xml` reads back 5 and writes 10 which
 on the heap and is writable. `setscriptable` does not touch the descriptor: the
 override is tracked per `Instance*` in `g_scriptableOverrides`, because a fresh
 instance of the same class must still report the original flag.
+
+### Signals, connections and callback properties (0.751.1608)
+
+RBXScriptSignal userdata (tag 51, payload 0x30 bytes) is allocated fresh on
+every `instance.Event` access (`rawequal(be.Event, be.Event) == false`, `==`
+holds through the metatable's `__eq`). Payload: `+0x00` signal object,
+`+0x08` interned Name "Event", `+0x10` interned Name of the class,
+`+0x18`/`+0x28` per-process values shared by every signal (not an identity).
+Signal object: `+0x00` `EventDescriptor*` (one per class/event: BindableEvent
+.Event `0x10a0bb4c8`, `Changed` `0x10a11a7a0`, `AncestryChanged` `0x10a11dc18`
+in the 09:50 launch), `+0x18` `Instance*`, `+0x20` per-instance owner object.
+The stable identity of a signal is the `(EventDescriptor*, Instance*)` pair;
+the connections table is two-level `connections[descriptor][instance]`.
+
+`global_State.udatadirect` (`+0x930`, stride 0x48) is populated for tag 52
+(instances) only: `index`/`newindex`/`namecall` = `0xab77aa4`/`0xab78688`/
+`0xab789a4` (RVAs in the 09:50 launch) with cached `__index`/`__newindex`/
+`__namecall` closures. Tag 51 (signals) has an all-zero entry, so signal
+method lookup always goes through the metatable's `__index` (a C function),
+including `sig:Connect(...)` (the `LOP_NAMECALLUDATA` fast path falls back to
+`LOP_NAMECALL` and patches the instruction). Wrapping `mt.__index` therefore
+intercepts every signal method lookup.
+
+Callback properties (`BindableFunction.OnInvoke`, ...) are write-only from Lua:
+the engine stores the function internally and reading the property raises or
+returns nil. Tracking `instance[prop] = fn` needs both paths: the direct-access
+`__newindex` handler (`LOP_SETUDATAKS`) and the metatable `__newindex` used
+after an instruction site falls back to `LOP_SETTABLEKS`. The direct handler's
+cached metamethod TValue is replaced by a marker closure whose `f` is the
+engine's original `__newindex` C function and whose upvalue 1 is the recording
+wrapper, so a later `hookmetamethod(instance, "__newindex", hook)` still gets a
+working `old`.
+
+`lua_pushthread` is not exported by the 2.751.1608 binary (not in the offset
+set), so the connection `Thread` field uses `coroutine.running()` from the
+globals table.

@@ -2054,7 +2054,7 @@ void testLuauEnvironment() {
   const char* const* names = executor::LuauEnvironment::globalNames();
   size_t nameCount = 0;
   while (names[nameCount]) ++nameCount;
-  CHECK_EQ(nameCount, size_t(111));
+  CHECK_EQ(nameCount, size_t(118));
   CHECK_EQ(g_fakeLuau.globals.size(), nameCount);
   for (size_t i = 0; i < g_fakeLuau.globals.size() && i < nameCount; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
@@ -2077,12 +2077,12 @@ void testLuauEnvironment() {
         name == "http" || name == "crypt" || name == "base64" || name == "consolecreate" ||
         name == "consoledestroy" || name == "rconsolesettitle" || name == "consolesettitle" ||
         name == "consoleinput" || name == "consoleprint" || name == "dumpstring" ||
-        name == "checkclosure" || name == "isourclosure") {
+        name == "checkclosure" || name == "isourclosure" || name == "queueonteleport") {
       continue;
     }
     CHECK(registeredIndex(names[i]) != static_cast<size_t>(-1));
   }
-  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 10);
+  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 9);
   CHECK_EQ(g_fakeLuau.registered.size(), g_fakeLuau.functions.size());
   CHECK_EQ(g_fakeLuau.closurePointers.size(), g_fakeLuau.functions.size());
   // getgenv table: __index wired to the game globals, anchored in the globals;
@@ -3954,7 +3954,7 @@ void testLuauEnvironment() {
   executor::LuauEnvironment noFs(noFilesystem);
   CHECK(noFs.install(&thirdState, &reason));
   // Missing luaL_error also disables loadfile/dofile, the clipboard group and request.
-  CHECK_EQ(g_fakeLuau.globals.size(), nameCount - 53);
+  CHECK_EQ(g_fakeLuau.globals.size(), nameCount - 60);
   bool hasReadfile = false;
   bool hasClipboard = false;
   for (const auto& name : g_fakeLuau.globals) {

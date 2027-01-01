@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <dispatch/dispatch.h>
 
+#include <cstring>
 #include <string>
 
 #include "unitedone/c_api.h"
@@ -65,6 +66,52 @@ std::string configuredToken(NSString* configPath) {
   return std::string(token.UTF8String);
 }
 
+// queue_on_teleport: the Lua side appends scripts to
+// Documents/UnitedOne/workspace/queue_on_teleport.lua. The dylib stays loaded
+// across a teleport inside the same app process, so a timer watches the
+// DataModel place id and runs (then deletes) the queued script when the place
+// changes.
+void startTeleportQueueWatcher(void) {
+  static dispatch_source_t timer = nullptr;
+  if (timer != nullptr) return;
+  timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                 dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+  if (timer == nullptr) return;
+  dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+                            2 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
+  dispatch_source_set_event_handler(timer, ^{
+    int ok = 0;
+    const int64_t place = u1_place_id(gContext, &ok);
+    static int64_t lastPlace = 0;
+    if (ok == 0 || place <= 0) return;
+    if (lastPlace == 0) {
+      lastPlace = place;
+      return;
+    }
+    if (place == lastPlace) return;
+    lastPlace = place;
+    NSString* queuePath = @"queue_on_teleport.lua";
+    const int needed = u1_read_file(gContext, queuePath.UTF8String, nullptr, 0);
+    if (needed <= 0) return;
+    std::string source(static_cast<size_t>(needed), '\0');
+    if (u1_read_file(gContext, queuePath.UTF8String, source.data(), needed) != 0) return;
+    source.resize(std::strlen(source.c_str()));
+    if (source.empty()) return;
+    char message[512] = {};
+    const int exec = u1_execute(gContext, source.c_str(), "queue_on_teleport", message,
+                                static_cast<int>(sizeof(message)));
+    if (exec == 0) {
+      bootstrapLog([NSString stringWithFormat:@"ran queued teleport script (place %lld)",
+                                              (long long)place]);
+    } else {
+      bootstrapLog([NSString stringWithFormat:@"queued teleport script failed: %s",
+                                              message[0] ? message : u1_last_error(gContext)]);
+    }
+    u1_delete_file(gContext, queuePath.UTF8String);
+  });
+  dispatch_resume(timer);
+}
+
 }  // namespace
 
 extern "C" void u1_ios_bootstrap_start(int port, const char* token) {
@@ -105,6 +152,7 @@ extern "C" void u1_ios_bootstrap_start(int port, const char* token) {
       bootstrapLog([NSString stringWithFormat:
                                  @"test console listening on http://127.0.0.1:%d (token: %s)",
                                  u1_server_port(gContext), tokenValue.c_str()]);
+      startTeleportQueueWatcher();
     } else {
       bootstrapLog([NSString stringWithFormat:@"failed to start test console: %s",
                                                  u1_last_error(gContext)]);
