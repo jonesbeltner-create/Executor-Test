@@ -121,6 +121,8 @@ def main():
     ap.add_argument("--bundle-build", default=None, help="rewrite CFBundleVersion")
     ap.add_argument("--display-name", default=None, help="rewrite CFBundleDisplayName")
     ap.add_argument("--keep-provision", action="store_true", help="keep embedded.mobileprovision")
+    ap.add_argument("--resource", action="append", default=[], metavar="HOST:REL",
+                    help="copy HOST file into the app bundle at REL (repeatable)")
     args = ap.parse_args()
 
     if not os.path.isfile(args.ipa):
@@ -197,6 +199,23 @@ def main():
             print(f"      bundle_id={info.get('CFBundleIdentifier')} version={info.get('CFBundleShortVersionString')}")
         else:
             print("      unchanged")
+
+        if args.resource:
+            print(f"[5b/6] adding {len(args.resource)} resource(s) to the app bundle")
+            for spec in args.resource:
+                if ":" not in spec:
+                    raise SystemExit(f"--resource expects HOST:REL, got {spec}")
+                host, rel = spec.split(":", 1)
+                if not os.path.isfile(host):
+                    raise SystemExit(f"resource not found: {host}")
+                rel = rel.lstrip("/")
+                if ".." in rel.split("/"):
+                    raise SystemExit(f"resource path must stay inside the bundle: {rel}")
+                dest = os.path.join(app, rel.replace("/", os.sep))
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.copyfile(host, dest)
+                os.chmod(dest, 0o644)
+                print(f"      {host} -> {app_name}/{rel} ({os.path.getsize(dest)} bytes)")
 
         print(f"[6/6] writing {args.out}")
         rezip(work, args.out)

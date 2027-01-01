@@ -6,6 +6,8 @@
 
 #include "unitedone/c_api.h"
 
+extern "C" void u1_ios_ui_start(void);
+
 // UnitedOne iOS dylib bootstrap.
 //
 // Loaded into Roblox through LC_LOAD_DYLIB injection. The constructor does
@@ -134,6 +136,19 @@ extern "C" void u1_ios_bootstrap_start(int port, const char* token) {
     std::string tokenValue = (token && *token) ? std::string(token) : configuredToken(configPath);
 
     NSString* offsetsPath = [documents stringByAppendingPathComponent:@"unitedone_offsets.json"];
+    // First launch of a bundled build: seed Documents/unitedone_offsets.json from
+    // the copy shipped inside the app bundle so the executor works out of the box.
+    if (![[NSFileManager defaultManager] fileExistsAtPath:offsetsPath]) {
+      NSString* bundled = [[NSBundle mainBundle] pathForResource:@"unitedone_offsets" ofType:@"json"];
+      if (bundled.length > 0) {
+        NSError* copyError = nil;
+        if ([[NSFileManager defaultManager] copyItemAtPath:bundled toPath:offsetsPath error:&copyError]) {
+          bootstrapLog(@"seeded Documents/unitedone_offsets.json from the app bundle");
+        } else {
+          bootstrapLog([NSString stringWithFormat:@"could not seed offsets: %@", copyError]);
+        }
+      }
+    }
     if ([[NSFileManager defaultManager] fileExistsAtPath:offsetsPath]) {
       NSString* json = [NSString stringWithContentsOfFile:offsetsPath
                                                 encoding:NSUTF8StringEncoding
@@ -153,6 +168,7 @@ extern "C" void u1_ios_bootstrap_start(int port, const char* token) {
                                  @"test console listening on http://127.0.0.1:%d (token: %s)",
                                  u1_server_port(gContext), tokenValue.c_str()]);
       startTeleportQueueWatcher();
+      u1_ios_ui_start();
     } else {
       bootstrapLog([NSString stringWithFormat:@"failed to start test console: %s",
                                                  u1_last_error(gContext)]);

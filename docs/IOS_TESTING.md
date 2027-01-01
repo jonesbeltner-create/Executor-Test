@@ -124,7 +124,60 @@ attached and executed against the live game:
   20/20 previous suites + 30/30 stress requests in 1.11 s, no new crash
   reports.
 
-Latest build (2027-01-01, Batch G: `game:HttpGet` shim and instance-list GC nudge):
+Latest build (2027-01-01, Batch H: native UnitedOne UI overlay and script hub):
+`ios/UnitedOneUI.mm` (new, Objective-C++/ARC, UIKit) is the in-app menu that
+`u1_ios_bootstrap_start` starts right after the console server. It adds a
+draggable round "U1" button (position saved in NSUserDefaults `u1_fab_x` /
+`u1_fab_y`) and a dark rounded panel with five tabs:
+- **Home**: Roblox 2.751.1608, Executor ("Attached" only when the DataModel's
+  PlaceId > 0, "Waiting for game" on the Roblox home screen), Place, Identity,
+  Offsets count, plus "Attach now", "Run from clipboard", "Copy console link".
+- **Scripts**: lists `Documents/UnitedOne/workspace` `.lua`/`.txt` files with
+  Run buttons; tapping a row opens the full-panel editor (name field,
+  monospaced code view, Save / Save & Run, keyboard-aware layout with a Done
+  accessory); "＋ New script" starts a new file.
+- **Hub**: ScriptBlox (`/api/script/trending`, `/api/script/search`) and
+  RScripts (`/api/v2/scripts`, ordered by views, `search=`) over NSURLSession;
+  rows show provider, game, views and KEY / PATCHED / VERIFIED tags with Run
+  and Save (saves the `loadstring(game:HttpGet("…"))()` loader into the
+  workspace); "Load more" pages through results.
+- **Console**: tail (6000 chars) of `Documents/UnitedOne/console.log`, Clear.
+- **Settings**: thread identity 2..8, "Attach automatically"
+  (`u1_auto_attach_off`), "Show floating button", About.
+
+The overlay is a passthrough container (`U1PassthroughView` returns nil from
+`hitTest` for itself) added to Roblox's key window, so touches outside our
+controls reach the game; a 1 s timer re-fronts it, refreshes the status and
+auto-attaches on a background queue (`u1_attach_self` + `u1_opcode_map_load`,
+logged as `[ui] auto-attached`). `u1ExecuteAsync` runs scripts on a serial
+queue after checking PlaceId > 0 ("Join a game first — scripts run inside a
+game, not on the Roblox home screen." otherwise); before the first run it hooks
+`print` with `hookfunction(print, …)` so print output reaches the Console tab
+through `rconsoleprint` while `print` stays Roblox's own C closure
+(`iscclosure(print) == true`, `islclosure(print) == false`,
+`isexecutorclosure(print) == false`). `ios/UnitedOneBootstrap.mm` seeds
+`Documents/unitedone_offsets.json` from the app-bundle
+`unitedone_offsets.json` on first launch; `tools/patch_ipa.py` gained
+`--resource HOST:REL` and the pipeline bundles
+`data/unitedone_offsets_ios.json` into the IPA as
+`Payload/Roblox.app/unitedone_offsets.json`; `ios/UnitedOne.mm` exports
+`u1_ios_log_line`.
+
+**Verified on device 2027-01-01 (iPhone, iOS 27.2.1, Roblox 2.751.1608, place
+155615604, portrait and landscape):** the floating U1 button sits over the
+Roblox home screen and over the game, the panel opens/closes, all five tabs
+render in portrait and landscape (content scrolls in landscape), Home shows
+Attached + 155615604 + identity 8 + 176 entries, auto-attach fires on launch
+without touching anything, Scripts Run executed `newscript.lua` in-game, the
+editor opens/saves, the Hub listed 20 ScriptBlox trending and 16 RScripts
+results, Save wrote `Blox_Fruit_HoHo_Hub.lua`, Run executed ScriptBlox
+"Keyless Multi-Feature Script" (its Life Hub GUI appeared in-game, "finished:
+script yielded") and "AK ADMIN UNIVERSAL" / "Infinite Yield Admin", and
+`print("HOOK_TEST", 1)` showed up in the Console tab as one line; no new crash
+reports (last `/Roblox-2027-01-01-064608.ips`), host suite 1750 checks, UNC 81
+PASS / 2 FAIL (getscriptclosure, debug.getstack) / MISSING 0, sUNC 81/84.
+
+Previous build (2027-01-01, Batch G: `game:HttpGet` shim and instance-list GC nudge):
 `LuauEnvironment` installs 124 globals (unchanged); the iOS offset set is
 unchanged (176 entries, both JSONs byte-identical). The 0.751 DataModel has no
 `HttpGet` member, so `installInstanceIndexTracking` wraps the instance

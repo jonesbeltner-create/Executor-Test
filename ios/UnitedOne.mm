@@ -344,6 +344,14 @@ extern "C" int u1_ios_is_active(void) {
   return active ? 1 : 0;
 }
 
+extern "C" void u1_ios_log_line(const char *text) {
+  @autoreleasepool {
+    NSString *line = text ? [NSString stringWithUTF8String:text] : @"";
+    if (line.length == 0) return;
+    appendConsoleLog(line);
+  }
+}
+
 extern "C" void u1_ios_console_write(int kind, const char *text) {
   @autoreleasepool {
     NSString *body = text ? [NSString stringWithUTF8String:text] : @"";

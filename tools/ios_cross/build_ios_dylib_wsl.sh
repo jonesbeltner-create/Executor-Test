@@ -91,7 +91,7 @@ for f in third_party/luau/Common/src/*.cpp third_party/luau/Ast/src/*.cpp \
   "$CC" "${FLAGS[@]}" "${LUAU_INC[@]}" -w -c "$f" -o "$CACHE/obj/$(echo "$f" | tr '/' '_').o"
 done
 echo "== Compiling Objective-C++ bridge"
-for f in ios/UnitedOne.mm ios/UnitedOneBootstrap.mm; do
+for f in ios/UnitedOne.mm ios/UnitedOneBootstrap.mm ios/UnitedOneUI.mm; do
   "$CC" "${FLAGS[@]}" -fobjc-arc -c "$f" -o "$CACHE/obj/$(echo "$f" | tr '/' '_').o"
 done
 
