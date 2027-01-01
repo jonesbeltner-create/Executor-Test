@@ -16,7 +16,15 @@ ol{padding-left:1.25rem} small{color:#555} h2{font-size:1.05rem;margin-top:2rem}
 </ol>
 <a class="install" href="itms-services://?action=download-manifest&amp;url=https%3A%2F%2Fjonesbeltner-create.github.io%2FExecutor-Test%2Fmanifest.plist">Install Roblox</a>
 <h2>Stuck on &ldquo;Waiting&hellip;&rdquo;</h2>
-<p><small>Delete the stuck icon <b>and</b> the App Store Roblox, switch to Wi-Fi, then tap the button again. Don't lock the phone or leave Safari during the download.</small></p>
+<p><small>Delete the stuck icon <b>and</b> the App Store Roblox, then tap the button again. Don't lock the phone or leave Safari during the download (~100 MB). If it still sticks:</small></p>
+<ul><small>
+<li>Restart the iPhone, then retry.</li>
+<li>Try another network: Wi-Fi instead of cellular, or cellular instead of Wi-Fi.</li>
+<li>Wi-Fi &rarr; tap the <b>(i)</b> next to your network &rarr; turn <b>Low Data Mode</b> off, and <b>Limit IP Address Tracking</b> off.</li>
+<li>Check storage: Settings &rarr; General &rarr; iPhone Storage (needs about 1 GB free).</li>
+<li>Settings &rarr; General &rarr; VPN &amp; Device Management: remove any VPN/DNS profile; Settings &rarr; Wi-Fi &rarr; Configure DNS &rarr; Automatic.</li>
+<li>Needs iOS 14 or newer (any arm64 iPhone).</li>
+</small></ul>
 <h2>&ldquo;Internet connection required&rdquo; or &ldquo;integrity could not be verified&rdquo;</h2>
 <p><small>iOS verifies the certificate online at <code>ppq.apple.com</code>, and a DNS profile or VPN blocks it. Remove it: Settings &rarr; General &rarr; <b>VPN &amp; Device Management</b> &rarr; tap any DNS profile (SideInstaller, anti-revoke, &hellip;) &rarr; <b>Remove Profile</b>; Settings &rarr; Wi-Fi &rarr; <b>Configure DNS</b> &rarr; <b>Automatic</b>; turn any VPN off. Then tap Install again on Wi-Fi.</small></p>
 <p><small>Still failing? Use GBox or E-Sign: <a href="https://github.com/jonesbeltner-create/Executor-Test/blob/main/docs/INSTALL_FOR_USERS.md">install guide</a>.</small></p>
