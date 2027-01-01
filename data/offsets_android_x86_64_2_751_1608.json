@@ -1,0 +1,122 @@
+{
+  "schema": "unitedone.offsets/1",
+  "platform": "android",
+  "module": "libroblox.so",
+  "hyperion_module": "libroblox.so",
+  "channel": "0.751.0.7511608",
+  "hash": "android-x86_64-upio-2.751.1608",
+  "note": "x86_64 Android offsets from the public offsets.upio.dev dump (Roblox 2.751.1608, dumped by upio/mstudio45, 551 entries). Struct offsets are ABI independent; the rva entries are x86_64 addresses and are wrong for arm64. The dump has no Luau function RVAs, opcode tables, GlobalState(Xor) or FFlags.Registry, so this set is attach-only: it cannot execute scripts. offsets.upio.dev names FakeDataModel.Pointer as the address of the FakeDataModel object, not the address of a pointer slot holding it.",
+  "source": "https://offsets.upio.dev/",
+  "dumped_by": "upio, mstudio45",
+  "dumped_at": "16:07 01/01/2027",
+  "entries": {
+    "FakeDataModel.RealDataModel": {
+      "kind": "offset",
+      "value": 504
+    },
+    "DataModel.PlaceId": {
+      "kind": "offset",
+      "value": 400
+    },
+    "DataModel.GameLoaded": {
+      "kind": "offset",
+      "value": 1064
+    },
+    "DataModel.UniverseId": {
+      "kind": "offset",
+      "value": 392
+    },
+    "DataModel.CreatorId": {
+      "kind": "offset",
+      "value": 384
+    },
+    "DataModel.Workspace": {
+      "kind": "offset",
+      "value": 336
+    },
+    "Instance.Name": {
+      "kind": "offset",
+      "value": 104
+    },
+    "Instance.Parent": {
+      "kind": "offset",
+      "value": 96
+    },
+    "Instance.Children": {
+      "kind": "offset",
+      "value": 112
+    },
+    "Instance.ClassDescriptor": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Instance.ClassName": {
+      "kind": "offset",
+      "value": 8
+    },
+    "TaskScheduler.JobStart": {
+      "kind": "offset",
+      "value": 208
+    },
+    "TaskScheduler.JobEnd": {
+      "kind": "offset",
+      "value": 216
+    },
+    "TaskScheduler.JobName": {
+      "kind": "offset",
+      "value": 24
+    },
+    "TaskScheduler.FrameDelay": {
+      "kind": "offset",
+      "value": 184
+    },
+    "VisualEngine.FakeDataModel": {
+      "kind": "offset",
+      "value": 2784
+    },
+    "ScriptContext.RequireBypass": {
+      "kind": "offset",
+      "value": 2768
+    },
+    "Scripts.LocalBytecode": {
+      "kind": "offset",
+      "value": 360
+    },
+    "Scripts.ModuleBytecode": {
+      "kind": "offset",
+      "value": 272
+    },
+    "Bytecode.Pointer": {
+      "kind": "offset",
+      "value": 40
+    },
+    "Bytecode.Size": {
+      "kind": "offset",
+      "value": 32
+    },
+    "DataModel.ScriptContext": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Instance.NameString": {
+      "kind": "offset",
+      "value": 0
+    },
+    "DataModel.Children": {
+      "kind": "offset",
+      "value": 112
+    },
+    "FakeDataModel.Pointer": {
+      "kind": "rva",
+      "value": 126439848
+    },
+    "TaskScheduler.Pointer": {
+      "kind": "rva",
+      "value": 129934840
+    },
+    "VisualEngine.Pointer": {
+      "kind": "rva",
+      "value": 129640616
+    }
+  }
+}

@@ -1,0 +1,240 @@
+{
+  "binary": "libroblox.so arm64-v8a 2.751.1608 (113,004,976 bytes, stripped)",
+  "method": "tools/android_offsets/match_ios_to_android.py (window hash + banded LCS against the verified iOS 2.751.1608 set) and scan_strings.py anchors",
+  "status": "static derivation only - not executed on an Android device",
+  "min_ratio": 0.8,
+  "entries": {
+    "Luau.IdentityCapabilities": {
+      "rva": 34693388,
+      "ratio": 1.0,
+      "lcs": "10/10",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x148f214)"
+    },
+    "Luau.luaF_findupval": {
+      "rva": 37323252,
+      "ratio": 0.807,
+      "lcs": "46/57",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20cd448)"
+    },
+    "Luau.luaL_argerrorL": {
+      "rva": 52564816,
+      "ratio": 0.827,
+      "lcs": "43/52",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20c1588)"
+    },
+    "Luau.luaL_checklstring": {
+      "rva": 37321388,
+      "ratio": 0.929,
+      "lcs": "13/14",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20c1864)"
+    },
+    "Luau.luaL_errorL": {
+      "rva": 40653440,
+      "ratio": 0.842,
+      "lcs": "16/19",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20c1658)"
+    },
+    "Luau.luaL_newmetatable": {
+      "rva": 70083928,
+      "ratio": 0.825,
+      "lcs": "47/57",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20c189c)"
+    },
+    "Luau.luaL_optlstring": {
+      "rva": 37789216,
+      "ratio": 0.967,
+      "lcs": "29/30",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20c17ec)"
+    },
+    "Luau.luaL_tolstring": {
+      "rva": 37873320,
+      "ratio": null,
+      "evidence": "refs \"'__tostring' must return a string\" (0x241e700)"
+    },
+    "Luau.lua_call": {
+      "rva": 37941948,
+      "ratio": 0.86,
+      "lcs": "37/43",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bf900)"
+    },
+    "Luau.lua_getmetatable": {
+      "rva": 36415564,
+      "ratio": 0.927,
+      "lcs": "76/82",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20befbc)"
+    },
+    "Luau.lua_getreadonly": {
+      "rva": 52474272,
+      "ratio": 0.827,
+      "lcs": "43/52",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20beeec)"
+    },
+    "Luau.lua_getupvalue": {
+      "rva": 52477648,
+      "ratio": 0.907,
+      "lcs": "97/107",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20c0784)"
+    },
+    "Luau.lua_insert": {
+      "rva": 37941764,
+      "ratio": 0.848,
+      "lcs": "39/46",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bceb0)"
+    },
+    "Luau.lua_pushcclosurek": {
+      "rva": 36412748,
+      "ratio": 0.944,
+      "lcs": "85/90",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20be500)"
+    },
+    "Luau.lua_pushlstring": {
+      "rva": 36410752,
+      "ratio": 0.922,
+      "lcs": "47/51",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20be30c)"
+    },
+    "Luau.lua_pushnil": {
+      "rva": 36417828,
+      "ratio": 0.852,
+      "lcs": "23/27",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20be088)"
+    },
+    "Luau.lua_pushvalue": {
+      "rva": 36408080,
+      "ratio": 0.893,
+      "lcs": "50/56",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bd0a8)"
+    },
+    "Luau.lua_rawget": {
+      "rva": 36410956,
+      "ratio": 0.884,
+      "lcs": "38/43",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20beaf8)"
+    },
+    "Luau.lua_rawgeti": {
+      "rva": 37339132,
+      "ratio": 0.859,
+      "lcs": "110/128",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20beba4)"
+    },
+    "Luau.lua_rawset": {
+      "rva": 37789736,
+      "ratio": 0.911,
+      "lcs": "51/56",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bf474)"
+    },
+    "Luau.lua_remove": {
+      "rva": 36411748,
+      "ratio": 0.838,
+      "lcs": "31/37",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bce1c)"
+    },
+    "Luau.lua_replace": {
+      "rva": 37291920,
+      "ratio": 0.912,
+      "lcs": "73/80",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bcf68)"
+    },
+    "Luau.lua_setfenv": {
+      "rva": 52475664,
+      "ratio": 0.885,
+      "lcs": "46/52",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bf830)"
+    },
+    "Luau.lua_setmetatable": {
+      "rva": 36415304,
+      "ratio": 0.892,
+      "lcs": "58/65",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bf72c)"
+    },
+    "Luau.lua_setreadonly": {
+      "rva": 36414416,
+      "ratio": 0.903,
+      "lcs": "28/31",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bee70)"
+    },
+    "Luau.lua_toboolean": {
+      "rva": 37326688,
+      "ratio": 0.938,
+      "lcs": "30/32",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bd7f4)"
+    },
+    "Luau.lua_tocfunction": {
+      "rva": 52474996,
+      "ratio": 0.935,
+      "lcs": "29/31",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bdd00)"
+    },
+    "Luau.lua_tonumberx": {
+      "rva": 37704468,
+      "ratio": 0.805,
+      "lcs": "33/41",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bd608)"
+    },
+    "Luau.lua_topointer": {
+      "rva": 37728824,
+      "ratio": 0.943,
+      "lcs": "33/35",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x20bdffc)"
+    },
+    "Luau.luau_load": {
+      "rva": 52493232,
+      "ratio": null,
+      "evidence": "refs \"%s: bytecode version mismatch\" (0x32102e4), \"%s: bytecode type version mismatch\" (0x3210394), \"%s: bytecode corrupted\" (0x32103f0)"
+    },
+    "TaskScheduler.GetTargetFps": {
+      "rva": 35062032,
+      "ratio": 0.9,
+      "lcs": "54/60",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x2c6c5d0)"
+    },
+    "TaskScheduler.SetFrameDelay": {
+      "rva": 105612592,
+      "ratio": 0.857,
+      "lcs": "54/63",
+      "evidence": "LCS match against the iOS function (iOS RVA 0x2c6c6c0)"
+    }
+  },
+  "below_threshold": {
+    "Luau.luaL_checktype": {
+      "rva": 99348540,
+      "ratio": 0.722,
+      "lcs": "13/18"
+    },
+    "Luau.lua_checkstack": {
+      "rva": 37725868,
+      "ratio": 0.771,
+      "lcs": "37/48"
+    },
+    "Luau.lua_newthread": {
+      "rva": 37290080,
+      "ratio": 0.746,
+      "lcs": "50/67"
+    },
+    "Luau.lua_next": {
+      "rva": 52476696,
+      "ratio": 0.769,
+      "lcs": "180/234"
+    },
+    "Luau.lua_pushnumber": {
+      "rva": 36410824,
+      "ratio": 0.788,
+      "lcs": "26/33"
+    },
+    "Luau.lua_rawseti": {
+      "rva": 52475404,
+      "ratio": 0.78,
+      "lcs": "92/118"
+    },
+    "Luau.lua_tointegerx": {
+      "rva": 37321024,
+      "ratio": 0.768,
+      "lcs": "63/82"
+    },
+    "Luau.lua_touserdata": {
+      "rva": 52474848,
+      "ratio": 0.784,
+      "lcs": "76/97"
+    }
+  }
+}

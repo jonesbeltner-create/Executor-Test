@@ -100,28 +100,56 @@ Anchor-confirmed (string xrefs inside the function):
 | `Luau.luaG_concaterror` | ~0x320df0c | references `"attempt to concatenate %s with %s"` (0x320df6c) |
 | `Luau.luaG_aritherror` | ~0x320df3c | references `"attempt to perform arithmetic (%s) on %s and %s"` (0x320dfe0) |
 
-## Not derived yet
+## Output files
+
+| File | What it is |
+|---|---|
+| `data/offsets_android_x86_64_2_751_1608.json` | the public offsets.upio.dev x86_64 dump converted to `unitedone.offsets/1` (27 entries, attach-ready for an x86_64 build, no Luau/opcode/GlobalState entries) |
+| `data/offsets_android_2_751_1608.json` | arm64 set: struct offsets from the public dump (ABI independent) + Luau struct layouts from the iOS set + 32 derived arm64 RVAs (124 entries) — **not ready**, no arm64 globals |
+| `tools/android_offsets/derived_arm64_2_751_1608.json` | provenance table for the derived arm64 RVAs (ratio / anchors per entry, plus `below_threshold` candidates) |
+| `tools/android_offsets/from_web_dump.py` | converts the public dump into either document (`--abi x86_64` / `--abi arm64`) |
+| `tools/android_offsets/make_derived_table.py` | turns the matcher JSON into the derived table (ratio >= 0.80, one entry per address, anchors on top) |
+
+```bash
+python3 tools/android_offsets/make_derived_table.py android_matches.json \
+  tools/android_offsets/derived_arm64_2_751_1608.json
+python3 tools/android_offsets/from_web_dump.py upio_android_x64_2_751_1608.json \
+  data/offsets_android_x86_64_2_751_1608.json --abi x86_64
+python3 tools/android_offsets/from_web_dump.py upio_android_x64_2_751_1608.json \
+  data/offsets_android_2_751_1608.json --abi arm64
+node tools/check_offsets.mjs data/offsets_android_2_751_1608.json --allow-incomplete
+```
+
+## Not derived yet (arm64)
 
 - **Globals**: `FakeDataModel.Pointer`, `VisualEngine.Pointer`,
   `TaskScheduler.Pointer`, `FFlags.Registry`, `OpcodeLookupTable`,
   `OpcodeDecodeTable`, `Luau.IdentityCapabilities`, `CurrentThreadContext`,
-  `EnterThreadContext`, `LeaveThreadContext`. The x86_64 Android dump
-  (`offsets.upio.dev`, 551 entries) lists RVAs for `FakeDataModel.Pointer`
-  (0x7893a28), `TaskScheduler.Pointer` (0x7be43f8), `VisualEngine.Pointer`
-  (0x7ba2aa8), but those are x86_64 addresses and its `FakeDataModel.Pointer`
-  points at a static object (written by a static initializer with vtable
-  stores), not a pointer slot — so it does not transfer to arm64 either way.
-- **Functions with ratio < 0.6** (`lua_resume` 0.40, `lua_newstate` 0.44,
+  `EnterThreadContext`, `LeaveThreadContext`, `ScriptContext.GlobalStateXor`.
+  The x86_64 Android dump (`offsets.upio.dev`, 551 entries) lists RVAs for
+  `FakeDataModel.Pointer` (0x7893a28), `TaskScheduler.Pointer` (0x7be43f8),
+  `VisualEngine.Pointer` (0x7ba2aa8), but those are x86_64 addresses and its
+  `FakeDataModel.Pointer` points at a static object (written by a static
+  initializer with vtable stores), not a pointer slot — so it does not
+  transfer to arm64 either way.
+- **Functions below the 0.80 threshold** (`lua_newthread` 0.75,
+  `lua_tointegerx` 0.77, `lua_next` 0.77, `lua_checkstack` 0.77,
+  `lua_rawseti` 0.78, `lua_touserdata` 0.78, `lua_pushnumber` 0.79,
+  `lua_getfield` 0.80 but 4 bytes from `lua_rawgeti`, `luaL_checktype` 0.72)
+  are kept in `below_threshold` in the derived table and are not in the offset
+  document.
+- **Functions with ratio < 0.7** (`lua_resume` 0.40, `lua_newstate` 0.44,
   `lua_settop` 0.49, `lua_tolstring` 0.54, `lua_clonefunction` 0.54,
   `lua_setupvalue` 0.44, `luaD_rawrunprotected` 0.44, `lua_callyieldable` 0.46,
   `luaC_barrier` 0.45, `luaF_close` 0.33, `lua_error` 0.60, `lua_type` 0.68,
   `lua_setfield` 0.69, `lua_pushboolean` 0.66, `lua_pushinteger` 0.65,
-  `luaL_typeerrorL` 0.69, `luaL_getmetafield` 0.66, `luaL_tolstring` 0.60,
-  `luaL_typename` 0.58, `luaL_optinteger` 0.58, `lua_pushstring` 0.66,
-  `lua_newuserdatatagged` 0.66, `luaS_newudata` 0.52) —
-  these are long functions where the 400-instruction window and compiler
-  differences between the iOS and Android builds lower the score; they need
-  either longer sequences + anchor checks or on-device verification.
+  `luaL_typeerrorL` 0.69, `luaL_getmetafield` 0.66, `luaL_typename` 0.58,
+  `luaL_optinteger` 0.58, `lua_pushstring` 0.66,
+  `lua_newuserdatatagged` 0.66, `luaS_newudata` 0.52, `luaL_checknumber` 0.64,
+  `luaL_checklstring` 0.93 but only 14 instructions) —
+  long functions where the 400-instruction window and compiler differences
+  between the iOS and Android builds lower the score; they need longer
+  sequences + anchor checks or on-device verification.
   `lua_getfenv` scored 0.78 but landed on the same address as `lua_pushvalue`
   (0x22b8b10), so it is treated as unresolved until checked by hand.
 - **Missing on iOS too**: `lua_pcall`, `lua_pushthread`, `lua_gettop`,
@@ -131,21 +159,24 @@ Anchor-confirmed (string xrefs inside the function):
   iOS where both exist (`DataModel.PlaceId` 400, `DataModel.GameLoaded` 1064,
   `Instance.Parent` 96, `Instance.ClassDescriptor` 24, `Instance.Name` 104,
   `FakeDataModel.RealDataModel` 504, `TaskScheduler.JobStart` 208,
-  `TaskScheduler.JobEnd` 216, `TaskScheduler.JobName` 24); conflicts exist for
-  `Instance.Children` (x86_64 `ChildrenStart` 112 vs iOS 152) and
-  `Bytecode.Pointer` (x86_64 40 vs iOS 24) and are unresolved.
-- **No `data/offsets_android_2_751_1608.json` yet** — nothing in this file has
-  been verified on an Android device or emulator (none available on the build
-  machine), so the offsets file is deliberately not generated/shipped until
-  the remaining entries are derived and checked.
+  `TaskScheduler.JobEnd` 216, `TaskScheduler.JobName` 24,
+  `VisualEngine.FakeDataModel` 2784, `Scripts.LocalBytecode` 360,
+  `Scripts.ModuleBytecode` 272); the Android-only ones are
+  `Instance.Children` 112 (iOS 152; `ChildrenEnd` 8 is the end pointer inside
+  the vector, which matches the engine's `{begin, end}` read) and
+  `Bytecode.Pointer` 40 (iOS 24).
+- **Nothing here was verified on an Android device or emulator** (none
+  available on the build machine).
 
 ## Next steps
 
-1. Extend the matcher: longer sequences (whole function, not 400 insns),
+1. Derive the arm64 globals: the arm64 `libroblox.so` keeps RTTI type names
+   (`N3RBX23DataModelServicesBinderE` is in `.rodata`), so walk
+   typeinfo -> vtable -> `.data.rel.ro`/`.bss` static objects, and/or match the
+   x86_64 static initializers of the `FakeDataModel`/`TaskScheduler`/
+   `VisualEngine` singletons.
+2. Extend the matcher: longer sequences (whole function, not 400 insns),
    operand-aware matching (ignore register numbers), and string-anchor
    verification for every candidate.
-2. Derive the globals: locate the arm64 static initializers that write the
-   vtable/pointer (cross-reference the x86_64 dump's structure) or find the
-   DataModel/ScriptContext accessor code via the RTTI type names in `.rodata`.
 3. Verify on an arm64 Android device/emulator (read `/proc/<pid>/maps` + `mem`
    of `com.roblox.client`) before shipping the offsets file.

@@ -1,0 +1,510 @@
+{
+  "schema": "unitedone.offsets/1",
+  "platform": "android",
+  "module": "libroblox.so",
+  "hyperion_module": "libroblox.so",
+  "channel": "0.751.0.7511608",
+  "hash": "android-arm64-derived-2.751.1608",
+  "note": "arm64 Android offsets for Roblox 2.751.1608. Struct offsets come from the public offsets.upio.dev x86_64 dump (same Android build, struct layout is ABI independent); Luau struct layouts are copied from the verified iOS set (same Luau source, same 64-bit clang ABI); Luau function RVAs are derived statically from the arm64 libroblox.so (iOS->Android matcher + string anchors, see tools/android_offsets/). NOT READY: the arm64 globals (FakeDataModel.Pointer, TaskScheduler.Pointer, VisualEngine.Pointer, ScriptContext.GlobalStateXor, OpcodeLookupTable, OpcodeDecodeTable, FFlags.Registry, Luau thread-context functions) and several Luau functions are not derived yet, and nothing here has been run on an Android device.",
+  "source": "https://offsets.upio.dev/",
+  "dumped_by": "upio, mstudio45",
+  "dumped_at": "16:07 01/01/2027",
+  "entries": {
+    "FakeDataModel.RealDataModel": {
+      "kind": "offset",
+      "value": 504
+    },
+    "DataModel.PlaceId": {
+      "kind": "offset",
+      "value": 400
+    },
+    "DataModel.GameLoaded": {
+      "kind": "offset",
+      "value": 1064
+    },
+    "DataModel.UniverseId": {
+      "kind": "offset",
+      "value": 392
+    },
+    "DataModel.CreatorId": {
+      "kind": "offset",
+      "value": 384
+    },
+    "DataModel.Workspace": {
+      "kind": "offset",
+      "value": 336
+    },
+    "Instance.Name": {
+      "kind": "offset",
+      "value": 104
+    },
+    "Instance.Parent": {
+      "kind": "offset",
+      "value": 96
+    },
+    "Instance.Children": {
+      "kind": "offset",
+      "value": 112
+    },
+    "Instance.ClassDescriptor": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Instance.ClassName": {
+      "kind": "offset",
+      "value": 8
+    },
+    "TaskScheduler.JobStart": {
+      "kind": "offset",
+      "value": 208
+    },
+    "TaskScheduler.JobEnd": {
+      "kind": "offset",
+      "value": 216
+    },
+    "TaskScheduler.JobName": {
+      "kind": "offset",
+      "value": 24
+    },
+    "TaskScheduler.FrameDelay": {
+      "kind": "offset",
+      "value": 184
+    },
+    "VisualEngine.FakeDataModel": {
+      "kind": "offset",
+      "value": 2784
+    },
+    "ScriptContext.RequireBypass": {
+      "kind": "offset",
+      "value": 2768
+    },
+    "Scripts.LocalBytecode": {
+      "kind": "offset",
+      "value": 360
+    },
+    "Scripts.ModuleBytecode": {
+      "kind": "offset",
+      "value": 272
+    },
+    "Bytecode.Pointer": {
+      "kind": "offset",
+      "value": 40
+    },
+    "Bytecode.Size": {
+      "kind": "offset",
+      "value": 32
+    },
+    "DataModel.ScriptContext": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Instance.NameString": {
+      "kind": "offset",
+      "value": 0
+    },
+    "DataModel.Children": {
+      "kind": "offset",
+      "value": 112
+    },
+    "Luau.IdentityCapabilities": {
+      "kind": "rva",
+      "value": 34693388
+    },
+    "Luau.luaF_findupval": {
+      "kind": "rva",
+      "value": 37323252
+    },
+    "Luau.luaL_argerrorL": {
+      "kind": "rva",
+      "value": 52564816
+    },
+    "Luau.luaL_checklstring": {
+      "kind": "rva",
+      "value": 37321388
+    },
+    "Luau.luaL_errorL": {
+      "kind": "rva",
+      "value": 40653440
+    },
+    "Luau.luaL_newmetatable": {
+      "kind": "rva",
+      "value": 70083928
+    },
+    "Luau.luaL_optlstring": {
+      "kind": "rva",
+      "value": 37789216
+    },
+    "Luau.luaL_tolstring": {
+      "kind": "rva",
+      "value": 37873320
+    },
+    "Luau.lua_call": {
+      "kind": "rva",
+      "value": 37941948
+    },
+    "Luau.lua_getmetatable": {
+      "kind": "rva",
+      "value": 36415564
+    },
+    "Luau.lua_getreadonly": {
+      "kind": "rva",
+      "value": 52474272
+    },
+    "Luau.lua_getupvalue": {
+      "kind": "rva",
+      "value": 52477648
+    },
+    "Luau.lua_insert": {
+      "kind": "rva",
+      "value": 37941764
+    },
+    "Luau.lua_pushcclosurek": {
+      "kind": "rva",
+      "value": 36412748
+    },
+    "Luau.lua_pushlstring": {
+      "kind": "rva",
+      "value": 36410752
+    },
+    "Luau.lua_pushnil": {
+      "kind": "rva",
+      "value": 36417828
+    },
+    "Luau.lua_pushvalue": {
+      "kind": "rva",
+      "value": 36408080
+    },
+    "Luau.lua_rawget": {
+      "kind": "rva",
+      "value": 36410956
+    },
+    "Luau.lua_rawgeti": {
+      "kind": "rva",
+      "value": 37339132
+    },
+    "Luau.lua_rawset": {
+      "kind": "rva",
+      "value": 37789736
+    },
+    "Luau.lua_remove": {
+      "kind": "rva",
+      "value": 36411748
+    },
+    "Luau.lua_replace": {
+      "kind": "rva",
+      "value": 37291920
+    },
+    "Luau.lua_setfenv": {
+      "kind": "rva",
+      "value": 52475664
+    },
+    "Luau.lua_setmetatable": {
+      "kind": "rva",
+      "value": 36415304
+    },
+    "Luau.lua_setreadonly": {
+      "kind": "rva",
+      "value": 36414416
+    },
+    "Luau.lua_toboolean": {
+      "kind": "rva",
+      "value": 37326688
+    },
+    "Luau.lua_tocfunction": {
+      "kind": "rva",
+      "value": 52474996
+    },
+    "Luau.lua_tonumberx": {
+      "kind": "rva",
+      "value": 37704468
+    },
+    "Luau.lua_topointer": {
+      "kind": "rva",
+      "value": 37728824
+    },
+    "Luau.luau_load": {
+      "kind": "rva",
+      "value": 52493232
+    },
+    "TaskScheduler.GetTargetFps": {
+      "kind": "rva",
+      "value": 35062032
+    },
+    "TaskScheduler.SetFrameDelay": {
+      "kind": "rva",
+      "value": 105612592
+    },
+    "Luau.CallbacksPostResume": {
+      "kind": "offset",
+      "value": 1664
+    },
+    "Luau.ClosureProto": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.ClosureEnv": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.ClosureUpvalues": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.ClosureIsC": {
+      "kind": "offset",
+      "value": 5
+    },
+    "Luau.ClosureNupvalues": {
+      "kind": "offset",
+      "value": 6
+    },
+    "Luau.ClosurePreload": {
+      "kind": "offset",
+      "value": 4
+    },
+    "Luau.ProtoConstants": {
+      "kind": "offset",
+      "value": 72
+    },
+    "Luau.ProtoConstantCount": {
+      "kind": "offset",
+      "value": 164
+    },
+    "Luau.ProtoProtos": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.ProtoProtoCount": {
+      "kind": "offset",
+      "value": 180
+    },
+    "Luau.ProtoNups": {
+      "kind": "offset",
+      "value": 5
+    },
+    "Luau.ProtoNumParams": {
+      "kind": "offset",
+      "value": 7
+    },
+    "Luau.ProtoIsVararg": {
+      "kind": "offset",
+      "value": 3
+    },
+    "Luau.ProtoDebugName": {
+      "kind": "offset",
+      "value": 64
+    },
+    "Luau.TValueTag": {
+      "kind": "offset",
+      "value": 12
+    },
+    "Luau.TValueSize": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.TStringData": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.TStringLength": {
+      "kind": "offset",
+      "value": 20
+    },
+    "Luau.StateTop": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.StateBase": {
+      "kind": "offset",
+      "value": 48
+    },
+    "Luau.StateCi": {
+      "kind": "offset",
+      "value": 64
+    },
+    "Luau.StateBaseCi": {
+      "kind": "offset",
+      "value": 128
+    },
+    "Luau.CallInfoSize": {
+      "kind": "offset",
+      "value": 48
+    },
+    "Luau.CallInfoFunc": {
+      "kind": "offset",
+      "value": 8
+    },
+    "Luau.StateThreadData": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.ThreadDataIdentity": {
+      "kind": "offset",
+      "value": 88
+    },
+    "Luau.ThreadDataCapabilities": {
+      "kind": "offset",
+      "value": 128
+    },
+    "Luau.ThreadContextState": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.ProtoUserdata": {
+      "kind": "offset",
+      "value": 112
+    },
+    "Luau.ClosureContinuation": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.ClosureFunction": {
+      "kind": "offset",
+      "value": 40
+    },
+    "Luau.StateGlobal": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.StateGlobalsTable": {
+      "kind": "offset",
+      "value": 112
+    },
+    "Luau.StateRegistry": {
+      "kind": "offset",
+      "value": 488
+    },
+    "Luau.StateNamecall": {
+      "kind": "offset",
+      "value": 104
+    },
+    "Luau.GlobalStateUdataDirect": {
+      "kind": "offset",
+      "value": 2352
+    },
+    "Luau.UdataDirectStride": {
+      "kind": "offset",
+      "value": 72
+    },
+    "Luau.UdataDirectIndexTm": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Luau.UdataDirectNewindexTm": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.UdataDirectNamecallTm": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.UdataDirectIndex": {
+      "kind": "offset",
+      "value": 48
+    },
+    "Luau.UdataDirectNewindex": {
+      "kind": "offset",
+      "value": 56
+    },
+    "Luau.UdataDirectNamecall": {
+      "kind": "offset",
+      "value": 64
+    },
+    "Luau.GlobalStatePages": {
+      "kind": "offset",
+      "value": 440
+    },
+    "Luau.GlobalStateLargePages": {
+      "kind": "offset",
+      "value": 1200
+    },
+    "Luau.GcPageNext": {
+      "kind": "offset",
+      "value": 8
+    },
+    "Luau.GcPageLimit": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.GcPageStride": {
+      "kind": "offset",
+      "value": 36
+    },
+    "Luau.GcPageOffset": {
+      "kind": "offset",
+      "value": 48
+    },
+    "Luau.GcPageCount": {
+      "kind": "offset",
+      "value": 52
+    },
+    "Luau.GcPageKind": {
+      "kind": "offset",
+      "value": 56
+    },
+    "Luau.GcPageData": {
+      "kind": "offset",
+      "value": 64
+    },
+    "Luau.GcHeaderSize": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.GcObjectTag": {
+      "kind": "offset",
+      "value": 3
+    },
+    "Luau.GcUserdataMetatable": {
+      "kind": "offset",
+      "value": 8
+    },
+    "Luau.InstanceUserdataTag": {
+      "kind": "offset",
+      "value": 52
+    },
+    "Luau.InstanceClassDescriptor": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.ClassDescriptorName": {
+      "kind": "offset",
+      "value": 8
+    },
+    "Luau.InstanceName": {
+      "kind": "offset",
+      "value": 104
+    },
+    "Luau.InstanceParent": {
+      "kind": "offset",
+      "value": 96
+    },
+    "Luau.ProtoSource": {
+      "kind": "offset",
+      "value": 104
+    },
+    "Luau.ClassDescriptorProperties": {
+      "kind": "offset",
+      "value": 64
+    },
+    "Luau.PropertyEntrySize": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.PropertyDescriptorName": {
+      "kind": "offset",
+      "value": 8
+    },
+    "Luau.PropertyDescriptorFlags": {
+      "kind": "offset",
+      "value": 178
+    },
+    "Luau.PropertyScriptableBit": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.NameLength": {
+      "kind": "offset",
+      "value": 23
+    }
+  }
+}

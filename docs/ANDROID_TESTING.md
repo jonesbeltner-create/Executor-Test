@@ -84,34 +84,80 @@ expect the "update" prompt); the Roblox account login is the normal one.
   `UnitedOneAndroid.cpp` has executed on Android. Hidden-API reflection
   (`ActivityThread`, `mActivities`) and the `ClassLoader.getSystemClassLoader()`
   bridge lookup are the first things to check with `adb logcat -s UnitedOne`.
-- **No Android offset set.** `data/offsets_android_2_751_1608.json` does not
-  exist yet, so `assets/unitedone_offsets.json` is not bundled and `attach`
-  fails with "load the matching mobile offset set". The overlay and console
-  still load; only Roblox internals need the offsets.
+- **No usable Android offset set yet.** Two files exist (see the next
+  section), but the arm64 one has no globals, so it is not bundled into the
+  APK and `attach` fails with "load the matching mobile offset set". The
+  overlay and console still load; only Roblox internals need the offsets.
 
-## Android offsets — what is needed
+## Android offsets — what is there today
 
 `libroblox.so` 2.751.1608 (arm64-v8a) is stripped (1221 dynsyms, JNI exports
 only), so the iOS route (symbol-assisted derivation in
-`docs/IOS_REVERSING_NOTES.md`) does not transfer. Two paths:
+`docs/IOS_REVERSING_NOTES.md`) does not transfer. Public dumps were searched on
+2027-01-01: the only Android dump of this exact version is **x86_64**
+(`offsets.upio.dev`, 551 entries, dumped by upio/mstudio45); no arm64
+2.751.1608 dump exists publicly (checked offsets.upio.dev, offsets-orpin,
+Aurion123456/qyvex-android, qaustria/roblox-android-offsets,
+PaperNikky/Roblox-Android-Offset-Guides and GitHub code search).
 
-1. **Device-assisted dump** (like iOS): install the APK on an arm64 phone with
-   `adb`, read `/proc/<pid>/maps` + `/proc/<pid>/mem` of `com.roblox.client`
-   with `android_process.cpp`, and derive/verify each entry live.
-2. **Static derivation** from the arm64 `libroblox.so` with pattern matching
-   (`tools/check_offsets.mjs` validates the schema; `u1_offsets_*` validates
-   ranges against the module size).
+Two offset documents are checked in, both `platform: "android"`,
+`module: "libroblox.so"`, `channel: 0.751.0.7511608`:
 
-Public dumps checked on 2027-01-01: `offsets.upio.dev` publishes an Android
-**x86_64** dump for 2.751.1608 (551 entries; struct field offsets such as
-`DataModel.PlaceId=400`, `GameLoaded=1064`, `Instance.Parent=96` match the iOS
-values, since struct layout is ABI-independent) — but its function/global RVAs
-are x86_64 and cannot be used for the arm64 `libroblox.so` in this APK.
-No arm64 2.751.1608 dump was found publicly.
+| File | ABI | Entries | State |
+|---|---|---|---|
+| `data/offsets_android_x86_64_2_751_1608.json` | x86_64 | 27 | attach-ready: every attach entry from the public dump (struct fields + x86_64 RVAs for `FakeDataModel.Pointer`, `TaskScheduler.Pointer`, `VisualEngine.Pointer`); **no Luau functions, opcode tables, GlobalState(Xor) or FFlags.Registry** — the dump has none |
+| `data/offsets_android_2_751_1608.json` | arm64 | 124 | **not ready**: struct offsets from the same dump (ABI independent), Luau struct layouts copied from the iOS set, 32 arm64 Luau/TaskScheduler RVAs derived statically — **missing all arm64 globals** (`FakeDataModel.Pointer`, `TaskScheduler.Pointer`, `VisualEngine.Pointer`, `ScriptContext.GlobalStateXor`, `OpcodeLookupTable`, `OpcodeDecodeTable`, `FFlags.Registry`, thread-context functions) and several Luau functions (`lua_newthread`, `lua_resume`, `lua_pcall`, ...) |
 
-Required schema: same `unitedone.offsets/1` document with
-`"platform": "android"`, `"module": "libroblox.so"`,
-`"hyperion_module": "libroblox.so"`, `channel`/`hash` of the build, and the
-entries listed in `README.md` (DataModel/Instance/TaskScheduler/Luau/
-ScriptContext/Opcode tables). Validate with
-`node tools/check_offsets.mjs data/offsets_android_2_751_1608.json`.
+Regenerate both from the public dump + the derived table:
+
+```bash
+python tools/android_offsets/make_derived_table.py <matcher output>.json \
+  tools/android_offsets/derived_arm64_2_751_1608.json
+python tools/android_offsets/from_web_dump.py .scratch/android/upio_android_x64_2_751_1608.json \
+  data/offsets_android_x86_64_2_751_1608.json --abi x86_64
+python tools/android_offsets/from_web_dump.py .scratch/android/upio_android_x64_2_751_1608.json \
+  data/offsets_android_2_751_1608.json --abi arm64
+node tools/check_offsets.mjs data/offsets_android_2_751_1608.json --allow-incomplete
+```
+
+`tools/check_offsets.mjs` accepts `platform: "android"` / `module:
+"libroblox.so"`; both Android files currently report **NOT READY** (the arm64
+one misses `FakeDataModel.Pointer`, `TaskScheduler.Pointer`,
+`Luau.lua_newthread`, a call entry point and a global-state field).
+
+Notes on the public dump:
+
+- `FakeDataModel.Pointer` (x86_64 0x7893a28) is the address of the
+  FakeDataModel object (its static initializer writes the vtable there), not
+  the address of a pointer slot holding it — the engine dereferences the slot
+  once, so even an x86_64 build needs the engine to treat that entry as a
+  direct address.
+- `Instance.ChildrenStart` = 112 on Android (iOS uses 152) and `Bytecode.Pointer`
+  = 40 (iOS 24); `DataModel.Children` is not in the dump and is set to the same
+  112 as `Instance.Children` (DataModel is an Instance; the iOS set also uses
+  one value for both).
+- Struct fields that exist in both dumps agree: `FakeDataModel.RealDataModel`
+  504, `DataModel.PlaceId` 400, `DataModel.GameLoaded` 1064,
+  `Instance.Parent` 96, `Instance.Name` 104, `Instance.ClassDescriptor` 24,
+  `TaskScheduler.JobStart/JobEnd/JobName` 208/216/24,
+  `VisualEngine.FakeDataModel` 2784, `Scripts.LocalBytecode` 360,
+  `Scripts.ModuleBytecode` 272.
+
+## What is still needed for the phone (arm64) APK
+
+1. **Derive the arm64 globals** (`FakeDataModel.Pointer`, `TaskScheduler.Pointer`,
+   `VisualEngine.Pointer`, `ScriptContext.GlobalStateXor`, `OpcodeLookupTable`,
+   `OpcodeDecodeTable`, `FFlags.Registry`, `Luau.IdentityCapabilities` /
+   `CurrentThreadContext` / `EnterThreadContext` / `LeaveThreadContext`). The
+   arm64 `libroblox.so` keeps RTTI type names (`N3RBX23DataModelServicesBinderE`
+   is in `.rodata`), so the vtables -> static objects route is open.
+2. **Finish the Luau function set** (`lua_newthread`, `lua_resume`/`lua_pcall`,
+   `lua_tolstring`, `lua_settop`, `lua_type`, `lua_setfield`, `lua_pushboolean`,
+   `lua_pushinteger`, `lua_pushstring`, `lua_error`, `lua_getfenv`,
+   `lua_setupvalue`, `lua_clonefunction`, `luaD_rawrunprotected`,
+   `lua_callyieldable`, `luaC_barrier`, `luaF_close`, `lua_newuserdatatagged`,
+   `luaS_newudata`, `luaL_typeerrorL`, `luaL_getmetafield`, `luaL_typename`,
+   `luaL_optinteger`, `luaL_checknumber`, `lua_gettop`, `lua_pushthread`,
+   `luaL_checkinteger`, `luaL_checkany`, `luaL_checkstack`, `luaL_where`).
+3. **Run it on an arm64 device/emulator** (`adb logcat -s UnitedOne`) before
+   bundling `--offsets` into the APK.

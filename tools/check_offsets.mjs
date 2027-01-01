@@ -106,13 +106,14 @@ if (!document || typeof document !== "object" || Array.isArray(document)) {
   if (document.schema !== "unitedone.offsets/1") {
     errors.push(`schema must be "unitedone.offsets/1" (found ${JSON.stringify(document.schema)})`);
   }
-  if (document.platform !== "ios") {
-    errors.push(`platform must be "ios" for iOS testers (found ${JSON.stringify(document.platform)})`);
+  if (document.platform !== "ios" && document.platform !== "android") {
+    errors.push(`platform must be "ios" or "android" (found ${JSON.stringify(document.platform)})`);
   }
+  const expectedModule = document.platform === "android" ? "libroblox.so" : "RobloxLib";
   if (typeof document.module !== "string" || document.module.length === 0) {
-    errors.push("module must be a non-empty string (expected \"RobloxLib\")");
-  } else if (document.module !== "RobloxLib") {
-    warnings.push(`module is "${document.module}" (expected "RobloxLib" for the iOS Luau VM framework)`);
+    errors.push(`module must be a non-empty string (expected "${expectedModule}")`);
+  } else if (document.module !== expectedModule) {
+    warnings.push(`module is "${document.module}" (expected "${expectedModule}" for ${document.platform})`);
   }
   if (typeof document.channel !== "string" || document.channel.length === 0 || document.channel.startsWith("REPLACE")) {
     errors.push("channel is missing or still a placeholder");
@@ -189,7 +190,7 @@ const ready =
   hasGlobalState &&
   placeholders.length === 0;
 
-lines.push(ready ? "RESULT: READY for iOS testers" : "RESULT: NOT READY");
+lines.push(ready ? `RESULT: READY for ${document?.platform === "android" ? "Android testers" : "iOS testers"}` : "RESULT: NOT READY");
 console.log(lines.join("\n"));
 
 if (ready) process.exit(0);
