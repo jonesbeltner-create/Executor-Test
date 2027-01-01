@@ -124,7 +124,32 @@ attached and executed against the live game:
   20/20 previous suites + 30/30 stress requests in 1.11 s, no new crash
   reports.
 
-Latest build (2027-01-01, dylib rebuilt with `getfflag`/`setfflag`/`setfpscap`
+Latest build (2027-01-01, dylib rebuilt with `rconsole*`/`consoleclear`/
+`messagebox` and activated `debug.getproto`): `LuauEnvironment` installs 92
+globals. The new `rconsoleprint`/`rconsoleinfo`/`rconsolewarn`/`rconsoleerr`/
+`rconsoleclear`/`rconsolename`/`rconsoleinput`/`consoleclear`/`messagebox`
+bindings go through `LuauEnvironment::Platform` console hooks wired on iOS to
+`u1_ios_console_write` (append to `Documents/UnitedOne/console.log` + `NSLog`
+mirror), `u1_ios_console_clear`, `u1_ios_console_name` (writes
+`Documents/UnitedOne/console_title.txt`) and `u1_ios_messagebox` (a
+non-blocking `UIAlertController` on the main queue); `rconsoleinput` returns
+`""`. `debug.getproto(f, i, true)` now walks the main state's GC pages and
+returns every live closure of the proto (including the `luau_load` template
+closure that Roblox creates per nested Proto with the real globals as env)
+instead of a single fresh closure, falling back to a fresh closure only when
+the heap has none; the walk is guarded by the `lua_State` tag byte 9. Verified
+live in-game (place `123974602339071`): 9/9 v9 checks (`getproto(make, 1,
+true)` → `table,1,3,true,true,true` after instantiating two closures, an
+uninstantiated proto → `table,1,x`, `getproto`/`getprotos` without activation
+unchanged, `rconsoleinput` → `string,0`, `messagebox` returns immediately and
+the alert with title `UnitedOne Live` and message `U1 messagebox live test`
+appeared in a device screenshot, OK dismissed it), all four rconsole kinds
+visible in the device syslog (`[UnitedOne]`, `[info]`, `[warn]`, `[error]`)
+plus FSEvents for `console.log` and `console_title.txt`, 25/25 + 35/35 + 15/15
++ 8/8 + 20/20 + 19/19 + 36/36 + 14/14 previous suites + 30/30 stress requests
+in 1.83 s (60.9 ms/req), no new crash reports; host suite 1623 checks.
+
+Previous build (2027-01-01, dylib rebuilt with `getfflag`/`setfflag`/`setfpscap`
 and the `isexecutorclosure` identity check): the iOS offset set carries 163
 entries (`FFlags.Normalize` 0x2cc961c, `FFlags.Lookup` 0x2cc9e54,
 `FFlags.SetOverride` 0x2cc9db4, `FFlags.GetFFlag` 0x2db5988, `FFlags.Registry`

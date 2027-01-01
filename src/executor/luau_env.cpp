@@ -74,6 +74,7 @@ int raise(State* L, const std::string& message) {
 
 void pushGcValue(State* L, void* object, uint32_t tag);
 void restoreClonedEnv(State* L, void* sourceClosure);
+void* mainState();
 
 void registerGlobal(State* L, LuauVm::CFunc function, const char* name) {
   g_api->pushcclosurek(L, function, name, 0, nullptr);
@@ -709,6 +710,75 @@ int u1SetFpsCap(State* L) {
   return 0;
 }
 
+void consoleWrite(State* L, int kind) {
+  size_t length = 0;
+  const char* text = g_api->checklstring(L, 1, &length);
+  if (g_env && g_env->platform().consoleWrite) {
+    g_env->platform().consoleWrite(std::string_view(text ? text : "", length), kind);
+  }
+}
+
+int u1RConsolePrint(State* L) {
+  consoleWrite(L, 0);
+  return 0;
+}
+
+int u1RConsoleInfo(State* L) {
+  consoleWrite(L, 1);
+  return 0;
+}
+
+int u1RConsoleWarn(State* L) {
+  consoleWrite(L, 2);
+  return 0;
+}
+
+int u1RConsoleErr(State* L) {
+  consoleWrite(L, 3);
+  return 0;
+}
+
+int u1RConsoleClear(State* L) {
+  (void)L;
+  if (g_env && g_env->platform().consoleClear) g_env->platform().consoleClear();
+  return 0;
+}
+
+int u1RConsoleName(State* L) {
+  size_t length = 0;
+  const char* name = g_api->optlstring(L, 1, "", &length);
+  if (g_env && g_env->platform().consoleName) {
+    g_env->platform().consoleName(std::string_view(name ? name : "", length));
+  }
+  return 0;
+}
+
+int u1RConsoleInput(State* L) {
+  std::string line;
+  if (g_env && g_env->platform().consoleInput) line = g_env->platform().consoleInput();
+  g_api->pushlstring(L, line.data(), line.size());
+  return 1;
+}
+
+int u1ConsoleClear(State* L) {
+  (void)L;
+  if (g_env && g_env->platform().consoleClear) g_env->platform().consoleClear();
+  return 0;
+}
+
+int u1MessageBox(State* L) {
+  size_t textLength = 0;
+  size_t titleLength = 0;
+  const char* text = g_api->checklstring(L, 1, &textLength);
+  const char* title = g_api->optlstring(L, 2, "UnitedOne", &titleLength);
+  if (!g_env || !g_env->platform().messageBox) {
+    return raise(L, "messagebox: not available on this platform");
+  }
+  g_env->platform().messageBox(std::string_view(text ? text : "", textLength),
+                               std::string_view(title ? title : "", titleLength));
+  return 0;
+}
+
 int u1GetUpvalue(State* L) {
   g_api->checktype(L, 1, kTypeFunction);
   const int index = g_api->checkinteger(L, 2);
@@ -1036,9 +1106,30 @@ int u1GetProto(State* L) {
     }
     return 1;
   }
-  g_api->createtable(L, 1, 0);
-  if (!pushProtoClosure(L, closure, child)) g_api->pushnil(L);
-  g_api->rawseti(L, -2, 1);
+  // Activated protos: return every live closure of this proto found on the
+  // GC heap. The state tag guard keeps fake host states out of the GC walk.
+  std::vector<void*> active;
+  State* main = static_cast<State*>(mainState());
+  if (main && readField<uint8_t>(main, 0) == 9) {
+    gc::forEachObject(l, main, [&](const char* object, uint8_t tt) {
+      if (tt != kTypeFunction) return;
+      if (readField<uint8_t>(object, l.closureIsC) != 0) return;
+      if (readField<void*>(object, l.closureProto) == child) {
+        active.push_back(const_cast<char*>(object));
+      }
+    });
+  }
+  if (active.empty()) {
+    g_api->createtable(L, 1, 0);
+    if (!pushProtoClosure(L, closure, child)) g_api->pushnil(L);
+    g_api->rawseti(L, -2, 1);
+    return 1;
+  }
+  g_api->createtable(L, static_cast<int>(active.size()), 0);
+  for (size_t i = 0; i < active.size(); ++i) {
+    pushGcValue(L, active[i], kTypeFunction);
+    g_api->rawseti(L, -2, static_cast<int>(i + 1));
+  }
   return 1;
 }
 
@@ -2417,7 +2508,10 @@ const char* const* LuauEnvironment::globalNames() {
       "cloneref",          "compareinstances",   "cache",           "http",
       "crypt",             "base64",             "base64_encode",   "base64_decode",
       "lz4compress",       "lz4decompress",      "gethui",          "protectgui",
-      "getfflag",          "setfflag",           "setfpscap",       nullptr,
+      "getfflag",          "setfflag",           "setfpscap",       "rconsoleprint",
+      "rconsoleinfo",      "rconsolewarn",       "rconsoleerr",     "rconsoleclear",
+      "rconsolename",      "rconsoleinput",      "consoleclear",    "messagebox",
+      nullptr,
   };
   return names;
 }
@@ -2571,6 +2665,15 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
   registerGlobal(L, u1GetFFlag, "getfflag");
   registerGlobal(L, u1SetFFlag, "setfflag");
   registerGlobal(L, u1SetFpsCap, "setfpscap");
+  registerGlobal(L, u1RConsolePrint, "rconsoleprint");
+  registerGlobal(L, u1RConsoleInfo, "rconsoleinfo");
+  registerGlobal(L, u1RConsoleWarn, "rconsolewarn");
+  registerGlobal(L, u1RConsoleErr, "rconsoleerr");
+  registerGlobal(L, u1RConsoleClear, "rconsoleclear");
+  registerGlobal(L, u1RConsoleName, "rconsolename");
+  registerGlobal(L, u1RConsoleInput, "rconsoleinput");
+  registerGlobal(L, u1ConsoleClear, "consoleclear");
+  registerGlobal(L, u1MessageBox, "messagebox");
   installedState_ = globalState;
   return true;
 }

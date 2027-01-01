@@ -2054,7 +2054,7 @@ void testLuauEnvironment() {
   const char* const* names = executor::LuauEnvironment::globalNames();
   size_t nameCount = 0;
   while (names[nameCount]) ++nameCount;
-  CHECK_EQ(nameCount, size_t(83));
+  CHECK_EQ(nameCount, size_t(92));
   CHECK_EQ(g_fakeLuau.globals.size(), nameCount);
   for (size_t i = 0; i < g_fakeLuau.globals.size() && i < nameCount; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
@@ -2651,6 +2651,68 @@ void testLuauEnvironment() {
   CHECK_EQ(fn("isgameactive")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.booleans.back(), 0);
   env.setPlatform(executor::LuauEnvironment::Platform{});
+
+  // rconsole* / consoleclear / messagebox through injected platform hooks.
+  {
+    std::string consoleText;
+    int consoleKind = -1;
+    int consoleClears = 0;
+    std::string consoleTitle;
+    std::string boxText;
+    std::string boxTitle;
+    executor::LuauEnvironment::Platform consolePlatform;
+    consolePlatform.consoleWrite = [&](std::string_view text, int kind) {
+      consoleText.assign(text);
+      consoleKind = kind;
+    };
+    consolePlatform.consoleClear = [&]() { ++consoleClears; };
+    consolePlatform.consoleName = [&](std::string_view name) { consoleTitle.assign(name); };
+    consolePlatform.consoleInput = []() { return std::string("typed line"); };
+    consolePlatform.messageBox = [&](std::string_view text, std::string_view title) {
+      boxText.assign(text);
+      boxTitle.assign(title);
+    };
+    env.setPlatform(consolePlatform);
+    g_fakeLuau.argStrings = {"hello console"};
+    CHECK_EQ(fn("rconsoleprint")(&fakeState), 0);
+    CHECK_EQ(consoleKind, 0);
+    CHECK_EQ(consoleText, std::string("hello console"));
+    CHECK_EQ(fn("rconsoleinfo")(&fakeState), 0);
+    CHECK_EQ(consoleKind, 1);
+    CHECK_EQ(fn("rconsolewarn")(&fakeState), 0);
+    CHECK_EQ(consoleKind, 2);
+    CHECK_EQ(fn("rconsoleerr")(&fakeState), 0);
+    CHECK_EQ(consoleKind, 3);
+    CHECK_EQ(fn("rconsoleclear")(&fakeState), 0);
+    CHECK_EQ(consoleClears, 1);
+    CHECK_EQ(fn("consoleclear")(&fakeState), 0);
+    CHECK_EQ(consoleClears, 2);
+    g_fakeLuau.argStrings = {"UnitedOne Console"};
+    CHECK_EQ(fn("rconsolename")(&fakeState), 0);
+    CHECK_EQ(consoleTitle, std::string("UnitedOne Console"));
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("rconsoleinput")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.strings.back(), std::string("typed line"));
+    g_fakeLuau.argStrings = {"box text", "box title"};
+    CHECK_EQ(fn("messagebox")(&fakeState), 0);
+    CHECK_EQ(boxText, std::string("box text"));
+    CHECK_EQ(boxTitle, std::string("box title"));
+    env.setPlatform(executor::LuauEnvironment::Platform{});
+    // Without a platform console output is a no-op, input is empty and
+    // messagebox raises.
+    g_fakeLuau.argStrings = {"ignored"};
+    CHECK_EQ(fn("rconsoleprint")(&fakeState), 0);
+    CHECK_EQ(fn("rconsoleclear")(&fakeState), 0);
+    g_fakeLuau.argStrings.clear();
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("rconsoleinput")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.strings.back(), std::string(""));
+    g_fakeLuau.argStrings = {"box text"};
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(fn("messagebox")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    CHECK(g_fakeLuau.strings.back().find("messagebox") != std::string::npos);
+  }
 
   // getfflag / setfflag / setfpscap through injected game hooks.
   {

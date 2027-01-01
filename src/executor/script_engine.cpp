@@ -15,6 +15,10 @@ int u1_ios_http_request(const char* method, const char* url, const char* headers
                         size_t bodyLength, int timeoutMs, int* status, char** responseHeaders,
                         char** responseBody, size_t* responseBodyLength, char** error);
 void u1_ios_http_free(char* text);
+void u1_ios_console_write(int kind, const char* text);
+void u1_ios_console_clear(void);
+void u1_ios_console_name(const char* name);
+void u1_ios_messagebox(const char* text, const char* title);
 }
 #endif
 
@@ -148,6 +152,20 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
     if (responseHeaders) u1_ios_http_free(responseHeaders);
     if (responseBody) u1_ios_http_free(responseBody);
     return true;
+  };
+  platform.consoleWrite = [](std::string_view text, int kind) {
+    const std::string owned(text);
+    u1_ios_console_write(kind, owned.c_str());
+  };
+  platform.consoleClear = []() { u1_ios_console_clear(); };
+  platform.consoleName = [](std::string_view name) {
+    const std::string owned(name);
+    u1_ios_console_name(owned.c_str());
+  };
+  platform.messageBox = [](std::string_view text, std::string_view title) {
+    const std::string ownedText(text);
+    const std::string ownedTitle(title);
+    u1_ios_messagebox(ownedText.c_str(), ownedTitle.c_str());
   };
   environment_->setPlatform(std::move(platform));
 #endif

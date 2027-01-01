@@ -58,6 +58,15 @@ class LuauEnvironment {
     // Performs an HTTP request; returns false and fills *error on transport
     // failure (non-2xx statuses are still successful requests).
     std::function<bool(const HttpRequest&, HttpResponse&, std::string&)> httpRequest;
+    // Executor console backing rconsoleprint/info/warn/err (kind: 0 print,
+    // 1 info, 2 warn, 3 error), rconsoleclear, rconsolename and
+    // rconsoleinput. Empty handlers make output a no-op and input return "".
+    std::function<void(std::string_view, int)> consoleWrite;
+    std::function<void()> consoleClear;
+    std::function<void(std::string_view)> consoleName;
+    std::function<std::string()> consoleInput;
+    // Shows a message box (messagebox(text, title)). Empty handler raises.
+    std::function<void(std::string_view, std::string_view)> messageBox;
   };
   void setPlatform(Platform platform) { platform_ = std::move(platform); }
   const Platform& platform() const { return platform_; }

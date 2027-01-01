@@ -277,6 +277,37 @@ void u1RunOnMain(dispatch_block_t work) {
   }
 }
 
+NSString *consoleLogPath() {
+  NSArray<NSString *> *paths =
+      NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+  NSString *documents = paths.firstObject ?: NSTemporaryDirectory();
+  NSString *directory = [documents stringByAppendingPathComponent:@"UnitedOne"];
+  [[NSFileManager defaultManager] createDirectoryAtPath:directory
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:nil];
+  return [directory stringByAppendingPathComponent:@"console.log"];
+}
+
+void appendConsoleLog(NSString *text) {
+  NSString *path = consoleLogPath();
+  NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+  if (!data) return;
+  NSFileManager *manager = [NSFileManager defaultManager];
+  if (![manager fileExistsAtPath:path]) {
+    [data writeToFile:path atomically:YES];
+    return;
+  }
+  NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
+  if (!handle) return;
+  @try {
+    [handle seekToEndOfFile];
+    [handle writeData:data];
+  } @catch (__unused NSException *exception) {
+  }
+  [handle closeFile];
+}
+
 }  // namespace
 
 extern "C" int u1_ios_clipboard_set(const char *text) {
@@ -311,6 +342,89 @@ extern "C" int u1_ios_is_active(void) {
     active = [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
   });
   return active ? 1 : 0;
+}
+
+extern "C" void u1_ios_console_write(int kind, const char *text) {
+  @autoreleasepool {
+    NSString *body = text ? [NSString stringWithUTF8String:text] : @"";
+    if (!body) body = @"";
+    NSString *prefix = @"";
+    switch (kind) {
+      case 1:
+        prefix = @"[info] ";
+        break;
+      case 2:
+        prefix = @"[warn] ";
+        break;
+      case 3:
+        prefix = @"[error] ";
+        break;
+      default:
+        break;
+    }
+    appendConsoleLog([NSString stringWithFormat:@"%@%@\n", prefix, body]);
+    NSLog(@"[UnitedOne] %@%@", prefix, body);
+  }
+}
+
+extern "C" void u1_ios_console_clear(void) {
+  @autoreleasepool {
+    NSString *path = consoleLogPath();
+    [[NSFileManager defaultManager] createFileAtPath:path contents:[NSData data] attributes:nil];
+  }
+}
+
+extern "C" void u1_ios_console_name(const char *name) {
+  @autoreleasepool {
+    NSString *title = name ? [NSString stringWithUTF8String:name] : @"";
+    if (!title) title = @"";
+    NSString *path = consoleLogPath();
+    NSString *titlePath = [[path stringByDeletingLastPathComponent]
+        stringByAppendingPathComponent:@"console_title.txt"];
+    [title writeToFile:titlePath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    appendConsoleLog([NSString stringWithFormat:@"=== %@ ===\n", title]);
+  }
+}
+
+extern "C" void u1_ios_messagebox(const char *text, const char *title) {
+  @autoreleasepool {
+    NSString *message = text ? [NSString stringWithUTF8String:text] : @"";
+    NSString *alertTitle = title ? [NSString stringWithUTF8String:title] : @"UnitedOne";
+    if (!message) message = @"";
+    if (alertTitle.length == 0) alertTitle = @"UnitedOne";
+    dispatch_async(dispatch_get_main_queue(), ^{
+      UIViewController *presenter = nil;
+      for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        UIWindowScene *windowScene = (UIWindowScene *)scene;
+        for (UIWindow *window in windowScene.windows) {
+          if (window.isKeyWindow && window.rootViewController) {
+            presenter = window.rootViewController;
+            break;
+          }
+        }
+        if (!presenter) {
+          for (UIWindow *window in windowScene.windows) {
+            if (window.rootViewController) {
+              presenter = window.rootViewController;
+              break;
+            }
+          }
+        }
+        if (presenter) break;
+      }
+      while (presenter.presentedViewController) presenter = presenter.presentedViewController;
+      if (!presenter) return;
+      UIAlertController *alert =
+          [UIAlertController alertControllerWithTitle:alertTitle
+                                              message:message
+                                       preferredStyle:UIAlertControllerStyleAlert];
+      [alert addAction:[UIAlertAction actionWithTitle:@"OK"
+                                                style:UIAlertActionStyleDefault
+                                              handler:nil]];
+      [presenter presentViewController:alert animated:YES completion:nil];
+    });
+  }
 }
 
 extern "C" int u1_ios_http_request(const char *method, const char *url, const char *headers,
