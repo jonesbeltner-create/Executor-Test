@@ -4950,6 +4950,58 @@ bool LuauEnvironment::applyGlobalEnvironment(void* thread) {
   return api_.setfenv(L, -2) != 0;
 }
 
+bool LuauEnvironment::storeEnvValue(void* thread, const char* key) {
+  if (!globalEnvReady_ || !thread || !key || !api_.getfield || !api_.setfield ||
+      !api_.insert || !api_.gettop || !api_.settop || !api_.type) {
+    return false;
+  }
+  State* L = static_cast<State*>(thread);
+  const int top = api_.gettop(L);                 // [value]
+  api_.getfield(L, kGlobalsIndex, kGenvKey);      // [value, env]
+  if (api_.type(L, -1) != kTypeTable) {
+    api_.settop(L, top);
+    return false;
+  }
+  api_.insert(L, top);                            // [env, value]
+  api_.setfield(L, top, key);                     // env[key] = value
+  api_.settop(L, top - 1);
+  return true;
+}
+
+bool LuauEnvironment::spawnChunk(void* thread) {
+  if (!thread || !globalEnvReady_ || !api_.getfield || !api_.pushvalue || !api_.call ||
+      !api_.settop || !api_.gettop || !api_.type) {
+    return false;
+  }
+  State* L = static_cast<State*>(thread);
+  const int top = api_.gettop(L);                 // [chunk]
+  if (top < 1) return false;
+  api_.getfield(L, kGlobalsIndex, kGenvKey);      // [chunk, env]
+  if (api_.type(L, -1) != kTypeTable) {
+    api_.settop(L, top);
+    return false;
+  }
+  api_.getfield(L, -1, "task");                   // [chunk, env, task]
+  if (api_.type(L, -1) != kTypeTable) {
+    api_.settop(L, top);
+    return false;
+  }
+  api_.getfield(L, -1, "spawn");                  // [chunk, env, task, spawn]
+  if (api_.type(L, -1) != kTypeFunction) {
+    api_.settop(L, top);
+    return false;
+  }
+  api_.getfield(L, -3, "__unitedone_runner");     // [.., spawn, runner]
+  if (api_.type(L, -1) != kTypeFunction) {
+    api_.settop(L, top);
+    return false;
+  }
+  api_.pushvalue(L, top);                         // [.., runner, chunk]
+  api_.call(L, 2, 0);                             // spawn(runner, chunk)
+  api_.settop(L, top);
+  return true;
+}
+
 bool LuauEnvironment::initializeThreadIdentity(void* thread, int identity) const {
   if (!thread) return false;
   State* L = static_cast<State*>(thread);

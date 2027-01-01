@@ -141,6 +141,18 @@ class LuauEnvironment {
   // leaveThreadContext.
   bool enterThreadContext(void* thread, void* snapshot) const;
   void leaveThreadContext(void* snapshot) const;
+  // Hands the chunk on top of `thread`'s stack to the game's scheduler through
+  // the environment's task.spawn: Roblox creates a scheduler-owned thread for
+  // it, so task.wait yields back to the game (the frame keeps rendering) and
+  // the scheduler resumes the script afterwards, instead of the chunk running
+  // synchronously inside the VM post-resume hook. The runner stored under
+  // "__unitedone_runner" runs the chunk under pcall and reports errors to the
+  // executor console. Returns false when the task library or the runner is
+  // missing, so the caller can fall back to resuming the thread itself.
+  bool spawnChunk(void* thread);
+  // Pops the value on top of `thread`'s stack into the executor environment
+  // table under `key` (used to store the error-reporting runner).
+  bool storeEnvValue(void* thread, const char* key);
   // Roblox's capability check for a Lua frame ANDs the thread capabilities
   // with the mask referenced by the frame's prototype userdata
   // (Proto + Luau.ProtoUserdata). luau_load leaves it null, which selects the

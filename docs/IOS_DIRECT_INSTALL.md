@@ -90,8 +90,8 @@ python tools/ios_sign/sign_ipa.py \
   --profile C:/Users/rayan/.capy/work/ios_sign/sabb.mobileprovision \
   --password <pass> --strip-plugins --out dist/UnitedOne-signed.ipa
 # -> OCSP: certificate is good (not revoked) ... stripped PlugIns (22 entries) ... SIGNATURE OK
-#    dist/UnitedOne-signed.ipa 101,256,915 bytes
-#    sha256 7cdba79a0513cd43c02c004b69697f19ac040b2946c64dfed3558982935545d7
+#    dist/UnitedOne-signed.ipa 101,257,448 bytes
+#    sha256 <see the commit that published it>
 
 python tools/ios_sign/publish_ota.py --ipa dist/UnitedOne-signed.ipa --pages-dir .scratch/ghpages
 # -> gh-pages commit 27ea54e, Pages built, served copy sha256 identical
@@ -145,3 +145,17 @@ openssl pkcs12 -in cert.p12 -nokeys -clcerts -passin pass:<pass> -legacy \
 openssl ocsp -issuer tools/ota/wwdrg3.pem -cert cert.pem \
   -url http://ocsp.apple.com/ocsp03-wwdrg3 -resp_text -noverify | grep -i "cert status\|revocation"
 ```
+
+## Script execution model (2027-01-01)
+
+`InProcessVmBackend::resume` hands the loaded chunk to the game's scheduler
+through the environment's `task.spawn` (runner stored in the executor
+environment as `__unitedone_runner`: `pcall(fn)` + `rconsoleerr(tostring(err))`)
+instead of resuming the thread itself. The script therefore runs on a
+scheduler-owned Roblox thread: `task.wait` yields back to the game (the frame
+keeps rendering and the scheduler resumes the script afterwards) instead of the
+chunk blocking the VM thread for its whole run — the earlier behaviour showed
+"finished: script yielded" after the first yield and froze the game on heavy
+scripts. When the task library or the runner is unavailable the backend falls
+back to the old `lua_pcall`/`lua_resume` path (the host suite exercises that
+path).

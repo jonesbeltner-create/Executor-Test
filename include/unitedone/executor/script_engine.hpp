@@ -88,6 +88,7 @@ class InProcessVmBackend : public VmBackend {
   SandboxFilesystem* filesystem_ = nullptr;
   void* globalStateOverride_ = nullptr;
   int identity_ = 8;
+  bool runnerInstalled_ = false;
   std::string lastError_;
 };
 

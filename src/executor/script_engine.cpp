@@ -33,6 +33,43 @@ int u1_platform_ws_poll(int* outId, int* outKind, char** outPayload);
 
 namespace unitedone::executor {
 
+namespace {
+
+// Runs an executor chunk on the scheduler-owned thread task.spawn created for
+// it, catching errors so they still reach the executor console.
+constexpr const char* kRunnerSource =
+    "return function(fn, ...)\n"
+    "  local ok, err = pcall(fn, ...)\n"
+    "  if not ok then rconsoleerr(tostring(err)) end\n"
+    "end\n";
+
+// Loads kRunnerSource into the global state once and stores it in the
+// executor environment table as "__unitedone_runner".
+bool installRunner(LuauVm& vm, LuauEnvironment& environment, const std::optional<OpcodeMap>& map,
+                   void* globalState) {
+  if (!globalState || !map || !map->valid()) return false;
+  const LuauVm::Api& api = vm.api();
+  if (!api.load || !api.gettop || !api.settop || !api.type) return false;
+  LuauCompileResult compiled = compileLuauSource(kRunnerSource, 1, 2);
+  if (!compiled.ok) return false;
+  auto encoded = encodeBytecodeForBuild(compiled.bytecode, *map);
+  if (!encoded) return false;
+  auto* L = static_cast<LuauVm::State*>(globalState);
+  const int top = api.gettop(L);
+  if (api.load(L, "=unitedone_runner", encoded->data(), encoded->size(), 0) != 0) {
+    api.settop(L, top);
+    return false;
+  }
+  environment.applyGlobalEnvironment(L);
+  if (!environment.storeEnvValue(L, "__unitedone_runner")) {
+    api.settop(L, top);
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
 InProcessVmBackend::InProcessVmBackend(LuauVm vm, void* globalStateOverride)
     : vm_(std::move(vm)), globalStateOverride_(globalStateOverride) {}
 
@@ -282,9 +319,16 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
       return false;
     }
     if (reason && !context.ok) *reason = context.reason;
+    if (context.ok && !runnerInstalled_) {
+      runnerInstalled_ = installRunner(vm_, *environment_, opcodeMap_, globalState);
+    }
     return context.ok;
   }
-  return environment_->install(globalState, reason);
+  const bool installed = environment_->install(globalState, reason);
+  if (installed && !runnerInstalled_) {
+    runnerInstalled_ = installRunner(vm_, *environment_, opcodeMap_, globalState);
+  }
+  return installed;
 }
 
 int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::string_view source) {
@@ -351,9 +395,16 @@ int InProcessVmBackend::resume(void* thread, void* from, int argCount) {
   alignas(16) unsigned char snapshot[0x40] = {};
   const bool entered = environment_ && environment_->enterThreadContext(thread, snapshot);
   int status = 2;
-  // Prefer lua_pcall (the loaded closure sits on top of the thread stack);
-  // fall back to lua_resume when a build only provides that entry point.
-  if (vm_.api().pcall) {
+  // Hand the loaded chunk to the game's scheduler through task.spawn when the
+  // runner is available: the script then runs on a scheduler-owned thread, so
+  // task.wait yields back to the game (the frame keeps rendering) and the
+  // scheduler resumes it later. Resuming the thread ourselves would drop it at
+  // its first yield and block the VM thread for its whole run.
+  if (environment_ && environment_->spawnChunk(thread)) {
+    status = 0;
+  } else if (vm_.api().pcall) {
+    // Prefer lua_pcall (the loaded closure sits on top of the thread stack);
+    // fall back to lua_resume when a build only provides that entry point.
     status = vm_.api().pcall(static_cast<LuauVm::State*>(thread), argCount, 0, 0);
   } else if (vm_.api().resume) {
     status = vm_.api().resume(static_cast<LuauVm::State*>(thread),
