@@ -124,7 +124,42 @@ attached and executed against the live game:
   20/20 previous suites + 30/30 stress requests in 1.11 s, no new crash
   reports.
 
-Latest build (2027-01-01, Batch F: Drawing renderer and WebSocket):
+Latest build (2027-01-01, Batch G: `game:HttpGet` shim and instance-list GC nudge):
+`LuauEnvironment` installs 124 globals (unchanged); the iOS offset set is
+unchanged (176 entries, both JSONs byte-identical). The 0.751 DataModel has no
+`HttpGet` member, so `installInstanceIndexTracking` wraps the instance
+metatable's `__index` and `__namecall` with forwarding shims (`u1InstanceIndex`
+/ `u1InstanceNamecall`) that answer `game:HttpGet` / `game:HttpGet(url)` with a
+real HTTP GET through `Platform::httpRequest` (raises `HttpGet: HTTP <status>`
+on non-2xx, `HttpGet: <error>` on transport failure) and forward everything
+else to the engine's original closures captured from
+`global_State.udatadirect[52]`. The same shim closures replace the cached
+`__index`/`__namecall` metamethod TValues, so `hookmetamethod`'s `old` keeps
+resolving `HttpGet` and forwarding the rest; the engine's original closures
+are anchored in the metatable (`__unitedone_orig_index` /
+`__unitedone_orig_namecall`) so the GC cannot collect them while the shims
+forward through the captured TValue copies. `getinstances`/`getnilinstances`
+run `nudgeGarbageCollector` (allocates and drops 8 x 1 MiB strings) first so
+the incremental GC has swept dead userdata before the heap walk (fresh-join
+counts: 369 instances, 58 nil-parent instances). Verified live in place
+155615604: `game:HttpGet(url)` and `game.HttpGet(url)` both return the 177126
+byte test script, `/status/404` raises `HttpGet: HTTP 404`, `WaitForChild`,
+`FindFirstChild`, `GetService`, property reads and chained calls unchanged,
+`hookmetamethod(game, "__namecall", ...)` hook + `old` forwarding (including
+`old` for `HttpGet`) and `hookmetamethod(game, "__index", ...)` `old`
+forwarding work; UNC 81 PASS / 2 FAIL (known `getscriptclosure` content +
+`debug.getstack` -O1) / MISSING 0, sUNC 81/84 (3 failures: debug.getstack,
+getscriptclosure, loadstring[complicated] - `https://setup.roblox.com` TLS
+handshake fails from this network, curl gets 000 while `http://` returns 200
+and ATS blocks plain http), no new crash reports (last
+`/Roblox-2027-01-01-064608.ips`, from an earlier session before the GC-rooting fix)), host suite 1750
+checks. Two crashes seen while iterating on this build were fixed before
+shipping: the cached metamethod TValues must be GC-rooted (an unrooted marker
+closure crashed the app during a GC after ~30 UNC tests), and the namecall
+shim's forwarding must use `lua_pushvalue` + `lua_insert(1)` +
+`lua_callyieldable` (the copy-the-arguments variant returned `self`).
+
+Previous build (2027-01-01, Batch F: Drawing renderer and WebSocket):
 `LuauEnvironment` installs 124 globals (`Drawing` with `new`/`Fonts`,
 `isrenderobj`, `getrenderproperty`, `setrenderproperty`, `cleardrawcache`,
 `WebSocket.connect`); the iOS offset set is unchanged (176 entries) and the

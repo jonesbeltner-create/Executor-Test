@@ -1110,3 +1110,59 @@ working `old`.
 `lua_pushthread` is not exported by the 2.751.1608 binary (not in the offset
 set), so the connection `Thread` field uses `coroutine.running()` from the
 globals table.
+
+### Instance `__index`/`__namecall` wrapping and the `HttpGet` shim (0.751.1608)
+
+The 0.751 DataModel has no `HttpGet` member for any identity (tested
+identities 2-13), but `game:HttpGet(url)` is what executors expose and what the
+sUNC loadstring URL tests call. Two VM details decide where such a shim can
+live:
+
+- A namecall to a member the instance actually has takes the tag-52 namecall
+  fastcall (`udatadirect[52].namecall`). A namecall to a *missing* member never
+  reaches that fastcall: the VM resolves it through the metatable instead
+  (`mt.__namecall` when set, otherwise the engine raises "X is not a valid
+  member of Y"). Setting `mt.__namecall` therefore catches
+  `game:HttpGet(...)`, and setting `mt.__index` catches `game.HttpGet` and
+  `game.HttpGet(url)`.
+- `hookmetamethod(game, "__namecall", hook)` replaces `mt.__namecall` with the
+  hook and returns `old`, which it builds from the *cached metamethod TValue*
+  in `global_State.udatadirect[52]` (`+0x00` `__index`, `+0x10` `__newindex`,
+  `+0x20` `__namecall`; function pointer at closure+`ClosureFunction`). If the
+  cached TValue is left as the engine's closure, `old` bypasses any
+  metatable-level shim, so a script that hooks `__namecall` first (sUNC does)
+  would lose `game:HttpGet`. Replacing the cached TValue with the same shim
+  closure makes `old` keep resolving `HttpGet` while forwarding everything
+  else to the engine.
+
+Two things bit during bring-up and are worth remembering:
+
+- **GC rooting.** The cached metamethod TValues in `udatadirect` are not a
+  reliable GC root for a freshly created closure: a marker closure stored only
+  there was collected after ~30 UNC tests and the next `game:HttpGet` crashed
+  the app (no crash report). The shim closures are now stored in the instance
+  metatable (`mt.__index` / `mt.__namecall`) and the *engine's* original
+  closures are anchored there as `__unitedone_orig_index` /
+  `__unitedone_orig_namecall`, while the shims forward through static TValue
+  copies of them.
+- **Forwarding calling convention.** Forwarding a namecall by pushing copies of
+  the arguments (`lua_pushvalue` of upvalue 1 plus the args) and calling
+  `lua_callyieldable(L, n, -1)` returned `self` for every method call. The
+  working pattern is the one `newcclosure` uses: push the target closure, move
+  it to slot 1 with `lua_insert(L, 1)` and call it with the original argument
+  count. `__index` forwarding uses the same shape with `lua_call(L, n, 1)`.
+
+`L->namecall` (`lua_State+0x68`) holds the method `TString*` at shim entry
+(`TString` data at +0x18, length at +0x14), so the shim compares the name
+without touching the stack. Identity is checked against the `Instance*` at
+payload+0 captured from `game` at install time (`isGameUserdata`), which works
+from any call context, unlike a `LUA_GLOBALSINDEX` lookup inside a fastcall.
+
+### Instance-list GC nudge (0.751.1608)
+
+`getinstances`/`getnilinstances` walk the GC pages for tag-52 userdata. Luau's
+incremental collector only sweeps while allocating, so a heap walk right after
+a burst of script activity still sees dead userdata (a fresh join listed 706
+instances / 335 parentless after running the probe scripts). Allocating and
+dropping eight 1 MiB strings before the walk drives the collector through a
+sweep and the counts drop to the real set (369 / 58 on a fresh join).

@@ -1503,6 +1503,16 @@ struct DirectHookRecord {
 
 std::unordered_map<uint64_t, DirectHookRecord> g_directHooks;  // tag * 4 + kind
 
+// Instance* stored in the DataModel userdata payload (payload[0]), captured at
+// install time so the identity check works from any call context.
+void* g_gameInstanceObject = nullptr;
+// Engine __index/__namecall closures captured before the instance metatable is
+// wrapped, used to forward everything that is not the HttpGet shim.
+alignas(8) unsigned char g_instanceIndexOriginalTv[32] = {};
+alignas(8) unsigned char g_instanceNamecallOriginalTv[32] = {};
+bool g_instanceIndexOriginalValid = false;
+bool g_instanceNamecallOriginalValid = false;
+
 int u1DirectOld(State* L);
 int u1NamecallTrampoline(State* L, void* udata, int atom, uint16_t* cachedslot, int utag);
 void u1IndexTrampoline(State* L, void* udata, int atom, uint16_t* cachedslot, int utag);
@@ -1543,6 +1553,24 @@ bool readInstanceClass(void* instance, std::string* out) {
 // Collects the addresses of all live Instance userdata objects (deduplicated
 // by their Instance pointer). `filter` selects which instances are kept.
 enum class InstanceFilter { kAll, kNilParent, kScripts, kModuleScripts, kRunningScripts };
+
+// Luau's incremental GC only sweeps unreachable objects while allocating, so a
+// heap walk right after a burst of script activity still sees dead userdata.
+// Allocate and drop a few large strings to drive the collector through a cycle
+// before the instance lists are built.
+void nudgeGarbageCollector(State* L) {
+  if (!L || !g_api || !g_api->pushlstring || !g_api->settop || !g_api->gettop ||
+      !g_api->checkstack) {
+    return;
+  }
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 4);
+  std::vector<char> block(1 << 20, 'u');
+  for (int i = 0; i < 8; ++i) {
+    g_api->pushlstring(L, block.data(), block.size());
+    g_api->settop(L, top);
+  }
+}
 
 std::vector<char*> collectInstanceUserdata(InstanceFilter filter) {
   std::vector<char*> result;
@@ -1650,6 +1678,9 @@ int u1GetGco(State* L) {
 }
 
 int pushInstanceList(State* L, InstanceFilter filter, const char* name) {
+  if (filter == InstanceFilter::kAll || filter == InstanceFilter::kNilParent) {
+    nudgeGarbageCollector(L);
+  }
   std::vector<char*> userdata = collectInstanceUserdata(filter);
   if (userdata.empty() && filter == InstanceFilter::kAll) {
     return raise(L, std::string(name) + ": no instances found");
@@ -2545,6 +2576,93 @@ int u1QueueOnTeleport(State* L) {
   return 0;
 }
 
+// DataModel:HttpGet(url) compatibility shim: the 0.751 client has no HttpGet
+// on DataModel, so scripts written for executors that expose it (the sUNC
+// loadstring URL tests among them) get a real GET through the executor's HTTP
+// layer. Returns the response body, raising on transport errors or non-2xx.
+int u1GameHttpGet(State* L) {
+  // Called as game:HttpGet(url) (self at 1) or game.HttpGet(url) (url at 1).
+  const int urlIndex = g_api->type(L, 1) == kTypeString ? 1 : 2;
+  size_t length = 0;
+  const char* text = g_api->checklstring(L, urlIndex, &length);
+  if (!g_env || !g_env->platform().httpRequest) {
+    return raise(L, "HttpGet: HTTP is not available");
+  }
+  HttpRequest request;
+  request.method = "GET";
+  request.url.assign(text ? text : "", length);
+  HttpResponse response;
+  std::string error;
+  if (!g_env->platform().httpRequest(request, response, error)) {
+    return raise(L, "HttpGet: " + error);
+  }
+  if (response.status < 200 || response.status >= 300) {
+    return raise(L, "HttpGet: HTTP " + std::to_string(response.status));
+  }
+  g_api->pushlstring(L, response.body.data(), response.body.size());
+  return 1;
+}
+
+bool isGameUserdata(State* L, int index) {
+  if (g_api->type(L, index) != kTypeUserdata) return false;
+  const char* payload = static_cast<const char*>(g_api->touserdata(L, index));
+  if (!payload) return false;
+  if (g_gameInstanceObject) return readField<void*>(payload, 0) == g_gameInstanceObject;
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 4);
+  g_api->getfield(L, kGlobalsIndex, "game");
+  const char* gamePayload = g_api->type(L, -1) == kTypeUserdata
+                                ? static_cast<const char*>(g_api->touserdata(L, -1))
+                                : nullptr;
+  const bool isGame = gamePayload && readField<void*>(payload, 0) == readField<void*>(gamePayload, 0);
+  g_api->settop(L, top);
+  return isGame;
+}
+
+// Instance metatable __namecall shim: intercepts game:HttpGet(...) and
+// forwards everything else to the engine's original namecall closure. The VM
+// only takes the namecall fastcall for members an instance actually has, so
+// `game:HttpGet(url)` is routed here through mt.__namecall. Also serves as
+// `old` from a hookmetamethod(game, "__namecall", ...) hook.
+int u1InstanceNamecall(State* L) {
+  const LuauVm::Layout& l = layout();
+  void* namecall = readField<void*>(L, l.stateNamecall);
+  if (namecall && g_api->type(L, 1) == kTypeUserdata) {
+    const char* data = static_cast<const char*>(namecall) + l.tstringData;
+    const uint32_t length = readField<uint32_t>(namecall, l.tstringLength);
+    if (length == 7 && std::memcmp(data, "HttpGet", 7) == 0 && isGameUserdata(L, 1)) {
+      return u1GameHttpGet(L);
+    }
+  }
+  if (!g_instanceNamecallOriginalValid) return raise(L, "namecall unavailable");
+  const int n = g_api->gettop(L);
+  g_api->checkstack(L, 4);
+  pushRawTValue(L, g_instanceNamecallOriginalTv);
+  g_api->insert(L, 1);
+  return g_api->callyieldable(L, n, -1);
+}
+
+// Instance metatable __index shim: resolves properties normally and adds the
+// DataModel HttpGet member. Also serves as `old` from a
+// hookmetamethod(game, "__index", ...) hook.
+int u1InstanceIndex(State* L) {
+  const int n = g_api->gettop(L);
+  g_api->checkstack(L, 8);
+  if (n >= 2 && g_api->type(L, 2) == kTypeString) {
+    size_t length = 0;
+    const char* key = g_api->tostring(L, 2, &length);
+    if (key && length == 7 && std::memcmp(key, "HttpGet", 7) == 0 && isGameUserdata(L, 1)) {
+      g_api->pushcclosurek(L, u1GameHttpGet, "HttpGet", 0, nullptr);
+      return 1;
+    }
+  }
+  if (!g_instanceIndexOriginalValid) return raise(L, "index unavailable");
+  pushRawTValue(L, g_instanceIndexOriginalTv);
+  g_api->insert(L, 1);
+  g_api->call(L, n, 1);
+  return 1;
+}
+
 // Wraps the instance metatable's __newindex (slow path) and the direct-access
 // __newindex handler (fast VM opcode) so `instance[callback] = fn` writes are
 // recorded.
@@ -2610,6 +2728,88 @@ bool installInstanceTracking(State* L) {
   char* stackTop = readField<char*>(L, l.stateTop);
   std::memcpy(entry + l.udataDirectNewindexTm, stackTop - l.tvalueSize, l.tvalueSize);
   writeField<void*>(entry, l.udataDirectNewindex, reinterpret_cast<void*>(u1NewindexTrampoline));
+  g_api->settop(L, top);
+  return true;
+}
+
+// Wraps the instance metatable's __index and __namecall with forwarding shims
+// that add the DataModel HttpGet member. The direct-access fastcall handlers
+// stay untouched so ordinary property access and method calls keep using the
+// engine implementations.
+bool installInstanceIndexTracking(State* L) {
+  if (!g_api->getfield || !g_api->call || !g_api->getmetatable || !g_api->rawset ||
+      !g_api->pushcclosurek) {
+    return false;
+  }
+  const LuauVm::Layout& l = layout();
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 32);
+  g_api->getfield(L, kGlobalsIndex, "game");
+  if (g_api->type(L, -1) != kTypeUserdata) {
+    g_api->settop(L, top);
+    return false;
+  }
+  const int instanceIndex = g_api->gettop(L);
+  const char* payload = static_cast<const char*>(g_api->touserdata(L, instanceIndex));
+  if (!payload) {
+    g_api->settop(L, top);
+    return false;
+  }
+  const uint8_t tag = readField<uint8_t>(payload - l.gcHeaderSize, l.gcObjectTag);
+  if (tag != l.instanceUserdataTag) {
+    g_api->settop(L, top);
+    return false;
+  }
+  g_gameInstanceObject = readField<void*>(payload, 0);
+  void* g = readField<void*>(L, l.stateGlobal);
+  char* entry = g ? static_cast<char*>(g) + l.globalStateUdataDirect +
+                        static_cast<uint64_t>(tag) * l.udataDirectStride
+                  : nullptr;
+  if (!entry) {
+    g_api->settop(L, top);
+    return false;
+  }
+  std::memcpy(g_instanceIndexOriginalTv, entry + l.udataDirectIndexTm, l.tvalueSize);
+  g_instanceIndexOriginalValid = true;
+  std::memcpy(g_instanceNamecallOriginalTv, entry + l.udataDirectNamecallTm, l.tvalueSize);
+  g_instanceNamecallOriginalValid = true;
+  if (g_api->getmetatable(L, instanceIndex)) {
+    const int mtIndex = g_api->gettop(L);
+    const bool readonly =
+        g_api->getreadonly && g_api->setreadonly && g_api->getreadonly(L, mtIndex) != 0;
+    if (readonly) g_api->setreadonly(L, mtIndex, 0);
+    // Keep the engine's original closures reachable from the metatable so the
+    // GC does not collect them while the shims forward through the captured
+    // TValue copies.
+    g_api->pushlstring(L, "__unitedone_orig_index", 22);
+    pushRawTValue(L, entry + l.udataDirectIndexTm);
+    g_api->rawset(L, mtIndex);
+    g_api->pushlstring(L, "__unitedone_orig_namecall", 25);
+    pushRawTValue(L, entry + l.udataDirectNamecallTm);
+    g_api->rawset(L, mtIndex);
+    g_api->pushcclosurek(L, u1InstanceIndex, "__unitedone_instance_index", 0, nullptr);
+    const int indexClosure = g_api->gettop(L);
+    g_api->pushlstring(L, "__index", 7);
+    g_api->pushvalue(L, indexClosure);
+    g_api->rawset(L, mtIndex);
+    g_api->pushcclosurek(L, u1InstanceNamecall, "__unitedone_instance_namecall", 0, u1ForwardCont);
+    const int namecallClosure = g_api->gettop(L);
+    g_api->pushlstring(L, "__namecall", 10);
+    g_api->pushvalue(L, namecallClosure);
+    g_api->rawset(L, mtIndex);
+    if (readonly) g_api->setreadonly(L, mtIndex, 1);
+    // The cached metamethod TValues become the same shim closures (kept alive
+    // by the metatable), so hookmetamethod's `old` keeps resolving HttpGet and
+    // forwarding the rest to the engine.
+    g_api->pushvalue(L, indexClosure);
+    char* topPtr = readField<char*>(L, l.stateTop);
+    std::memcpy(entry + l.udataDirectIndexTm, topPtr - l.tvalueSize, l.tvalueSize);
+    g_api->settop(L, indexClosure);
+    g_api->pushvalue(L, namecallClosure);
+    topPtr = readField<char*>(L, l.stateTop);
+    std::memcpy(entry + l.udataDirectNamecallTm, topPtr - l.tvalueSize, l.tvalueSize);
+    g_api->settop(L, mtIndex);
+  }
   g_api->settop(L, top);
   return true;
 }
@@ -3569,12 +3769,11 @@ int u1DirectOld(State* L) {
   return g_api->callyieldable(L, nargs, -1);
 }
 
-// Replaces the direct-access function slot on the stack (base[0] = the cached
-// metamethod TValue copied by the VM) with the hook (upvalue 1 of the marker
-// closure at ci->func) and shifts self/arguments up by one.
-void shiftInDirectHook(State* L, const LuauVm::Layout& l, int nparams) {
+// Replaces base[0] with the hook TValue that is on top of the stack, shifting
+// the nparams arguments one slot up: the hook is then called as
+// hook(base[0], base[1], ..., base[nparams]).
+void shiftInHookFromTop(State* L, const LuauVm::Layout& l, int nparams) {
   g_api->checkstack(L, 2);
-  g_api->pushvalue(L, kUpvalue1);
   char* base = readField<char*>(L, l.stateBase);
   char* top = readField<char*>(L, l.stateTop);
   alignas(8) unsigned char hook[32] = {};
@@ -3584,6 +3783,11 @@ void shiftInDirectHook(State* L, const LuauVm::Layout& l, int nparams) {
                 base + static_cast<uint64_t>(i) * l.tvalueSize, l.tvalueSize);
   }
   std::memcpy(base, hook, l.tvalueSize);
+}
+void shiftInDirectHook(State* L, const LuauVm::Layout& l, int nparams) {
+  g_api->checkstack(L, 2);
+  g_api->pushvalue(L, kUpvalue1);
+  shiftInHookFromTop(L, l, nparams);
 }
 
 // LOP_NAMECALLUDATA fast-path handler: the VM calls it with the stack set up
@@ -4708,6 +4912,7 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1ClearDrawCache, "cleardrawcache");
     registerWebSocketTable(L);
     installInstanceTracking(L);
+    installInstanceIndexTracking(L);
     installSignalTracking(L);
   }
   registerGlobal(L, u1GetFFlag, "getfflag");

@@ -296,7 +296,8 @@ int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::stri
     // The client ships no Luau compiler, so source text is compiled here with
     // the vendored release/751 compiler and then encoded for the build.
     // Baseline optimization with full debug info (line numbers and names) so
-    // debug.info / getupvalue behave like Roblox-compiled scripts.
+    // debug.info / getupvalue / debug.getconstants behave like Roblox-compiled
+    // scripts (constant locals are folded, as in the Roblox compiler).
     LuauCompileResult result = compileLuauSource(source, 1, 2);
     if (!result.ok) {
       if (vm_.api().pushstring) {
