@@ -1,0 +1,112 @@
+# Direct install (over-the-air) for the iOS build
+
+"Direct install" = the user opens one link in Safari on the iPhone, taps
+Install, and Roblox with UnitedOne appears — no computer, no Apple ID, no
+re-signing. It needs two things:
+
+1. **A signing identity iOS accepts.** The IPA must be signed with a
+   certificate + `.mobileprovision` that iOS will install over the air:
+   - an **in-house (enterprise) distribution** profile (`ProvisionsAllDevices`
+     = true, no device list) — works on every iPhone, or
+   - an **ad-hoc** profile (`ProvisionedDevices` lists the UDIDs) — works only
+     on the registered phones.
+   Free Apple ID profiles never install over the air (they carry
+   `LocalProvision = true`, see `docs/OTA_INSTALL.md`), and a **revoked**
+   certificate signs fine but iOS refuses the install ("integrity could not be
+   verified").
+2. **HTTPS hosting** for `manifest.plist` and the IPA. This repo uses the
+   `gh-pages` branch (GitHub Pages, HTTPS enforced):
+   <https://jonesbeltner-create.github.io/Executor-Test/>.
+
+## Where the certificate goes
+
+Never inside the repository. Keep the files in
+`C:\Users\<you>\.capy\work\ios_sign\` (outside the worktree):
+
+| File | What |
+|---|---|
+| `unitedone.p12` | signing certificate + private key |
+| `unitedone.mobileprovision` | matching provisioning profile |
+| `password.txt` | the p12 password (only if you want it on disk) |
+
+`tools/ios_sign/sign_ipa.py` defaults to those two paths and reads the
+password from `--password` or `U1_SIGN_PASSWORD`; nothing secret is written to
+the repo or to `dist/`.
+
+## Pipeline
+
+```bash
+# 1. sign: checks the p12 against the profile, asks Apple OCSP whether the
+#    certificate is revoked, signs with zsign, repacks with Unix modes, verifies
+python tools/ios_sign/sign_ipa.py --password <p12 password>
+# -> dist/UnitedOne-signed.ipa
+
+# 2. publish to GitHub Pages (worktree of the gh-pages branch)
+git worktree add .scratch/ghpages gh-pages
+python tools/ios_sign/publish_ota.py --ipa dist/UnitedOne-signed.ipa
+cd .scratch/ghpages && git add -A && git commit -m "Publish OTA build" && git push origin gh-pages
+```
+
+`publish_ota.py` writes `UnitedOne.ipa`, `manifest.plist` (bundle id
+`com.roblox.robloxmobile`, version, IPA URL, icons) and `index.html` with the
+install link:
+
+```
+itms-services://?action=download-manifest&url=https%3A%2F%2Fjonesbeltner-create.github.io%2FExecutor-Test%2Fmanifest.plist
+```
+
+The user opens <https://jonesbeltner-create.github.io/Executor-Test/> in
+**Safari**, taps Install, then trusts the developer in Settings → General →
+VPN & Device Management.
+
+`tools/ios_sign/sign_ipa.py` uses `zsign` (WSL: `~/zsign/zsign`, v1.1.3) and
+`tools/ota/repack_ipa.py` (zsign writes zip entries with `create_system=0`,
+iOS then extracts the main binary without the executable bit). `zsign` embeds
+the profile, applies the profile's entitlements and signs every nested
+framework, dylib and appex.
+
+## Bundle id vs profile app id
+
+In-house profiles are issued for one App ID (e.g. `TEAM.com.company.app`), and
+the app being signed usually has another bundle id. iOS installs it anyway:
+GBox itself ships `com.nes.gbox` signed with the profile for
+`278ZVZASU9.com.sabb.enterprise.mobilebanking.sendagiftwidget` (checked
+2027-01-01 on `https://share.gbox.run/apps/GBoxES_v6.3.8.ipa`).
+`tools/ota/verify_ipa.py` therefore only notes the difference for
+`ProvisionsAllDevices` profiles and keeps it an error for device-bound ones.
+
+## Certificate check (1 January 2027)
+
+The certificate downloaded from `NexSideloading/certificates`
+(`HANSSEM (Hanssem Haru)`, team `J5K8N2ZRDL`, app id
+`J5K8N2ZRDL.com.hanssem.iHaru`, all-devices, profile valid until 2027-06-26,
+certificate until 2027-06-19, p12 matches the profile) is **revoked**:
+
+```
+$ openssl ocsp -issuer tools/ota/wwdrg3.pem -cert cert.pem \
+    -url http://ocsp.apple.com/ocsp03-wwdrg3 -resp_text -noverify
+Cert Status: revoked
+Revocation Time: Dec 15 08:53:00 2026 GMT
+Revocation Reason: certificateHold (0x6)
+```
+
+`sign_ipa.py` refuses to sign with it (`refusing to sign: Apple revoked this
+certificate, iOS will reject the app`). The repo's own
+`certificates_state.json` marks all 24 p12 certificates as revoked except
+"The Saudi British Bank" — the shared certificate GBox uses, whose p12 is not
+public. So the direct-install page was rolled back to point at the install
+guide; the working no-computer route stays **GBox** (`docs/INSTALL_FOR_USERS.md`,
+method 1).
+
+To use this pipeline you need a certificate that is not revoked and is either
+in-house (all devices) or ad-hoc (your phones' UDIDs registered): a paid Apple
+Developer Program membership can issue ad-hoc profiles (register each device's
+UDID, rebuild the profile, re-sign, republish), and an Enterprise account can
+issue an all-devices profile. Check any candidate first:
+
+```bash
+openssl pkcs12 -in cert.p12 -nokeys -clcerts -passin pass:<pass> -legacy \
+  | openssl x509 -outform PEM > cert.pem
+openssl ocsp -issuer tools/ota/wwdrg3.pem -cert cert.pem \
+  -url http://ocsp.apple.com/ocsp03-wwdrg3 -resp_text -noverify | grep -i "cert status\|revocation"
+```

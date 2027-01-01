@@ -145,7 +145,12 @@ def main():
     print(f"profile: {pl.get('Name')}  expires={pl.get('ExpirationDate')}  get-task-allow={pl.get('Entitlements', {}).get('get-task-allow')}")
     print(f"profile devices: {devices}")
     if not app_id.endswith("." + bundle_id):
-        problems.append(f"profile app id {app_id} does not match bundle id {bundle_id}")
+        if pl.get("ProvisionsAllDevices"):
+            # In-house profiles are not tied to a bundle id in practice: GBox
+            # (com.nes.gbox) ships with a profile for com.sabb...sendagiftwidget.
+            print(f"note: profile app id {app_id} differs from bundle id {bundle_id} (in-house profile)")
+        else:
+            problems.append(f"profile app id {app_id} does not match bundle id {bundle_id}")
     if args.udid and devices is not None and args.udid not in devices:
         problems.append(f"UDID {args.udid} not in profile")
 
