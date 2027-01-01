@@ -32,15 +32,27 @@ fails, use **E-Sign** (free, no computer, your own Apple ID).
 
 ## 0. Direct install — one link, about 1 minute
 
-1. **On the iPhone in Safari** open: <https://jonesbeltner-create.github.io/Executor-Test/>
-2. Tap **Install UnitedOne** → **Install** (iOS asks *"Would you like to install Roblox?"* → **Install**).
-3. When it finishes: Settings → General → **VPN & Device Management** → tap **The Saudi British
+1. **Delete the App Store Roblox first** (long-press Roblox → **Remove App** → **Delete App**).
+   If the old Roblox is still installed the new one sits at *"Waiting…"* forever.
+2. **On the iPhone in Safari** (not Chrome, not the browser inside Discord) on **Wi-Fi**, open:
+   <https://jonesbeltner-create.github.io/Executor-Test/>
+3. Tap **Install Roblox** → **Install** (iOS asks *"Would you like to install Roblox?"* → **Install**)
+   and keep the phone on that screen until the ~100 MB download finishes.
+4. When it finishes: Settings → General → **VPN & Device Management** → tap **The Saudi British
    Bank** → **Trust** → **Allow & Restart** (iOS 18 and newer).
-4. Open **Roblox** → join any game → tap the round **U1** button.
+5. Open **Roblox** → join any game → tap the round **U1** button.
 
-No Apple ID, no computer, nothing to refresh every 7 days. If the install fails with *"integrity
-could not be verified"*, or Roblox stops opening later, the shared certificate was blocked — use
-**GBox** below (it uses the same certificate) or **E-Sign** (your own Apple ID).
+No Apple ID, no computer, nothing to refresh every 7 days.
+
+**If it stays on *"Waiting…"*:** delete the stuck icon and the App Store Roblox, switch to Wi-Fi and
+tap the button again; don't lock the phone or leave Safari while it downloads.
+
+**If iOS says *"Internet connection required"* or *"integrity could not be verified"*:** iOS checks
+the certificate online at `ppq.apple.com` and a DNS profile or VPN is blocking it. Settings → General
+→ **VPN & Device Management** → tap any DNS profile (SideInstaller, anti-revoke, …) → **Remove
+Profile**; Settings → Wi-Fi → **Configure DNS** → **Automatic**; turn any VPN off. Then install again
+on Wi-Fi. If the certificate itself was blocked by Apple, the direct link stops working — use
+**GBox** below (same certificate) or **E-Sign** (your own Apple ID).
 
 ---
 
