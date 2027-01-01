@@ -25,7 +25,17 @@ ol{padding-left:1.25rem} small{color:#555} h2{font-size:1.05rem;margin-top:2rem}
 <li>Settings &rarr; General &rarr; VPN &amp; Device Management: remove any VPN/DNS profile; Settings &rarr; Wi-Fi &rarr; Configure DNS &rarr; Automatic.</li>
 <li>Needs iOS 14 or newer (any arm64 iPhone).</li>
 </small></ul>
-<h2>&ldquo;Internet connection required&rdquo; or &ldquo;integrity could not be verified&rdquo;</h2>
-<p><small>iOS verifies the certificate online at <code>ppq.apple.com</code>, and a DNS profile or VPN blocks it. Remove it: Settings &rarr; General &rarr; <b>VPN &amp; Device Management</b> &rarr; tap any DNS profile (SideInstaller, anti-revoke, &hellip;) &rarr; <b>Remove Profile</b>; Settings &rarr; Wi-Fi &rarr; <b>Configure DNS</b> &rarr; <b>Automatic</b>; turn any VPN off. Then tap Install again on Wi-Fi.</small></p>
+<h2>&ldquo;Unable to Verify App &mdash; An internet connection is required to verify trust of the developer &lsquo;iPhone Distribution: The Saudi British Bank&rsquo;&rdquo;</h2>
+<p><small>The app is installed; iOS just could not reach Apple's verification server (<code>ppq.apple.com</code>) to trust the certificate. It is not the IPA and the certificate is not revoked. Fix the connection and open Roblox again:</small></p>
+<ol><small>
+<li>Safari &rarr; <code>https://ppq.apple.com</code> &mdash; if that page does not load, this phone's network/DNS is blocking Apple.</li>
+<li>Settings &rarr; Wi-Fi &rarr; tap the <b>(i)</b> next to your network &rarr; <b>Configure DNS</b> &rarr; <b>Manual</b> &rarr; remove the other servers &rarr; add <code>8.8.8.8</code> and <code>1.1.1.1</code> &rarr; <b>Save</b>.</li>
+<li>Same screen: <b>Limit IP Address Tracking</b> off, <b>Low Data Mode</b> off.</li>
+<li>Settings &rarr; General &rarr; <b>VPN &amp; Device Management</b>: remove any DNS/VPN profile (SideInstaller, anti-revoke, &hellip;); turn off any VPN app.</li>
+<li>Settings &rarr; General &rarr; Date &amp; Time &rarr; <b>Set Automatically</b> on.</li>
+<li>Try cellular data (Wi-Fi off) or another Wi-Fi; then open Roblox (or Settings &rarr; General &rarr; VPN &amp; Device Management &rarr; The Saudi British Bank &rarr; Trust).</li>
+</small></ol>
+<h2>&ldquo;integrity could not be verified&rdquo;</h2>
+<p><small>Same cause: the certificate check online failed. Do the steps above.</small></p>
 <p><small>Still failing? Use GBox or E-Sign: <a href="https://github.com/jonesbeltner-create/Executor-Test/blob/main/docs/INSTALL_FOR_USERS.md">install guide</a>.</small></p>
 </body></html>
