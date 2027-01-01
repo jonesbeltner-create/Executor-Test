@@ -124,7 +124,33 @@ attached and executed against the live game:
   20/20 previous suites + 30/30 stress requests in 1.11 s, no new crash
   reports.
 
-Latest build (2027-01-01, Batch C: `hookfunction` trampoline rewrite, C
+Latest build (2027-01-01, Batch D: reflection / hidden properties): the iOS
+offset set carries 176 entries (adds `Luau.ClassDescriptorProperties` 0x40,
+`Luau.PropertyEntrySize` 16, `Luau.PropertyDescriptorName` 8,
+`Luau.PropertyDescriptorFlags` 0xb2, `Luau.PropertyScriptableBit` 0x10,
+`Luau.NameLength` 0x17). `LuauEnvironment` installs 111 globals (the temporary
+`__u1_sigdbg` diagnostic is gone; `isscriptable`, `setscriptable`,
+`gethiddenproperty`, `sethiddenproperty` are new). `isscriptable(instance, name)`
+walks `Instance+0x18` ClassDescriptor -> `+0x40` property vector -> 16-byte
+entries -> `PropertyDescriptor+8` Name and reports the Scriptable bit 0x10 of
+the flags byte at `+0xb2` (false for unknown properties). `setscriptable`
+stores a per-`Instance*` override and returns the previous effective value, so
+a fresh `Instance.new("Fire")` still reports `size_xml` as non-scriptable.
+`gethiddenproperty(instance, name)` returns `value, isHidden` and
+`sethiddenproperty(instance, name, value)` returns `true` (or `false, message`):
+both raise the descriptor's Scriptable bit around one protected
+`lua_getfield` / `lua_setfield` on the instance userdata and restore the byte
+afterwards, so the engine's own property access computes the real value
+(`size_xml` reads 5, writes 10 and `fire.Size` follows). Verified live in-game
+(place `155615604`): the whole reflection probe (isscriptable/setscriptable on
+`size_xml` and `Size`, per-instance isolation on a new `Fire`, hidden get/set
+round-trip 5 -> 10, scriptable property `Size` reads `5, false`, unknown
+property raises) - no new crash reports; UNC 71 PASS / 2 FAIL (known
+`getscriptclosure` content and `debug.getstack` -O1), MISSING 10 (was 14);
+sUNC no longer fails the reflection functions; host suite 1727 checks, 0
+failures.
+
+Previous build (2027-01-01, Batch C: `hookfunction` trampoline rewrite, C
 `debug.getinfo`, `getupvalue` value-first, protected install): the iOS offset
 set carries 170 entries (adds `Luau.ProtoNumParams` 7, `Luau.ProtoIsVararg` 3,
 `Luau.ProtoDebugName` 0x40). `hookfunction` no longer converts a Lua closure

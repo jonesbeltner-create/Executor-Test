@@ -1751,6 +1751,204 @@ int u1GetReg(State* L) {
   return 1;
 }
 
+
+// ------------------------------------------------------------ reflection --
+
+// Interned Name object (0x20 bytes): the string is stored inline at +0 when
+// short (length byte at +0x17 below 0x80), otherwise +0 is a heap pointer and
+// +8 holds the length while the length byte carries 0x80.
+bool readNameString(void* nameObject, std::string* out) {
+  const LuauVm::Layout& l = layout();
+  if (!nameObject) return false;
+  const uint8_t lengthByte = readField<uint8_t>(nameObject, l.nameLength);
+  if ((lengthByte & 0x80) != 0) {
+    void* data = readField<void*>(nameObject, 0);
+    const uint64_t length = readField<uint64_t>(nameObject, 8);
+    if (!data || length > 256) return false;
+    out->assign(static_cast<const char*>(data), static_cast<size_t>(length));
+    return true;
+  }
+  out->assign(static_cast<const char*>(nameObject), lengthByte);
+  return true;
+}
+
+// Walks Instance -> ClassDescriptor -> property vector (16-byte entries whose
+// first field is the PropertyDescriptor*), matching the descriptor's interned
+// Name. `scriptable` receives the descriptor's Scriptable flag bit.
+void* findPropertyDescriptor(void* instance, const std::string& name, bool* scriptable) {
+  const LuauVm::Layout& l = layout();
+  if (!instance) return nullptr;
+  void* classDescriptor = readField<void*>(instance, l.instanceClassDescriptor);
+  if (!classDescriptor) return nullptr;
+  void* entries = readField<void*>(classDescriptor, l.classDescriptorProperties);
+  const uint64_t count = readField<uint64_t>(classDescriptor, l.classDescriptorProperties + 8);
+  if (!entries || count == 0 || count > 4096) return nullptr;
+  for (uint64_t i = 0; i < count; ++i) {
+    void* descriptor = readField<void*>(entries, i * l.propertyEntrySize);
+    if (!descriptor) continue;
+    std::string propertyName;
+    if (!readNameString(readField<void*>(descriptor, l.propertyDescriptorName), &propertyName)) continue;
+    if (propertyName != name) continue;
+    if (scriptable) {
+      const uint8_t flags = readField<uint8_t>(descriptor, l.propertyDescriptorFlags);
+      *scriptable = (flags & l.propertyScriptableBit) != 0;
+    }
+    return descriptor;
+  }
+  return nullptr;
+}
+
+void* instancePointerArg(State* L, int index) {
+  if (g_api->type(L, index) != kTypeUserdata) return nullptr;
+  const char* payload = static_cast<const char*>(g_api->touserdata(L, index));
+  return payload ? readField<void*>(payload, 0) : nullptr;
+}
+
+// Per-instance scriptability overrides recorded by setscriptable. Class
+// descriptors are shared by every instance of a class, so the override is
+// tracked per Instance* instead of writing back into the descriptor.
+std::unordered_map<void*, std::unordered_map<std::string, bool>> g_scriptableOverrides;
+
+bool scriptableOverride(void* instance, const std::string& name, bool* value) {
+  auto it = g_scriptableOverrides.find(instance);
+  if (it == g_scriptableOverrides.end()) return false;
+  auto entry = it->second.find(name);
+  if (entry == it->second.end()) return false;
+  *value = entry->second;
+  return true;
+}
+
+int u1IsScriptable(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "isscriptable: expected an Instance");
+  size_t nameLength = 0;
+  const char* name = g_api->checklstring(L, 2, &nameLength);
+  const std::string property(name ? name : "", nameLength);
+  void* instance = instancePointerArg(L, 1);
+  bool scriptable = false;
+  if (!findPropertyDescriptor(instance, property, &scriptable)) {
+    g_api->pushboolean(L, 0);
+    return 1;
+  }
+  bool overridden = false;
+  if (scriptableOverride(instance, property, &overridden)) scriptable = overridden;
+  g_api->pushboolean(L, scriptable ? 1 : 0);
+  return 1;
+}
+
+int u1SetScriptable(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "setscriptable: expected an Instance");
+  size_t nameLength = 0;
+  const char* name = g_api->checklstring(L, 2, &nameLength);
+  const std::string property(name ? name : "", nameLength);
+  g_api->checktype(L, 3, kTypeBoolean);
+  const bool value = g_api->toboolean(L, 3) != 0;
+  void* instance = instancePointerArg(L, 1);
+  bool scriptable = false;
+  if (!findPropertyDescriptor(instance, property, &scriptable)) {
+    return raise(L, "setscriptable: " + property + " is not a valid property");
+  }
+  bool previous = scriptable;
+  scriptableOverride(instance, property, &previous);
+  g_scriptableOverrides[instance][property] = value;
+  g_api->pushboolean(L, previous ? 1 : 0);
+  return 1;
+}
+
+// Hidden (non-scriptable) property access: the engine's own property lookup
+// refuses non-scriptable properties, so the descriptor's Scriptable bit is
+// raised for the duration of one protected lua_getfield / lua_setfield on the
+// instance userdata and restored immediately afterwards.
+struct HiddenPropertyCall {
+  const char* name = nullptr;
+  bool set = false;
+};
+
+void u1HiddenPropertyBody(State* L, void* ud) {
+  auto* call = static_cast<HiddenPropertyCall*>(ud);
+  if (call->set) {
+    g_api->setfield(L, -2, call->name);
+  } else {
+    g_api->getfield(L, -1, call->name);
+  }
+}
+
+bool hiddenPropertyApiAvailable() {
+  return g_api->rawrunprotected && g_api->gettop && g_api->settop && g_api->pushvalue &&
+         g_api->getfield && g_api->setfield;
+}
+
+// Pushes the instance copy (and the value for a write) and runs the property
+// access under luaD_rawrunprotected with the Scriptable bit raised. Returns
+// the stack top captured before pushing; `status` is the protected call result.
+int runHiddenProperty(State* L, void* descriptor, const std::string& property, bool set, int valueIndex,
+                      int& status) {
+  const LuauVm::Layout& l = layout();
+  using ProtectedFunction = void (*)(State*, void*);
+  using RawRunProtected = int (*)(State*, ProtectedFunction, void*);
+  auto runProtected = reinterpret_cast<RawRunProtected>(g_api->rawrunprotected);
+  g_api->checkstack(L, 8);
+  const int top = g_api->gettop(L);
+  g_api->pushvalue(L, 1);
+  if (set) g_api->pushvalue(L, valueIndex);
+  const uint8_t flags = readField<uint8_t>(descriptor, l.propertyDescriptorFlags);
+  const bool raised = (flags & l.propertyScriptableBit) == 0;
+  if (raised) {
+    writeField<uint8_t>(descriptor, l.propertyDescriptorFlags,
+                        static_cast<uint8_t>(flags | l.propertyScriptableBit));
+  }
+  HiddenPropertyCall call;
+  call.name = property.c_str();
+  call.set = set;
+  status = runProtected(L, +u1HiddenPropertyBody, &call);
+  if (raised) writeField<uint8_t>(descriptor, l.propertyDescriptorFlags, flags);
+  return top;
+}
+
+int u1GetHiddenProperty(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "gethiddenproperty: expected an Instance");
+  size_t nameLength = 0;
+  const char* name = g_api->checklstring(L, 2, &nameLength);
+  const std::string property(name ? name : "", nameLength);
+  void* instance = instancePointerArg(L, 1);
+  bool scriptable = false;
+  void* descriptor = findPropertyDescriptor(instance, property, &scriptable);
+  if (!descriptor) return raise(L, "gethiddenproperty: " + property + " is not a valid property");
+  if (!hiddenPropertyApiAvailable()) return raise(L, "gethiddenproperty: protected calls are unavailable");
+  int status = 0;
+  const int top = runHiddenProperty(L, descriptor, property, false, 0, status);
+  if (status != 0) {
+    g_api->settop(L, top);
+    return raise(L, "gethiddenproperty: could not read " + property);
+  }
+  g_api->remove(L, -2);  // drop the instance copy, keep the value on top
+  g_api->pushboolean(L, scriptable ? 0 : 1);
+  return 2;
+}
+
+int u1SetHiddenProperty(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "sethiddenproperty: expected an Instance");
+  size_t nameLength = 0;
+  const char* name = g_api->checklstring(L, 2, &nameLength);
+  const std::string property(name ? name : "", nameLength);
+  g_api->checkany(L, 3);
+  void* instance = instancePointerArg(L, 1);
+  bool scriptable = false;
+  void* descriptor = findPropertyDescriptor(instance, property, &scriptable);
+  if (!descriptor) return raise(L, "sethiddenproperty: " + property + " is not a valid property");
+  if (!hiddenPropertyApiAvailable()) return raise(L, "sethiddenproperty: protected calls are unavailable");
+  int status = 0;
+  const int top = runHiddenProperty(L, descriptor, property, true, 3, status);
+  g_api->settop(L, top);
+  if (status != 0) {
+    g_api->pushboolean(L, 0);
+    const std::string message = "sethiddenproperty: could not set " + property;
+    g_api->pushlstring(L, message.data(), message.size());
+    return 2;
+  }
+  g_api->pushboolean(L, 1);
+  return 1;
+}
+
 // ------------------------------------------------------------------ hooks --
 
 // Calls the hook registered as `id` with the arguments currently on the stack.
@@ -2947,7 +3145,8 @@ const char* const* LuauEnvironment::globalNames() {
       "setthreadcontext",  "set_thread_identity", "getgc",           "getgco",
       "getinstances",      "getnilinstances",    "getscripts",      "getloadedmodules",
       "getrunningscripts", "getsenv",            "getscriptclosure", "getscriptfunction",
-      "getcallingscript",  "getreg",             "hookfunction",    "replaceclosure",
+      "getcallingscript",  "getreg",             "isscriptable",    "setscriptable",
+      "gethiddenproperty", "sethiddenproperty",  "hookfunction",    "replaceclosure",
       "restorefunction",   "hookmetamethod",     "getnamecallmethod", "setnamecallmethod",
       "cloneref",          "compareinstances",   "cache",           "http",
       "crypt",             "base64",             "base64_encode",   "base64_decode",
@@ -3074,6 +3273,10 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     aliasGlobal(L, "getscriptclosure", "getscriptfunction");
     registerGlobal(L, u1GetCallingScript, "getcallingscript");
     registerGlobal(L, u1GetReg, "getreg");
+    registerGlobal(L, u1IsScriptable, "isscriptable");
+    registerGlobal(L, u1SetScriptable, "setscriptable");
+    registerGlobal(L, u1GetHiddenProperty, "gethiddenproperty");
+    registerGlobal(L, u1SetHiddenProperty, "sethiddenproperty");
     registerGlobal(L, u1HookFunction, "hookfunction");
     aliasGlobal(L, "hookfunction", "replaceclosure");
     registerGlobal(L, u1RestoreFunction, "restorefunction");

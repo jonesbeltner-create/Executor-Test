@@ -649,6 +649,30 @@
     "Bytecode.Size": {
       "kind": "offset",
       "value": 32
+    },
+    "Luau.ClassDescriptorProperties": {
+      "kind": "offset",
+      "value": 64
+    },
+    "Luau.PropertyEntrySize": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.PropertyDescriptorName": {
+      "kind": "offset",
+      "value": 8
+    },
+    "Luau.PropertyDescriptorFlags": {
+      "kind": "offset",
+      "value": 178
+    },
+    "Luau.PropertyScriptableBit": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.NameLength": {
+      "kind": "offset",
+      "value": 23
     }
   }
 }

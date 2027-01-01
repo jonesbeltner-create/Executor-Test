@@ -2054,7 +2054,7 @@ void testLuauEnvironment() {
   const char* const* names = executor::LuauEnvironment::globalNames();
   size_t nameCount = 0;
   while (names[nameCount]) ++nameCount;
-  CHECK_EQ(nameCount, size_t(107));
+  CHECK_EQ(nameCount, size_t(111));
   CHECK_EQ(g_fakeLuau.globals.size(), nameCount);
   for (size_t i = 0; i < g_fakeLuau.globals.size() && i < nameCount; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
@@ -3954,7 +3954,7 @@ void testLuauEnvironment() {
   executor::LuauEnvironment noFs(noFilesystem);
   CHECK(noFs.install(&thirdState, &reason));
   // Missing luaL_error also disables loadfile/dofile, the clipboard group and request.
-  CHECK_EQ(g_fakeLuau.globals.size(), nameCount - 49);
+  CHECK_EQ(g_fakeLuau.globals.size(), nameCount - 53);
   bool hasReadfile = false;
   bool hasClipboard = false;
   for (const auto& name : g_fakeLuau.globals) {

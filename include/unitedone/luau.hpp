@@ -109,6 +109,12 @@ class LuauVm {
     uint64_t instanceUserdataTag = 52;       // Instance userdata tag (0x34)
     uint64_t instanceClassDescriptor = 0x18;
     uint64_t classDescriptorName = 8;
+    uint64_t classDescriptorProperties = 0x40;  // {ptr, count, cap} of 16-byte entries
+    uint64_t propertyEntrySize = 16;            // sizeof(ClassDescriptor property entry)
+    uint64_t propertyDescriptorName = 8;        // PropertyDescriptor.name (Name*)
+    uint64_t propertyDescriptorFlags = 0xb2;    // PropertyDescriptor bit flags byte
+    uint64_t propertyScriptableBit = 0x10;      // Scriptable bit inside propertyDescriptorFlags
+    uint64_t nameLength = 0x17;                 // Name length byte (0x80 = heap string)
     uint64_t instanceName = 0x68;
     uint64_t instanceParent = 0x60;
     uint64_t protoSource = 0x68;

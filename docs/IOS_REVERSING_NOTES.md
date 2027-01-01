@@ -1006,3 +1006,71 @@ longjmp out of the `postresume` hook and wedge the VM-thread dispatcher, so
 void*)`) and reports the error as a normal install failure. The readonly flag
 of the real `debug` table is lifted with `lua_getreadonly`/`lua_setreadonly`
 around the helper writes.
+
+## Instance reflection: class descriptors, property descriptors and the Scriptable flag (0.751.1608)
+
+Walked live from `Instance.new("Fire")` / `Instance.new("Part")` userdata (tag 52,
+payload `[Instance*, per-instance object]` at payload+0):
+
+- `Instance* + 0x18` -> `ClassDescriptor*` (`Luau.InstanceClassDescriptor` 0x18).
+- `ClassDescriptor + 0x08` -> class Name object (`Luau.ClassDescriptorName` 8).
+- `ClassDescriptor + 0x40` -> `{ ptr, count, cap }` property vector
+  (`Luau.ClassDescriptorProperties` 0x40; Fire has 33 entries including
+  inherited properties, Part 110). Entries are 16 bytes
+  (`Luau.PropertyEntrySize` 16); entry[0] is the `PropertyDescriptor*`.
+  (The PC dump's `Instance.Properties` = 40 does not match iOS.)
+- `PropertyDescriptor` (0xd0 bytes):
+  - `+0x00` vtable
+  - `+0x08` Name* (`Luau.PropertyDescriptorName` 8) — the interned Name object
+  - `+0x28` another Name* (e.g. "Data")
+  - `+0x30` owning class descriptor
+  - `+0x70` TypeDescriptor* (`+0x08` Name* like "Color3"/"float"/"bool",
+    `+0x30` type number: bool=1, int=2, int64=3, float=4, string=6, Color3=17,
+    Instance=51)
+  - `+0xa0` u32 per-class property id (Size 0x5bb, size_xml 0x5be, Color 0x5b8)
+  - `+0xa4` u16, `+0xa6` u16, `+0xa8..+0xaf` bytes (Size has
+    `0x0100000001000100`, most others `0x0000000000000100`)
+  - `+0xb2` bit flags byte (`Luau.PropertyDescriptorFlags` 0xb2; the PC dump's
+    `Instance.PropertyDescriptorBitFlags` = 180 does not match because the
+    bitfield packs differently under clang)
+  - `+0xb8` get/set object pointer (0x30-byte heap struct `{vtable, fnA, 0,
+    fnB, 0, 0}`)
+- Interned Name object (0x20 bytes): short names keep the characters inline at
+  +0 (up to 22 bytes) with the length byte at `+0x17`; when the length byte has
+  the 0x80 bit set the name is heap-backed (`+0` char pointer, `+8` u64 length,
+  `+0x10` capacity | 0x8000000000000000, e.g. `AssemblyAngularVelocity`,
+  `CustomPhysicalProperties`). `+0x18` is the u32 name id (`Luau.NameLength`
+  0x17).
+
+### Scriptable flag
+
+The flags byte at `+0xb2` bit `0x10` is Scriptable. Checked against every
+Fire property with Lua `pcall(function() return fire[n] end)`:
+
+| property | flags | readable | property | flags | readable |
+|---|---|---|---|---|---|
+| Size / Heat / size | 0x15 | yes | heat_xml / size_xml | 0x0e | no |
+| Color / Enabled / TimeScale | 0x1f | yes | Attributes | 0x00 | no |
+| Archivable | 0x33 | yes | HistoryId | 0x0c | no |
+| Name / Capabilities | 0x1f | yes | Tags / DefinesCapabilities | 0x0e | no |
+| Parent | 0x15 | yes | IsInSandbox / PredictionMode / PropertyStatusStudio | 0x01 | no |
+| ClassName / className / Sandboxed | 0x11 | yes | AttributesReplicate | 0x20 | no |
+| RobloxLocked | 0x12 | yes | AttributesSerialized / SerializedOverrides | 0x0c | no |
+| UniqueId | 0x1d | yes | | | |
+| SourceAssetId | 0x1e | yes | | | |
+| DataCost | 0x10 | yes | | | |
+| archivable | 0x14 | yes | | | |
+
+Every readable property has 0x10 set and every unreadable one has it clear.
+
+### Hidden property access
+
+`gethiddenproperty` / `sethiddenproperty` do not call the engine's getter
+directly: they write `flags | 0x10` into the descriptor's flags byte, run one
+`lua_getfield` / `lua_setfield` on the instance userdata inside
+`luaD_rawrunprotected` (the engine's own property lookup then computes or
+stores the real value, e.g. `size_xml` reads back 5 and writes 10 which
+`fire.Size` also sees), and restore the byte right after. The descriptor lives
+on the heap and is writable. `setscriptable` does not touch the descriptor: the
+override is tracked per `Instance*` in `g_scriptableOverrides`, because a fresh
+instance of the same class must still report the original flag.

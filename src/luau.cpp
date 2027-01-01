@@ -156,6 +156,12 @@ LuauVm LuauVm::fromGame(const Game& game) {
   layoutField(vm.layout_.instanceUserdataTag, "InstanceUserdataTag");
   layoutField(vm.layout_.instanceClassDescriptor, "InstanceClassDescriptor");
   layoutField(vm.layout_.classDescriptorName, "ClassDescriptorName");
+  layoutField(vm.layout_.classDescriptorProperties, "ClassDescriptorProperties");
+  layoutField(vm.layout_.propertyEntrySize, "PropertyEntrySize");
+  layoutField(vm.layout_.propertyDescriptorName, "PropertyDescriptorName");
+  layoutField(vm.layout_.propertyDescriptorFlags, "PropertyDescriptorFlags");
+  layoutField(vm.layout_.propertyScriptableBit, "PropertyScriptableBit");
+  layoutField(vm.layout_.nameLength, "NameLength");
   layoutField(vm.layout_.instanceName, "InstanceName");
   layoutField(vm.layout_.instanceParent, "InstanceParent");
   layoutField(vm.layout_.protoSource, "ProtoSource");
