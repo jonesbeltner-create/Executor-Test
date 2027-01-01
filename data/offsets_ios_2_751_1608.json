@@ -366,6 +366,18 @@
       "kind": "offset",
       "value": 5
     },
+    "Luau.ProtoNumParams": {
+      "kind": "offset",
+      "value": 7
+    },
+    "Luau.ProtoIsVararg": {
+      "kind": "offset",
+      "value": 3
+    },
+    "Luau.ProtoDebugName": {
+      "kind": "offset",
+      "value": 64
+    },
     "Luau.TValueTag": {
       "kind": "offset",
       "value": 12

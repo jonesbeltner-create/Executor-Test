@@ -148,6 +148,7 @@ class LuauEnvironment {
   bool globalEnvReady_ = false;
   std::unordered_set<void*> executorThreads_;
   std::unordered_map<const void*, uint64_t> executorClosures_;
+  mutable std::unordered_set<const void*> executorProtos_;
 };
 
 }  // namespace unitedone::executor

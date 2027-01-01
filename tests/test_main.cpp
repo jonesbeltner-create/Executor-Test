@@ -2054,7 +2054,7 @@ void testLuauEnvironment() {
   const char* const* names = executor::LuauEnvironment::globalNames();
   size_t nameCount = 0;
   while (names[nameCount]) ++nameCount;
-  CHECK_EQ(nameCount, size_t(105));
+  CHECK_EQ(nameCount, size_t(107));
   CHECK_EQ(g_fakeLuau.globals.size(), nameCount);
   for (size_t i = 0; i < g_fakeLuau.globals.size() && i < nameCount; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
@@ -2076,17 +2076,19 @@ void testLuauEnvironment() {
         name == "getscriptfunction" || name == "replaceclosure" || name == "cache" ||
         name == "http" || name == "crypt" || name == "base64" || name == "consolecreate" ||
         name == "consoledestroy" || name == "rconsolesettitle" || name == "consolesettitle" ||
-        name == "consoleinput" || name == "consoleprint" || name == "dumpstring") {
+        name == "consoleinput" || name == "consoleprint" || name == "dumpstring" ||
+        name == "checkclosure" || name == "isourclosure") {
       continue;
     }
     CHECK(registeredIndex(names[i]) != static_cast<size_t>(-1));
   }
-  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 11);
+  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 10);
   CHECK_EQ(g_fakeLuau.registered.size(), g_fakeLuau.functions.size());
   CHECK_EQ(g_fakeLuau.closurePointers.size(), g_fakeLuau.functions.size());
   // getgenv table: __index wired to the game globals, anchored in the globals;
   // coroutine/task are shadowed by wrapped copies in the environment table.
   bool sawIndexMetatable = false;
+  bool sawGlobalTable = false;
   bool sawGenvAnchor = false;
   bool sawCoroutineTable = false;
   bool sawTaskTable = false;
@@ -2099,6 +2101,7 @@ void testLuauEnvironment() {
       sawIndexMetatable = true;
       ++indexMetatableCount;
     }
+    if (field.first == -2 && field.second == "_G") sawGlobalTable = true;
     if (field.first == -10002 && field.second == "__unitedone_genv") sawGenvAnchor = true;
     if (field.first == -3 && field.second == "coroutine") sawCoroutineTable = true;
     if (field.first == -3 && field.second == "task") sawTaskTable = true;
@@ -2113,6 +2116,7 @@ void testLuauEnvironment() {
     }
   }
   CHECK(sawIndexMetatable);
+  CHECK(sawGlobalTable);
   CHECK(sawGenvAnchor);
   CHECK(sawCoroutineTable);
   CHECK(sawTaskTable);
@@ -2299,6 +2303,27 @@ void testLuauEnvironment() {
   g_fakeLuau.argPointers = {g_fakeLuau.closurePointers[fnIndex("getgenv")]};
   CHECK_EQ(fn("isexecutorclosure")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+  // A Lua closure created inside a loaded chunk (its proto is part of the
+  // chunk's proto tree) counts as an executor closure at a fresh address.
+  {
+    alignas(8) unsigned char nestedClosure[0x40] = {};
+    void* childProto = g_fakeLoadedChildProto;
+    std::memcpy(nestedClosure + 0x18, &childProto, sizeof(childProto));
+    g_fakeLuau.argTypes = {7};
+    g_fakeLuau.argPointers = {nestedClosure};
+    CHECK_EQ(fn("isexecutorclosure")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+    alignas(8) unsigned char foreignProto[0x100] = {};
+    void* foreignProtoPointer = foreignProto;
+    std::memcpy(nestedClosure + 0x18, &foreignProtoPointer, sizeof(foreignProtoPointer));
+    CHECK_EQ(fn("isexecutorclosure")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+    // A C closure never matches through the proto tree.
+    nestedClosure[5] = 1;
+    g_fakeLuau.argPointers = {nestedClosure};
+    CHECK_EQ(fn("isexecutorclosure")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+  }
 
   // getrawmetatable returns the raw metatable or nil.
   g_fakeLuau.getMetatableResult = 0;
@@ -2323,7 +2348,7 @@ void testLuauEnvironment() {
   CHECK_EQ(g_fakeLuau.readonlyCalls[0].second, 0);
   CHECK_EQ(g_fakeLuau.readonlyCalls[1].first, 1);
   CHECK_EQ(g_fakeLuau.readonlyCalls[1].second, 1);
-  CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+  CHECK_EQ(g_fakeLuau.values.back(), 1);
   // Writable tables are not touched by the readonly lift; nil removes the metatable.
   g_fakeLuau.readonly = 0;
   g_fakeLuau.readonlyCalls.clear();
@@ -3014,9 +3039,8 @@ void testLuauEnvironment() {
   g_fakeLuau.strings.clear();
   g_fakeLuau.ops.clear();
   CHECK_EQ(fn("getupvalue")(&fakeState), 2);
-  CHECK_EQ(g_fakeLuau.ops.size(), size_t(2));
+  CHECK_EQ(g_fakeLuau.ops.size(), size_t(1));
   CHECK_EQ(g_fakeLuau.ops[0], std::string("getupvalue:1:1"));
-  CHECK_EQ(g_fakeLuau.ops[1], std::string("insert:-2"));
   CHECK_EQ(g_fakeLuau.strings.back(), std::string("first"));
   g_fakeLuau.checkInts[1] = 9;
   g_fakeLuau.pushNilCount = 0;

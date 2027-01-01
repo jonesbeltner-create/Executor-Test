@@ -125,6 +125,9 @@ LuauVm LuauVm::fromGame(const Game& game) {
   layoutField(vm.layout_.protoProtos, "ProtoProtos");
   layoutField(vm.layout_.protoProtoCount, "ProtoProtoCount");
   layoutField(vm.layout_.protoNups, "ProtoNups");
+  layoutField(vm.layout_.protoNumParams, "ProtoNumParams");
+  layoutField(vm.layout_.protoIsVararg, "ProtoIsVararg");
+  layoutField(vm.layout_.protoDebugName, "ProtoDebugName");
   layoutField(vm.layout_.protoUserdata, "ProtoUserdata");
   layoutField(vm.layout_.stateGlobal, "StateGlobal");
   layoutField(vm.layout_.stateGlobalsTable, "StateGlobalsTable");

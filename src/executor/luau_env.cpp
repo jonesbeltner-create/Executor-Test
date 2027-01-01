@@ -1,5 +1,7 @@
 #include "unitedone/executor/luau_env.hpp"
 
+#include <atomic>
+
 #include <cctype>
 #include <cstddef>
 #include <cstdio>
@@ -229,9 +231,9 @@ int u1SetRawMetatable(State* L) {
     wasReadonly = g_api->getreadonly(L, 1);
     if (wasReadonly) g_api->setreadonly(L, 1, 0);
   }
-  const int ok = g_api->setmetatable(L, 1);
+  (void)g_api->setmetatable(L, 1);
   if (wasReadonly) g_api->setreadonly(L, 1, 1);
-  g_api->pushboolean(L, ok ? 1 : 0);
+  g_api->pushvalue(L, 1);
   return 1;
 }
 
@@ -872,8 +874,8 @@ int u1GetUpvalue(State* L) {
     g_api->pushnil(L);
     return 1;
   }
+  // Executor convention (UNC/sUNC): the value comes first, the name second.
   g_api->pushstring(L, name);
-  g_api->insert(L, -2);
   return 2;
 }
 
@@ -1218,6 +1220,95 @@ int u1GetProto(State* L) {
   return 1;
 }
 
+// Reads the TString* stored at `offset` inside a Proto (source / debugname).
+bool readProtoString(const void* proto, uint64_t offset, std::string* out) {
+  if (!proto) return false;
+  const void* string = readField<const void*>(proto, offset);
+  if (!string) return false;
+  const LuauVm::Layout& l = layout();
+  const uint32_t length = readField<uint32_t>(string, l.tstringLength);
+  if (length > (1u << 20)) return false;
+  const char* data = static_cast<const char*>(string) + l.tstringData;
+  out->assign(data, length);
+  return true;
+}
+
+// debug.getinfo(f | level, [what]): table with the standard Lua fields
+// (source, short_src, func, what, currentline, name, nups, numparams,
+// is_vararg). Works for Lua closures, C closures and call levels.
+int u1DebugGetInfo(State* L) {
+  const LuauVm::Layout& l = layout();
+  const int argType = g_api->type(L, 1);
+  void* closure = nullptr;
+  const void* funcSlot = nullptr;
+  bool fromFrame = false;
+  if (argType == kTypeFunction) {
+    closure = const_cast<void*>(g_api->topointer(L, 1));
+  } else if (argType == kTypeNumber) {
+    const int level = g_api->checkinteger(L, 1);
+    char* ci = readField<char*>(L, l.stateCi);
+    char* baseCi = readField<char*>(L, l.stateBaseCi);
+    if (!ci || !baseCi || level < 0) return raise(L, "debug.getinfo: level out of range");
+    char* target = ci - static_cast<uint64_t>(level) * l.callInfoSize;
+    if (target < baseCi) return raise(L, "debug.getinfo: level out of range");
+    funcSlot = readField<char*>(target, l.callInfoFunc);
+    if (!funcSlot || readField<uint32_t>(funcSlot, l.tvalueTag) != kTagFunction) {
+      return raise(L, "debug.getinfo: invalid frame");
+    }
+    closure = readField<void*>(funcSlot, 0);
+    fromFrame = true;
+  } else {
+    return raise(L, "debug.getinfo: expected function or level");
+  }
+  if (!closure) return raise(L, "debug.getinfo: expected function or level");
+  const bool isC = readField<uint8_t>(closure, l.closureIsC) != 0;
+  void* proto = isC ? nullptr : readField<void*>(closure, l.closureProto);
+  int nups = 0;
+  int numparams = 0;
+  int isVararg = 0;
+  std::string source;
+  std::string name;
+  if (isC) {
+    nups = readField<uint8_t>(closure, l.closureNupvalues);
+    source = "=[C]";
+  } else if (proto) {
+    nups = readField<uint8_t>(proto, l.protoNups);
+    numparams = readField<uint8_t>(proto, l.protoNumParams);
+    isVararg = readField<uint8_t>(proto, l.protoIsVararg);
+    readProtoString(proto, l.protoSource, &source);
+    readProtoString(proto, l.protoDebugName, &name);
+  }
+  if (source.empty()) source = "=?";
+  std::string shortSrc = source;
+  if (!shortSrc.empty() && (shortSrc[0] == '=' || shortSrc[0] == '@')) shortSrc.erase(shortSrc.begin());
+  if (shortSrc.size() > 60) shortSrc.resize(60);
+  const char* what = isC ? "C" : "Lua";
+  g_api->createtable(L, 0, 9);
+  g_api->pushlstring(L, source.data(), source.size());
+  g_api->setfield(L, -2, "source");
+  g_api->pushlstring(L, shortSrc.data(), shortSrc.size());
+  g_api->setfield(L, -2, "short_src");
+  if (fromFrame) {
+    pushRawTValue(L, funcSlot);
+  } else {
+    g_api->pushvalue(L, 1);
+  }
+  g_api->setfield(L, -2, "func");
+  g_api->pushlstring(L, what, std::strlen(what));
+  g_api->setfield(L, -2, "what");
+  g_api->pushinteger(L, -1);
+  g_api->setfield(L, -2, "currentline");
+  g_api->pushlstring(L, name.data(), name.size());
+  g_api->setfield(L, -2, "name");
+  g_api->pushinteger(L, nups);
+  g_api->setfield(L, -2, "nups");
+  g_api->pushinteger(L, numparams);
+  g_api->setfield(L, -2, "numparams");
+  g_api->pushinteger(L, isVararg != 0 ? 1 : 0);
+  g_api->setfield(L, -2, "is_vararg");
+  return 1;
+}
+
 int u1Request(State* L) {
   g_api->checktype(L, 1, kTypeTable);
   if (!g_env || !g_env->platform().httpRequest) {
@@ -1372,8 +1463,14 @@ int u1SetStack(State* L) {
 
 // Global holding the hook registry table (id -> { hook, original, anchors }).
 constexpr const char* kHooksKey = "__unitedone_hooks";
+// Global the compiled hook trampoline resolves the C dispatcher from, and the
+// table that caches the compiled trampoline protos (indexed by upvalue count).
+constexpr const char* kHookDispatchKey = "__unitedone_hook_dispatch";
+constexpr const char* kHookTrampolinesKey = "__unitedone_hook_trampolines";
 
-// State saved for a closure converted in place into the hook trampoline.
+// State saved for a hooked closure. C closures are patched in place (their
+// header already has room for c.cont/c.f); Lua closures keep their object
+// layout and get their proto swapped for a compiled trampoline proto.
 struct HookRecord {
   int id = 0;
   uint8_t isC = 0;
@@ -1391,6 +1488,7 @@ void* g_hooksTable = nullptr;
 std::unordered_set<const void*> g_uncachedUserdata;
 
 int u1HookTrampoline(State* L);
+int u1HookDispatch(State* L);
 
 // Direct userdata access (global_State.udatadirect[tag]) hooks. The VM calls
 // the registered handler pointers instead of looking metamethods up on the
@@ -1655,25 +1753,178 @@ int u1GetReg(State* L) {
 
 // ------------------------------------------------------------------ hooks --
 
+// Calls the hook registered as `id` with the arguments currently on the stack.
+
+int callHookRecord(State* L, int id) {
+  if (!g_hooksTable) return raise(L, "hookfunction: the hook registry is not initialized");
+  const int nargs = g_api->gettop(L);
+  g_api->checkstack(L, 6);
+  pushGcValue(L, g_hooksTable, kTypeTable);
+  g_api->rawgeti(L, -1, id);
+  g_api->remove(L, -2);
+  g_api->rawgeti(L, -1, 1);
+  g_api->remove(L, -2);
+  g_api->insert(L, 1);
+  const int r = g_api->callyieldable(L, nargs, -1);
+  return r;
+}
+
 int u1HookTrampoline(State* L) {
   const LuauVm::Layout& l = layout();
   char* ci = readField<char*>(L, l.stateCi);
   char* func = ci ? readField<char*>(ci, l.callInfoFunc) : nullptr;
   void* closure = func ? readField<void*>(func, 0) : nullptr;
   auto it = closure ? g_hooks.find(closure) : g_hooks.end();
-  if (it == g_hooks.end() || !g_hooksTable) {
+  if (it == g_hooks.end()) {
     return raise(L, "hookfunction: the hook trampoline has no hook record");
   }
-  const int nargs = g_api->gettop(L);
-  g_api->checkstack(L, 6);
-  pushGcValue(L, g_hooksTable, kTypeTable);
-  g_api->rawgeti(L, -1, it->second.id);
-  g_api->remove(L, -2);
-  g_api->rawgeti(L, -1, 1);
-  g_api->remove(L, -2);
-  g_api->insert(L, 1);
-  return g_api->callyieldable(L, nargs, -1);
+  return callHookRecord(L, it->second.id);
 }
+
+// Dispatcher called by the compiled trampoline proto that hooked Lua closures
+// run instead of their original body. The hooked closure is the function of
+// the calling Lua frame (the dispatcher's own frame is the top one).
+int u1HookDispatch(State* L) {
+  const LuauVm::Layout& l = layout();
+  char* ci = readField<char*>(L, l.stateCi);
+  char* baseCi = readField<char*>(L, l.stateBaseCi);
+  char* prev = ci && baseCi && ci > baseCi ? ci - l.callInfoSize : nullptr;
+  char* func = prev ? readField<char*>(prev, l.callInfoFunc) : nullptr;
+  void* closure = func ? readField<void*>(func, 0) : nullptr;
+  auto it = closure ? g_hooks.find(closure) : g_hooks.end();
+  if (it == g_hooks.end()) return raise(L, "hookfunction: no hook is registered for the caller");
+  return callHookRecord(L, it->second.id);
+}
+
+// Returns a Proto that forwards `...` to the hook dispatcher and captures
+// exactly `nups` upvalues, so a hooked Lua closure keeps its original GC
+// object size and upvalue layout. Protos are compiled once per upvalue count
+// and anchored in the executor environment table.
+std::string g_hookTrampolineError;
+
+// Pushes the executor environment table (getgenv()). The C API globals index
+// is the engine globals table, which holds the executor env under kGenvKey.
+bool pushExecutorEnvTable(State* L) {
+  if (!g_api->getfield || !g_api->type || !g_api->settop || !g_api->gettop) return false;
+  g_api->getfield(L, kGlobalsIndex, kGenvKey);
+  if (g_api->type(L, -1) == kTypeTable) return true;
+  g_api->settop(L, g_api->gettop(L) - 1);
+  return false;
+}
+
+void* hookTrampolineProto(State* L, int nups) {
+  const LuauVm::Layout& l = layout();
+  g_hookTrampolineError.clear();
+  if (!g_env || !g_api->load || !g_api->getfield || !g_api->rawgeti || !g_api->createtable ||
+      !g_api->topointer || !g_api->type) {
+    g_hookTrampolineError = "api missing";
+    return nullptr;
+  }
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 16);
+  if (!pushExecutorEnvTable(L)) {
+    g_hookTrampolineError = "executor environment missing";
+    return nullptr;
+  }
+  g_api->getfield(L, -1, kHookTrampolinesKey);
+  if (g_api->type(L, -1) != kTypeTable) g_hookTrampolineError = "cache table missing";
+  if (g_api->type(L, -1) == kTypeTable) {
+    g_api->rawgeti(L, -1, nups);
+    if (g_api->type(L, -1) == kTypeFunction) {
+      void* closure = const_cast<void*>(g_api->topointer(L, -1));
+      void* proto = closure ? readField<void*>(closure, l.closureProto) : nullptr;
+      void* children = proto ? readField<void*>(proto, l.protoProtos) : nullptr;
+      void* child = children ? readField<void*>(children, 0) : nullptr;
+      if (child && readField<uint8_t>(child, l.protoNups) == static_cast<uint8_t>(nups)) {
+        g_api->settop(L, top);
+        return child;
+      }
+    }
+  }
+  g_api->settop(L, top);
+  std::string source;
+  std::string names;
+  for (int i = 1; i <= nups; ++i) {
+    source += "local u" + std::to_string(i) + "\n";
+    if (i > 1) names += ", ";
+    names += "u" + std::to_string(i);
+  }
+  source += "return function(...)\n";
+  source += "  local u1d = " + std::string(kHookDispatchKey) + "\n";
+  // The upvalues are only read here, never written: a hooked closure can
+  // capture an upvalue by value (a plain TValue) or by reference (an UpVal),
+  // and a write through a by-value capture is not representable in the VM.
+  if (nups > 0) source += "  if not u1d then return " + names + " end\n";
+  source += "  return u1d(...)\nend\n";
+  LuauCompileResult compiled = compileLuauSource(source, 0, 0);
+  if (!compiled.ok) {
+    g_hookTrampolineError = "compile failed: " + compiled.error;
+    return nullptr;
+  }
+  std::string chunk = std::move(compiled.bytecode);
+  if (g_env->opcodeMap() && g_env->opcodeMap()->valid()) {
+    auto encoded = encodeBytecodeForBuild(chunk, *g_env->opcodeMap());
+    if (!encoded) {
+      g_hookTrampolineError = "opcode encoding failed";
+      return nullptr;
+    }
+    chunk = std::move(*encoded);
+  }
+  const int base = g_api->gettop(L);
+  if (!pushExecutorEnvTable(L)) {
+    g_hookTrampolineError = "executor environment missing";
+    return nullptr;
+  }
+  g_api->getfield(L, -1, kHookTrampolinesKey);
+  if (g_api->type(L, -1) != kTypeTable) {
+    g_api->settop(L, base);
+    g_hookTrampolineError = "cache table missing";
+    return nullptr;
+  }
+  const int loadStatus = g_api->load(L, "=unitedone_hook", chunk.data(), chunk.size(), 0);
+  if (loadStatus != 0) {
+    std::string message = "load failed: ";
+    if (g_api->tolstring) {
+      const char* text = g_api->tolstring(L, -1, nullptr);
+      if (text) message += text;
+    }
+    g_api->settop(L, base);
+    g_hookTrampolineError = message;
+    return nullptr;
+  }
+  void* chunkClosure = const_cast<void*>(g_api->topointer(L, -1));
+  void* proto = chunkClosure ? readField<void*>(chunkClosure, l.closureProto) : nullptr;
+  void* children = proto ? readField<void*>(proto, l.protoProtos) : nullptr;
+  void* child = children ? readField<void*>(children, 0) : nullptr;
+  if (!child || readField<uint8_t>(child, l.protoNups) != static_cast<uint8_t>(nups)) {
+    g_api->settop(L, base);
+    g_hookTrampolineError = "unexpected trampoline proto layout";
+    return nullptr;
+  }
+  g_api->pushvalue(L, -1);      // [cache, chunk, chunk]
+  g_api->rawseti(L, -3, nups);  // cache[nups] = chunk
+  g_api->settop(L, base);
+  return child;
+}
+
+// Environment the trampoline closure sees: the dispatcher global plus an
+// __index fallback to the closure's original environment, so global reads in
+// the hooked function keep resolving the same way.
+void pushHookEnvWrapper(State* L, void* closure) {
+  const LuauVm::Layout& l = layout();
+  g_api->createtable(L, 0, 1);
+  g_api->pushcclosurek(L, u1HookDispatch, kHookDispatchKey, 0, u1ForwardCont);
+  g_api->setfield(L, -2, kHookDispatchKey);
+  void* env = readField<void*>(closure, l.closureEnv);
+  if (env && g_api->setmetatable) {
+    g_api->createtable(L, 0, 1);
+    pushGcValue(L, env, kTypeTable);
+    g_api->setfield(L, -2, "__index");
+    g_api->setmetatable(L, -2);
+  }
+}
+
+
 
 int u1HookFunction(State* L) {
   const LuauVm::Layout& l = layout();
@@ -1683,6 +1934,7 @@ int u1HookFunction(State* L) {
   void* closure = const_cast<void*>(g_api->topointer(L, 1));
   if (!closure) return raise(L, "hookfunction: invalid function");
   const bool isC = readField<uint8_t>(closure, l.closureIsC) != 0;
+  void* originalEnv = readField<void*>(closure, l.closureEnv);
   auto existing = g_hooks.find(closure);
   if (existing != g_hooks.end()) {
     g_api->checkstack(L, 4);
@@ -1695,7 +1947,7 @@ int u1HookFunction(State* L) {
     g_api->remove(L, -2);
     return 1;
   }
-  g_api->checkstack(L, 12);
+  g_api->checkstack(L, 24);
   // Original reference (built before the closure is mutated).
   if (isC) {
     void* fn = readField<void*>(closure, l.closureFunction);
@@ -1709,44 +1961,58 @@ int u1HookFunction(State* L) {
     g_api->remove(L, -2);
   }
   // stack: [f, hook, originalRef]
-  const int id = ++g_nextHookId;
-  g_api->createtable(L, 0, 2);  // [f, hook, originalRef, entry]
-  g_api->pushvalue(L, 2);
-  g_api->rawseti(L, -2, 1);
-  g_api->pushvalue(L, 3);
-  g_api->setfield(L, -2, "original");
   const uint8_t nupvalues = readField<uint8_t>(closure, l.closureNupvalues);
-  if (!isC && nupvalues > 0 && nupvalues <= 64) {
-    for (int i = 0; i < nupvalues; ++i) {
-      const char* upref = static_cast<const char*>(closure) + l.closureUpvalues +
-                          static_cast<uint64_t>(i) * l.tvalueSize;
-      const uint32_t tag = readField<uint32_t>(upref, l.tvalueTag);
-      if (tag != kTagUpvalue) continue;
-      pushRawTValue(L, upref);
-      g_api->rawseti(L, -2, 2 + i);
+  void* trampolineProto = nullptr;
+  if (!isC) {
+    trampolineProto = hookTrampolineProto(L, nupvalues);
+    if (!trampolineProto) {
+      return raise(L, "hookfunction: could not build the hook trampoline (" + g_hookTrampolineError + ")");
+    }
+    if (g_api->setfenv) {
+      const int wrapperIndex = g_api->gettop(L) + 1;
+      pushHookEnvWrapper(L, closure);
+      g_api->pushvalue(L, 1);             // f
+      g_api->pushvalue(L, wrapperIndex);  // wrapper
+      if (g_api->setfenv(L, -2) == 0) {
+        return raise(L, "hookfunction: could not wrap the function environment");
+      }
+      g_api->remove(L, -1);  // drop f -> [f, hook, originalRef, wrapper]
     }
   }
-  pushGcValue(L, g_hooksTable, kTypeTable);  // [f, hook, originalRef, entry, hooks]
-  g_api->pushvalue(L, 4);
+  const int id = ++g_nextHookId;
+  g_api->createtable(L, 0, 2);  // entry
+  const int entryIndex = g_api->gettop(L);
+  g_api->pushvalue(L, 2);
+  g_api->rawseti(L, entryIndex, 1);
+  g_api->pushvalue(L, 3);
+  g_api->setfield(L, entryIndex, "original");
+  pushGcValue(L, g_hooksTable, kTypeTable);
+  g_api->pushvalue(L, entryIndex);
   g_api->rawseti(L, -2, id);
-  g_api->remove(L, -1);  // [f, hook, originalRef, entry]
+  g_api->remove(L, -1);
   HookRecord record;
   record.id = id;
-  record.isC = readField<uint8_t>(closure, l.closureIsC);
+  record.isC = isC ? 1 : 0;
   record.nupvalues = nupvalues;
   record.preload = readField<uint8_t>(closure, l.closurePreload);
   record.stacksize = readField<uint8_t>(closure, 3);
-  record.env = readField<void*>(closure, l.closureEnv);
+  record.env = originalEnv;
   record.proto = readField<void*>(closure, l.closureProto);
   std::memcpy(record.savedSlot0, static_cast<const char*>(closure) + l.closureUpvalues, 16);
   g_hooks[closure] = record;
-  // Convert the closure in place into a C closure running the trampoline.
-  writeField<uint8_t>(closure, l.closureIsC, 1);
-  writeField<uint8_t>(closure, l.closureNupvalues, 0);
-  writeField<uint8_t>(closure, l.closurePreload, 0);
-  writeField<void*>(closure, l.closureProto, nullptr);
-  writeField<void*>(closure, l.closureContinuation, reinterpret_cast<void*>(u1ForwardCont));
-  writeField<void*>(closure, l.closureFunction, reinterpret_cast<void*>(u1HookTrampoline));
+  if (isC) {
+    // A C closure is at least 0x30 bytes (sizeCclosure(0)), so patching the
+    // continuation and function slots in place keeps its size, upvalues and
+    // GC traversal identical.
+    writeField<void*>(closure, l.closureContinuation, reinterpret_cast<void*>(u1ForwardCont));
+    writeField<void*>(closure, l.closureFunction, reinterpret_cast<void*>(u1HookTrampoline));
+  } else {
+    // A Lua closure can be as small as 0x20 bytes (no upvalues), too small to
+    // hold a C closure header, so swap its proto for the trampoline instead.
+    writeField<void*>(closure, l.closureProto, trampolineProto);
+    writeField<uint8_t>(closure, 3, readField<uint8_t>(trampolineProto, 4));
+    if (g_api->barrier) g_api->barrier(L, closure, trampolineProto);
+  }
   g_api->settop(L, 3);
   return 1;
 }
@@ -1758,13 +2024,26 @@ int u1RestoreFunction(State* L) {
   auto it = closure ? g_hooks.find(closure) : g_hooks.end();
   if (it == g_hooks.end()) return raise(L, "restorefunction: function is not hooked");
   const HookRecord record = it->second;
-  writeField<uint8_t>(closure, l.closureIsC, record.isC);
-  writeField<uint8_t>(closure, l.closureNupvalues, record.nupvalues);
-  writeField<uint8_t>(closure, l.closurePreload, record.preload);
-  writeField<uint8_t>(closure, 3, record.stacksize);
-  writeField<void*>(closure, l.closureEnv, record.env);
-  writeField<void*>(closure, l.closureProto, record.proto);
-  std::memcpy(static_cast<char*>(closure) + l.closureUpvalues, record.savedSlot0, 16);
+  if (record.isC) {
+    writeField<uint8_t>(closure, l.closureIsC, record.isC);
+    writeField<uint8_t>(closure, l.closureNupvalues, record.nupvalues);
+    writeField<uint8_t>(closure, l.closurePreload, record.preload);
+    writeField<uint8_t>(closure, 3, record.stacksize);
+    writeField<void*>(closure, l.closureEnv, record.env);
+    writeField<void*>(closure, l.closureProto, record.proto);
+    std::memcpy(static_cast<char*>(closure) + l.closureUpvalues, record.savedSlot0, 16);
+  } else {
+    writeField<void*>(closure, l.closureProto, record.proto);
+    writeField<uint8_t>(closure, 3, record.stacksize);
+    if (g_api->barrier) g_api->barrier(L, closure, record.proto);
+    if (record.env && g_api->setfenv) {
+      g_api->checkstack(L, 4);
+      g_api->pushvalue(L, 1);
+      pushGcValue(L, record.env, kTypeTable);
+      g_api->setfenv(L, -2);
+      g_api->remove(L, -1);
+    }
+  }
   if (g_hooksTable) {
     const int base = g_api->gettop(L);
     g_api->checkstack(L, 4);
@@ -1997,10 +2276,56 @@ int u1CacheIsCached(State* L) {
   return 1;
 }
 
+// Removes the instance userdata from Roblox's weak userdata cache (the table
+// mapping lightuserdata instance pointers to their userdata wrapper) so the
+// next property/child access creates a fresh wrapper.
+bool removeFromInstanceCache(State* L, const void* payload) {
+  const LuauVm::Layout& l = layout();
+  State* main = static_cast<State*>(mainState());
+  if (!main || !payload || !g_api->next || !g_api->rawset || !g_api->pushnil ||
+      !g_api->pushvalue || !g_api->settop || !g_api->checkstack || !g_api->gettop) {
+    return false;
+  }
+  if (readField<uint8_t>(main, 0) != 9) return false;
+  std::vector<void*> tables;
+  gc::forEachObject(l, main, [&](const char* object, uint8_t tt) {
+    if (tt == 6) tables.push_back(const_cast<char*>(object));
+  });
+  bool removed = false;
+  for (void* table : tables) {
+    if (removed) break;
+    g_api->checkstack(L, 8);
+    const int base = g_api->gettop(L);
+    pushGcValue(L, table, kTypeTable);
+    const int tableIndex = base + 1;
+    g_api->pushnil(L);
+    while (g_api->next(L, tableIndex)) {
+      bool match = false;
+      if (g_api->type(L, -1) == kTypeUserdata) {
+        match = g_api->touserdata(L, -1) == payload;
+      }
+      g_api->settop(L, -2);
+      if (match) {
+        g_api->pushvalue(L, -1);
+        g_api->pushnil(L);
+        g_api->rawset(L, tableIndex);
+        g_api->settop(L, -2);
+        removed = true;
+        break;
+      }
+    }
+    g_api->settop(L, base);
+  }
+  return removed;
+}
+
 int u1CacheInvalidate(State* L) {
   if (g_api->type(L, 1) == kTypeUserdata) {
     const void* payload = g_api->touserdata(L, 1);
-    if (payload) g_uncachedUserdata.insert(payload);
+    if (payload) {
+      g_uncachedUserdata.insert(payload);
+      removeFromInstanceCache(L, payload);
+    }
   }
   return 0;
 }
@@ -2474,11 +2799,17 @@ bool installLibraryWrappers(const LuauVm::Api& api, State* L) {
   api.pushvalue(L, -3);           // [env, real, wrapped, mt, real]
   api.setfield(L, -2, "__index"); // [env, real, wrapped, mt]
   api.setmetatable(L, -2);        // [env, real, wrapped]
-  api.getfield(L, -2, "info");    // [env, real, wrapped, info?]
-  if (api.type(L, -1) == kTypeFunction) {
+  if (hasProtoApi(api)) {
+    api.pushcclosurek(L, u1DebugGetInfo, "getinfo", 0, nullptr);
+    if (api.topointer && g_env) g_env->registerClosure(api.topointer(L, -1));
     api.setfield(L, -2, "getinfo");
   } else {
-    api.remove(L, -1);
+    api.getfield(L, -2, "info");    // [env, real, wrapped, info?]
+    if (api.type(L, -1) == kTypeFunction) {
+      api.setfield(L, -2, "getinfo");
+    } else {
+      api.remove(L, -1);
+    }
   }
   if (hasUpvalueApi(api)) {
     const struct {
@@ -2526,6 +2857,25 @@ bool installLibraryWrappers(const LuauVm::Api& api, State* L) {
       api.setfield(L, -2, entry.name);
     }
   }
+  // Mirror the extra debug helpers onto the engine's debug table so
+  // getfenv(0).debug.* finds them (the UNC suite walks getfenv(0)).
+  const char* debugCopyNames[] = {"getinfo",     "getupvalue",  "setupvalue",
+                                  "getupvalues", "getconstants", "getconstant",
+                                  "setconstant", "getprotos",   "getproto",
+                                  "getstack",    "setstack"};
+  for (const char* name : debugCopyNames) {
+    api.getfield(L, -1, name);  // [env, real, wrapped, helper?]
+    if (api.type(L, -1) == kTypeFunction) {
+      // Roblox's debug table is readonly: writing to it without lifting the
+      // flag raises a Lua error that longjmps out of the postresume hook.
+      const bool readonly = api.getreadonly && api.getreadonly(L, -3) != 0;
+      if (readonly && api.setreadonly) api.setreadonly(L, -3, 0);
+      api.setfield(L, -3, name);  // real[name] = helper; pops the helper
+      if (readonly && api.setreadonly) api.setreadonly(L, -2, 1);  // real is -2 now
+    } else {
+      api.remove(L, -1);
+    }
+  }
   api.setfield(L, -3, "debug");  // env.debug = wrapped
   api.remove(L, -1);             // pop real table
   return true;
@@ -2544,6 +2894,8 @@ void createGlobalEnvironment(const LuauVm::Api& api, State* L, bool* ready) {
   api.setfield(L, -2, "__index");            // [env, mt]
   api.setmetatable(L, -2);                   // [env]
   installLibraryWrappers(api, L);            // [env]
+  api.pushvalue(L, -1);                      // [env, env]
+  api.setfield(L, -2, "_G");                 // [env]
   api.pushvalue(L, -1);                      // [env, env]
   api.setfield(L, kGlobalsIndex, kGenvKey);  // [env]
   api.settop(L, top);
@@ -2567,8 +2919,14 @@ void LuauEnvironment::registerClosure(const void* closure) {
 bool LuauEnvironment::isExecutorClosure(const void* closure) const {
   if (!closure) return false;
   auto it = executorClosures_.find(closure);
-  if (it == executorClosures_.end()) return false;
-  return it->second == closureIdentity(closure, layout_);
+  if (it != executorClosures_.end() && it->second == closureIdentity(closure, layout_)) {
+    return true;
+  }
+  if (readField<uint8_t>(closure, layout_.closureIsC) == 0) {
+    const void* proto = readField<const void*>(closure, layout_.closureProto);
+    if (proto && executorProtos_.count(proto) != 0) return true;
+  }
+  return false;
 }
 
 const char* const* LuauEnvironment::globalNames() {
@@ -2576,7 +2934,7 @@ const char* const* LuauEnvironment::globalNames() {
       "unitedone_version", "unitedone_echo",   "unitedone_add",   "unitedone_enabled",
       "unitedone_typeof",  "getgenv",           "getrenv",         "loadstring",
       "checkcaller",       "iscclosure",        "islclosure",      "isexecutorclosure",
-      "getrawmetatable",   "setrawmetatable",   "isreadonly",      "setreadonly",
+      "checkclosure",      "isourclosure",      "getrawmetatable",   "setrawmetatable",   "isreadonly",      "setreadonly",
       "makewriteable",     "readfile",          "writefile",       "appendfile",
       "listfiles",         "isfile",            "isfolder",        "delfile",
       "delfolder",         "makefolder",        "loadfile",        "dofile",
@@ -2636,7 +2994,11 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1IsCClosure, "iscclosure");
     registerGlobal(L, u1IsLClosure, "islclosure");
   }
-  if (hasExecutorClosureApi(api_)) registerGlobal(L, u1IsExecutorClosure, "isexecutorclosure");
+  if (hasExecutorClosureApi(api_)) {
+    registerGlobal(L, u1IsExecutorClosure, "isexecutorclosure");
+    aliasGlobal(L, "isexecutorclosure", "checkclosure");
+    aliasGlobal(L, "isexecutorclosure", "isourclosure");
+  }
   if (hasMetatableApi(api_)) registerGlobal(L, u1GetRawMetatable, "getrawmetatable");
   if (hasSetRawMetatableApi(api_)) registerGlobal(L, u1SetRawMetatable, "setrawmetatable");
   if (hasReadonlyApi(api_)) registerGlobal(L, u1IsReadonly, "isreadonly");
@@ -2696,6 +3058,8 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
       api_.createtable(L, 0, 0);
       if (api_.topointer) g_hooksTable = const_cast<void*>(api_.topointer(L, -1));
       api_.setfield(L, -2, kHooksKey);
+      api_.createtable(L, 0, 0);
+      api_.setfield(L, -2, kHookTrampolinesKey);
     }
     api_.settop(L, base);
     registerGlobal(L, u1GetGc, "getgc");
@@ -2804,6 +3168,7 @@ bool LuauEnvironment::initializeThreadIdentity(void* thread, int identity) const
 
 void LuauEnvironment::applyProtoCapabilities(void* proto) const {
   if (!proto) return;
+  executorProtos_.insert(proto);
   writeField<void*>(proto, layout_.protoUserdata, &g_unrestrictedCapabilities);
   void** children = readField<void**>(proto, layout_.protoProtos);
   const int count = readField<int32_t>(proto, layout_.protoProtoCount);

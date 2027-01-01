@@ -44,6 +44,9 @@ class LuauVm {
     uint64_t protoProtos = 0x18;         // Proto.p (Proto**)
     uint64_t protoProtoCount = 0xb4;     // Proto.sizep (int)
     uint64_t protoNups = 5;              // Proto.nups
+    uint64_t protoNumParams = 7;         // Proto.numparams
+    uint64_t protoIsVararg = 3;          // Proto.is_vararg
+    uint64_t protoDebugName = 0x40;      // Proto.debugname (TString*)
     uint64_t protoUserdata = 0x70;       // Proto.userdata (capability mask*)
     uint64_t tvalueTag = 0xc;            // TValue.tt (int)
     uint64_t tvalueSize = 16;            // sizeof(TValue)

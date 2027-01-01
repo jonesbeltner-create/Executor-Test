@@ -899,3 +899,110 @@ over USB, in a live experience (place `132335197074703`):
   15/15 + 8/8 + 20/20 + 19/19 + 36/36 + 14/14 + 9/9, 30/30 stress in 1.00 s
   (33.4 ms/req), crash list unchanged (baseline three `.ips`). Host suite 1708
   checks, 0 failures.
+
+## Luau closure/upvalue layout and the hookfunction trampoline (0.751.1608)
+
+Disassembly of `luaF_newLclosure` (0x20cd2a8), `luaF_newCclosure` (0x20cd3c8),
+`luaF_findupval` (0x20cd448), `luaF_closeupval` (0x20cd5a0),
+`lua_clonefunction` (0x20c11f8), `lua_callyieldable` (0x20bf9ac) and the
+`LOP_SETUPVAL`/`LOP_CALL` handlers in `luaV_execute` (0x20e4894) gives the
+exact closure/upvalue representation this build uses (it matches Roblox's
+Luau fork, which ships `lua_callyieldable` and `lua_clonefunction`):
+
+- `Closure`: `tt` +0, `marked` +1/+2, `stacksize` +3, `preload` +4, `isC` +5,
+  `nupvalues` +6, `gclist` +8, `env` +0x10, `p` +0x18, then the union: Lua
+  closure `uprefs[]` at +0x20 (16-byte `TValue` slots, `sizeLclosure(n) =
+  0x20 + 16n`), C closure `cont` +0x20, `f` +0x28, `debugname` +0x30,
+  `upvals[]` +0x38 (`sizeCclosure(n) = 0x30 + 16n`).
+- `UpVal` (0x28 bytes): `tt` +0 (`LUA_TUPVAL` = 0xf), `markedopen` +4,
+  `v` (TValue*) +8, then a union: closed `value` +0x10, open `prev` +0x10,
+  `next` +0x18, `threadnext` +0x20. `upisopen(uv)` is `uv->v != &uv->value`.
+- `uprefs[i]` is a `TValue` that is EITHER a by-reference capture
+  (`tt = LUA_TUPVAL`, value = `UpVal*`) OR a by-value capture (a plain value
+  TValue, e.g. `tt = LUA_TFUNCTION` holding the closure itself). The compiler
+  emits `CAPTURE VAL` for locals that are never reassigned after the capture:
+  a self-recursive `local function f(n) ... f(n-1) ... end` compiles to
+  `DUPCLOSURE R0 K0; CAPTURE VAL R0`, so `f`'s uprefs[0] is `{ tt =
+  LUA_TFUNCTION, gc = f }`. `LOP_GETUPVAL` handles both (`v = ttisupval(ur) ?
+  upvalue(ur)->v : ur`), but `LOP_SETUPVAL` assumes a `TUPVAL` ref (`UpVal* uv
+  = upvalue(ur); setobj(L, uv->v, ra)`) and dereferences `[gc + 8]` — a write
+  through a by-value capture crashes in `luaV_execute` (crash reports showed
+  `pc` at the `str q0, [x9]` of `LOP_SETUPVAL`, `x1 == x24 ==` the closure).
+- `lua_callyieldable(L, nargs, nresults)`: `api_check(iscfunction(L->ci->func));
+  Closure* cl = clvalue(L->ci->func); api_check(cl->c.cont); lua_call(L, nargs,
+  nresults); if (isyielded(L)) return C_CALL_YIELD; return cl->c.cont(L,
+  LUA_OK);`. The calling C closure MUST have a continuation: the tail `br`
+  into `cl->c.cont` jumps to 0 when `cont == NULL` (the crash report showed
+  `pc = 0`, `x0 = L`, `x1 = 0`, `x2 = 0`, `lr` right after the `lua_call` in
+  `callHookRecord`). The hook dispatcher C closure is therefore created with
+  `lua_pushcclosurek(..., u1HookDispatch, ..., u1ForwardCont)`, so hooks can
+  yield (`u1ForwardCont` returns `gettop`).
+- `lua_clonefunction(L, idx)`: creates `luaF_newLclosure(L, cl->nupvalues,
+  L->gt, cl->l.p)`, copies the upref TValue slots and PUSHES the clone on the
+  stack (it does not replace the value at `idx`); the clone's env is `L->gt`,
+  so the executor restores the source environment with `lua_setfenv`.
+- `Proto`: `is_vararg` +3, `maxstacksize` +4, `nups` +5, `numparams` +7,
+  `debugname` +0x40, `k` +0x48, `p` +0x18, `source` +0x68, `userdata` +0x70,
+  `sizek` +0xa4, `sizep` +0xb4. `luau_precall`/`LOP_CALL` size the frame from
+  `cl->stacksize` (closure+3, copied from the proto at closure creation) and
+  only use `p->is_vararg` for `L->top`, so a closure whose proto is swapped
+  must also get `closure+3 = proto+4`.
+- GC: open upvalues are marked through the owning thread's `openupval` list
+  (`markedopen`), closed ones through `closure->uprefs[]`; `reallymarkobject`
+  handles `LUA_TUPVAL` values (`markvalue(g, uv->v)`), so raw upref TValues
+  stored in tables are traced too.
+
+### hookfunction on Lua closures (trampoline design)
+
+A Lua closure can be as small as 0x20 bytes (0 upvalues), too small to hold a
+C closure header, so `hookfunction` must not convert it in place (that
+produced a 16-byte OOB write and GC crashes). Instead:
+
+1. `hookfunction(f, hook)` clones `f` with `lua_clonefunction` and restores
+   the original environment: the clone is the returned `original`.
+2. A trampoline proto is compiled once per upvalue count (cached in
+   `getgenv().__unitedone_hook_trampolines[nups]`):
+   `local u1..un; return function(...) local u1d = __unitedone_hook_dispatch;
+   if not u1d then return u1..un end; return u1d(...) end`.
+   The upvalues are only READ (`GETUPVAL`): a hooked closure may capture them
+   by value or by reference, and a write (`SETUPVAL`) crashes on by-value
+   captures. The `if not u1d` branch keeps the upvalues in the proto (nups
+   matches the closure) and never runs.
+3. `f`'s proto is swapped for the trampoline proto, `closure+3` (stacksize)
+   is set from the trampoline proto's `+4`, and `luaC_barrier` is called.
+4. The trampoline's environment is a wrapper table
+   `{ __unitedone_hook_dispatch = <dispatcher C closure> }` with metatable
+   `{ __index = originalEnv }` (`lua_setfenv`), so global reads inside the
+   trampoline still resolve.
+5. The dispatcher finds the hooked closure through its own `CallInfo`:
+   `prev = L->ci - sizeof(CallInfo)` -> `prev->func` -> closure -> `g_hooks`
+   -> hook record -> `callHookRecord(L, id)` pushes the hook from the registry
+   table and calls it with `lua_callyieldable` (the dispatcher closure has
+   `u1ForwardCont` as its continuation).
+6. C closures are patched in place (`cont = u1ForwardCont`, `f =
+   u1HookTrampoline`, which finds the closure via `L->ci->func`), keeping
+   their object size and upvalues.
+7. `restorefunction` restores the proto, stacksize and environment for Lua
+   closures (the original env is captured before `lua_setfenv`), or the C
+   closure header bytes for C closures.
+
+Live verification on device (place 155615604, after the trampoline rewrite):
+hookfunction on 0-upvalue / upvalue / vararg closures, self-recursive
+`fib(10)` through the returned original (55, 177 hook calls), C closure hook
+with the original clone, yielding hook (`task.wait` inside the hook, coroutine
+resumed twice), re-hook, `restorefunction`, `debug.getupvalue` /
+`debug.setupvalue` on hooked closures including by-value captures, 100x
+stress loops (fib recursion, allocations, yielding hooks) and the original
+crash repro 3x — no new crash reports; UNC 67 PASS / 2 FAIL (same known
+failures), sUNC 65/83.
+
+### Protected environment install
+
+Installing the executor environment writes into engine tables (the real
+`debug` table is readonly, for example). A Lua error raised there would
+longjmp out of the `postresume` hook and wedge the VM-thread dispatcher, so
+`InProcessVmBackend::prepare` runs `LuauEnvironment::install` under
+`luaD_rawrunprotected` (`int (*)(lua_State*, void (*)(lua_State*, void*),
+void*)`) and reports the error as a normal install failure. The readonly flag
+of the real `debug` table is lifted with `lua_getreadonly`/`lua_setreadonly`
+around the helper writes.

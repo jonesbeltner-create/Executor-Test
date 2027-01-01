@@ -124,7 +124,46 @@ attached and executed against the live game:
   20/20 previous suites + 30/30 stress requests in 1.11 s, no new crash
   reports.
 
-Latest build (2027-01-01, dylib rebuilt with `getscriptbytecode`/`dumpstring`,
+Latest build (2027-01-01, Batch C: `hookfunction` trampoline rewrite, C
+`debug.getinfo`, `getupvalue` value-first, protected install): the iOS offset
+set carries 170 entries (adds `Luau.ProtoNumParams` 7, `Luau.ProtoIsVararg` 3,
+`Luau.ProtoDebugName` 0x40). `hookfunction` no longer converts a Lua closure
+into a C closure in place (a 0-upvalue Lua closure is only 0x20 bytes, so that
+was a 16-byte OOB write that crashed the GC): C closures are patched in place
+(`cont = u1ForwardCont`, `f = u1HookTrampoline`); Lua closures keep their GC
+object size and get their proto swapped for a compiled trampoline proto cached
+per upvalue count in `getgenv().__unitedone_hook_trampolines` (the trampoline
+only READS the upvalues, so both `CAPTURE VAL` by-value captures such as a
+self-recursive `local function` and by-reference upvalues work, and
+`closure+3` stacksize is set from the trampoline proto). The dispatcher C
+closure has `u1ForwardCont` as its continuation, which `lua_callyieldable`
+requires (it tail-calls `cl->c.cont`; with `cont == NULL` the call jumped to 0
+- the earlier `pc = 0` crash), so hooks can yield (`task.wait` inside a hook
+resumes correctly). `hookfunction` returns a clone of the original (Lua
+closures via `lua_clonefunction` + restored env, C closures wrapping the
+original `f`/`cont`), re-hooking replaces the hook, `restorefunction`
+restores the proto/stacksize/env (captured before `lua_setfenv`). Also:
+`debug.getinfo(f | level, [what])` is now a C implementation returning
+`source`, `short_src`, `func`, `what`, `currentline`, `name`, `nups`,
+`numparams`, `is_vararg`; `getupvalue` returns the value first and the name
+second; `setrawmetatable` returns the object; `checkclosure`/`isourclosure`
+alias `isexecutorclosure` (which also matches Lua closures whose proto is in
+an executor chunk's proto tree); the executor env has `_G`; `cache.invalidate`
+also removes the instance userdata from Roblox's weak cache; the extra
+`debug.*` helpers are mirrored onto the engine's real `debug` table (readonly
+lifted around the writes); and the environment install runs under
+`luaD_rawrunprotected` so a write error cannot longjmp out of the postresume
+hook. Verified live in-game (place `155615604`): hookfunction on 0-upvalue /
+upvalue / vararg closures, self-recursive `fib(10)` through the returned
+original (55, 177 hook calls), C closure hook + original clone, yielding hook
+(coroutine resumed twice), re-hook, `restorefunction`, `debug.getupvalue` /
+`debug.setupvalue` on hooked closures including by-value captures, 100x
+stress loops (fib recursion, allocations, yielding hooks), the original crash
+repro 3x - no new crash reports; UNC 67 PASS / 2 FAIL (known
+`getscriptclosure` content and `debug.getstack` -O1), sUNC 65/83; host suite
+1719 checks, 0 failures.
+
+Previous build (2027-01-01, dylib rebuilt with `getscriptbytecode`/`dumpstring`,
 `getscripthash`, `getcustomasset` and the console/clipboard aliases): the iOS
 offset set carries 167 entries (`Scripts.LocalBytecode` 0x168,
 `Scripts.ModuleBytecode` 0x110, `Bytecode.Pointer` 0x18, `Bytecode.Size` 0x20).

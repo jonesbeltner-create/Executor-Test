@@ -209,6 +209,41 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
     };
     environment_->setGameHooks(std::move(hooks));
   }
+  struct InstallContext {
+    LuauEnvironment* environment = nullptr;
+    void* globalState = nullptr;
+    bool ok = false;
+    std::string reason;
+  } context{environment_.get(), globalState};
+  const auto runInstall = [](LuauVm::State* state, void* ud) {
+    (void)state;
+    auto* ctx = static_cast<InstallContext*>(ud);
+    ctx->ok = ctx->environment->install(ctx->globalState, &ctx->reason);
+  };
+  if (vm_.api().rawrunprotected && vm_.api().gettop && vm_.api().settop) {
+    // Installing the environment writes into engine tables (the real debug
+    // table is readonly, for example). A Lua error raised there would longjmp
+    // out of the postresume hook and wedge the dispatcher, so run the install
+    // under a protected call and surface the error as a normal failure.
+    auto* L = static_cast<LuauVm::State*>(globalState);
+    const int top = vm_.api().gettop(L);
+    using ProtectedFunction = void (*)(LuauVm::State*, void*);
+    using RawRunProtected = int (*)(LuauVm::State*, ProtectedFunction, void*);
+    auto runProtected = reinterpret_cast<RawRunProtected>(vm_.api().rawrunprotected);
+    const int status = runProtected(L, +runInstall, &context);
+    if (status != 0) {
+      std::string message = "failed to install the executor environment";
+      if (vm_.api().tolstring) {
+        const char* text = vm_.api().tolstring(L, -1, nullptr);
+        if (text && *text) message = text;
+      }
+      vm_.api().settop(L, top);
+      if (reason) *reason = message;
+      return false;
+    }
+    if (reason && !context.ok) *reason = context.reason;
+    return context.ok;
+  }
   return environment_->install(globalState, reason);
 }
 
