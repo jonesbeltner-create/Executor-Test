@@ -621,6 +621,22 @@
     "TaskScheduler.FrameDelaySaved": {
       "kind": "offset",
       "value": 200
+    },
+    "Scripts.LocalBytecode": {
+      "kind": "offset",
+      "value": 360
+    },
+    "Scripts.ModuleBytecode": {
+      "kind": "offset",
+      "value": 272
+    },
+    "Bytecode.Pointer": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Bytecode.Size": {
+      "kind": "offset",
+      "value": 32
     }
   }
 }

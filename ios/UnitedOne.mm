@@ -515,3 +515,52 @@ extern "C" int u1_ios_http_request(const char *method, const char *url, const ch
 extern "C" void u1_ios_http_free(char *text) {
   free(text);
 }
+
+extern "C" int u1_ios_custom_asset(const char *relativePath, const char *data, size_t size,
+                                   char **outUrl, char **outError) {
+  @autoreleasepool {
+    if (!relativePath || !*relativePath) {
+      if (outError) *outError = strdup("invalid path");
+      return 0;
+    }
+    NSString *relative = [NSString stringWithUTF8String:relativePath];
+    NSString *name = relative.lastPathComponent;
+    if (!name.length) {
+      if (outError) *outError = strdup("invalid file name");
+      return 0;
+    }
+    NSFileManager *manager = [NSFileManager defaultManager];
+    NSString *bundle = [NSBundle mainBundle].resourcePath;
+    NSString *documents =
+        [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)
+            firstObject];
+    NSMutableArray<NSString *> *directories = [NSMutableArray array];
+    if (bundle.length) {
+      [directories addObject:[bundle stringByAppendingPathComponent:@"unitedone"]];
+      [directories addObject:[bundle stringByAppendingPathComponent:@"content/unitedone"]];
+    }
+    if (documents.length) {
+      [directories addObject:[documents stringByAppendingPathComponent:@"UnitedOne/content"]];
+      [directories addObject:[documents stringByAppendingPathComponent:@"content/unitedone"]];
+    }
+    NSData *payload = [NSData dataWithBytes:data ? data : "" length:size];
+    for (NSString *directory in directories) {
+      if (![manager createDirectoryAtPath:directory
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil]) {
+        continue;
+      }
+      NSString *destination = [directory stringByAppendingPathComponent:name];
+      if ([payload writeToFile:destination atomically:YES]) {
+        if (outUrl) {
+          NSString *url = [@"rbxasset://unitedone/" stringByAppendingString:name];
+          *outUrl = strdup(url.UTF8String ?: "");
+        }
+        return 1;
+      }
+    }
+    if (outError) *outError = strdup("could not write the content file");
+    return 0;
+  }
+}

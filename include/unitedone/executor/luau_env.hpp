@@ -67,6 +67,10 @@ class LuauEnvironment {
     std::function<std::string()> consoleInput;
     // Shows a message box (messagebox(text, title)). Empty handler raises.
     std::function<void(std::string_view, std::string_view)> messageBox;
+    // Publishes a workspace file as a Roblox content asset (getcustomasset);
+    // fills *url with the rbxasset:// content URL. Empty handler raises.
+    std::function<bool(std::string_view, std::string_view, std::string&, std::string&)>
+        customAsset;
   };
   void setPlatform(Platform platform) { platform_ = std::move(platform); }
   const Platform& platform() const { return platform_; }

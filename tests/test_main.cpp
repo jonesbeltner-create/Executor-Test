@@ -2054,7 +2054,7 @@ void testLuauEnvironment() {
   const char* const* names = executor::LuauEnvironment::globalNames();
   size_t nameCount = 0;
   while (names[nameCount]) ++nameCount;
-  CHECK_EQ(nameCount, size_t(92));
+  CHECK_EQ(nameCount, size_t(105));
   CHECK_EQ(g_fakeLuau.globals.size(), nameCount);
   for (size_t i = 0; i < g_fakeLuau.globals.size() && i < nameCount; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
@@ -2070,16 +2070,18 @@ void testLuauEnvironment() {
   // is built.
   for (size_t i = 0; i < nameCount; ++i) {
     const std::string name = names[i];
-    if (name == "toclipboard" || name == "http_request" || name == "getidentity" ||
-        name == "getthreadcontext" || name == "get_thread_identity" || name == "setidentity" ||
-        name == "setthreadcontext" || name == "set_thread_identity" || name == "getscriptfunction" ||
-        name == "replaceclosure" || name == "cache" || name == "http" || name == "crypt" ||
-        name == "base64") {
+    if (name == "toclipboard" || name == "setrbxclipboard" || name == "http_request" ||
+        name == "getidentity" || name == "getthreadcontext" || name == "get_thread_identity" ||
+        name == "setidentity" || name == "setthreadcontext" || name == "set_thread_identity" ||
+        name == "getscriptfunction" || name == "replaceclosure" || name == "cache" ||
+        name == "http" || name == "crypt" || name == "base64" || name == "consolecreate" ||
+        name == "consoledestroy" || name == "rconsolesettitle" || name == "consolesettitle" ||
+        name == "consoleinput" || name == "consoleprint" || name == "dumpstring") {
       continue;
     }
     CHECK(registeredIndex(names[i]) != static_cast<size_t>(-1));
   }
-  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 19);
+  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 11);
   CHECK_EQ(g_fakeLuau.registered.size(), g_fakeLuau.functions.size());
   CHECK_EQ(g_fakeLuau.closurePointers.size(), g_fakeLuau.functions.size());
   // getgenv table: __index wired to the game globals, anchored in the globals;
@@ -2488,12 +2490,12 @@ void testLuauEnvironment() {
 
   // clonefunction: Lua closures go through lua_clonefunction, C closures get a
   // fresh yieldable wrapper.
-  int foreignCloneTarget = 0;
+  alignas(16) unsigned char foreignCloneTarget[64] = {};
   g_fakeLuau.ops.clear();
   g_fakeLuau.checkTypeCalls.clear();
   g_fakeLuau.argTypes = {7};
   g_fakeLuau.argCFunctions = {nullptr};
-  g_fakeLuau.argPointers = {&foreignCloneTarget};
+  g_fakeLuau.argPointers = {foreignCloneTarget};
   CHECK_EQ(fn("clonefunction")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.checkTypeCalls.size(), size_t(1));
   CHECK_EQ(g_fakeLuau.checkTypeCalls[0].second, 7);
@@ -2712,6 +2714,180 @@ void testLuauEnvironment() {
     CHECK_EQ(fn("messagebox")(&fakeState), 0);
     CHECK_EQ(g_fakeLuau.errorCount, 1);
     CHECK(g_fakeLuau.strings.back().find("messagebox") != std::string::npos);
+  }
+
+  // Console aliases, setrbxclipboard alias and rconsolecreate/destroy.
+  {
+    auto hasGlobalField = [&](const std::string& name) {
+      for (const auto& global : g_fakeLuau.globals) {
+        if (global == name) return true;
+      }
+      return false;
+    };
+    CHECK(hasGlobalField("consolecreate"));
+    CHECK(hasGlobalField("consoledestroy"));
+    CHECK(hasGlobalField("rconsolesettitle"));
+    CHECK(hasGlobalField("consolesettitle"));
+    CHECK(hasGlobalField("consoleinput"));
+    CHECK(hasGlobalField("consoleprint"));
+    CHECK(hasGlobalField("setrbxclipboard"));
+    CHECK_EQ(fn("rconsolecreate")(&fakeState), 0);
+    int destroys = 0;
+    executor::LuauEnvironment::Platform destroyPlatform;
+    destroyPlatform.consoleClear = [&]() { ++destroys; };
+    env.setPlatform(destroyPlatform);
+    CHECK_EQ(fn("rconsoledestroy")(&fakeState), 0);
+    CHECK_EQ(destroys, 1);
+    env.setPlatform(executor::LuauEnvironment::Platform{});
+  }
+
+  // getscripthash hashes the script Source string (SHA-256 hex).
+  {
+    g_fakeLuau.modelTables = true;
+    g_fakeLuau.argTypes = {8};
+    g_fakeLuau.fields["Source"] = {5, "print('hi')"};
+    g_fakeLuau.strings.clear();
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(fn("getscripthash")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.errorCount, 0);
+    CHECK_EQ(g_fakeLuau.strings.size(), size_t(1));
+    CHECK_EQ(g_fakeLuau.strings.back().size(), size_t(64));
+    const std::string firstHash = g_fakeLuau.strings.back();
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getscripthash")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.strings.back(), firstHash);
+    g_fakeLuau.fields["Source"] = {5, "print('bye')"};
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getscripthash")(&fakeState), 1);
+    CHECK(g_fakeLuau.strings.back() != firstHash);
+    g_fakeLuau.fields["Source"] = {6, ""};
+    g_fakeLuau.errorCount = 0;
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getscripthash")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    CHECK(g_fakeLuau.strings.back().find("source") != std::string::npos);
+    g_fakeLuau.argTypes = {6};
+    g_fakeLuau.errorCount = 0;
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getscripthash")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    CHECK(g_fakeLuau.strings.back().find("script instance") != std::string::npos);
+    g_fakeLuau.modelTables = false;
+    g_fakeLuau.argTypes.clear();
+    g_fakeLuau.fields.erase("Source");
+  }
+
+  // getcustomasset publishes a workspace file through the platform hook.
+  {
+    CHECK(sandbox.writeFile("asset.txt", "hello asset").ok());
+    std::string assetPath;
+    std::string assetData;
+    bool assetOk = true;
+    executor::LuauEnvironment::Platform assetPlatform;
+    assetPlatform.customAsset = [&](std::string_view path, std::string_view data,
+                                    std::string& url, std::string& error) {
+      assetPath.assign(path);
+      assetData.assign(data);
+      if (!assetOk) {
+        error = "publish failed";
+        return false;
+      }
+      url = "rbxasset://unitedone/asset.txt";
+      return true;
+    };
+    env.setPlatform(assetPlatform);
+    g_fakeLuau.argStrings = {"asset.txt"};
+    g_fakeLuau.strings.clear();
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(fn("getcustomasset")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.errorCount, 0);
+    CHECK_EQ(assetPath, std::string("asset.txt"));
+    CHECK_EQ(assetData, std::string("hello asset"));
+    CHECK_EQ(g_fakeLuau.strings.back(), std::string("rbxasset://unitedone/asset.txt"));
+    assetOk = false;
+    g_fakeLuau.errorCount = 0;
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getcustomasset")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    CHECK(g_fakeLuau.strings.back().find("publish failed") != std::string::npos);
+    assetOk = true;
+    g_fakeLuau.argStrings = {"missing.txt"};
+    g_fakeLuau.errorCount = 0;
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getcustomasset")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    env.setPlatform(executor::LuauEnvironment::Platform{});
+    g_fakeLuau.argStrings = {"asset.txt"};
+    g_fakeLuau.errorCount = 0;
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getcustomasset")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+  }
+
+  // getscriptbytecode copies the encrypted bytecode blob of a script instance.
+  {
+    alignas(16) unsigned char classNameStorage[32] = {};
+    std::memcpy(classNameStorage, "LocalScript", 11);
+    classNameStorage[23] = 11;
+    alignas(16) unsigned char classDescriptor[32] = {};
+    void* classNamePointer = classNameStorage;
+    std::memcpy(classDescriptor + 8, &classNamePointer, sizeof(classNamePointer));
+    alignas(16) unsigned char scriptInstance[0x200] = {};
+    void* classDescriptorPointer = classDescriptor;
+    std::memcpy(scriptInstance + 0x18, &classDescriptorPointer, sizeof(classDescriptorPointer));
+    const char blob[] = "\x9b\x4a\x9f\xb5\x00\x01\x02\x03";
+    alignas(16) unsigned char bytecode[64] = {};
+    const void* blobPointer = blob;
+    std::memcpy(bytecode + 0x18, &blobPointer, sizeof(blobPointer));
+    const uint32_t blobSize = 8;
+    std::memcpy(bytecode + 0x20, &blobSize, sizeof(blobSize));
+    void* bytecodePointer = bytecode;
+    std::memcpy(scriptInstance + 0x168, &bytecodePointer, sizeof(bytecodePointer));
+    void* scriptPointer = scriptInstance;
+    g_fakeLuau.argTypes = {8};
+    g_fakeLuau.argPointers = {&scriptPointer};
+    g_fakeLuau.strings.clear();
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(fn("getscriptbytecode")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.errorCount, 0);
+    CHECK_EQ(g_fakeLuau.strings.size(), size_t(1));
+    CHECK_EQ(g_fakeLuau.strings.back(), std::string(blob, 8));
+    // ModuleScript reads the bytecode pointer at its own instance offset.
+    std::memcpy(classNameStorage, "ModuleScript", 12);
+    classNameStorage[23] = 12;
+    alignas(16) unsigned char moduleInstance[0x200] = {};
+    std::memcpy(moduleInstance + 0x18, &classDescriptorPointer, sizeof(classDescriptorPointer));
+    std::memcpy(moduleInstance + 0x110, &bytecodePointer, sizeof(bytecodePointer));
+    void* modulePointer = moduleInstance;
+    g_fakeLuau.argPointers = {&modulePointer};
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getscriptbytecode")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.strings.back(), std::string(blob, 8));
+    // A script without compiled bytecode yields an empty string.
+    void* noBytecode = nullptr;
+    std::memcpy(scriptInstance + 0x168, &noBytecode, sizeof(noBytecode));
+    g_fakeLuau.argPointers = {&scriptPointer};
+    g_fakeLuau.strings.clear();
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(fn("getscriptbytecode")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.errorCount, 0);
+    CHECK_EQ(g_fakeLuau.strings.back(), std::string());
+    // Non-script instances raise.
+    std::memcpy(classNameStorage, "Part", 4);
+    classNameStorage[23] = 4;
+    g_fakeLuau.errorCount = 0;
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getscriptbytecode")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    CHECK(g_fakeLuau.strings.back().find("script instance") != std::string::npos);
+    // Non-userdata arguments raise.
+    g_fakeLuau.argTypes = {6};
+    g_fakeLuau.errorCount = 0;
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getscriptbytecode")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    g_fakeLuau.argTypes.clear();
+    g_fakeLuau.argPointers.clear();
   }
 
   // getfflag / setfflag / setfpscap through injected game hooks.
@@ -3754,7 +3930,7 @@ void testLuauEnvironment() {
   executor::LuauEnvironment noFs(noFilesystem);
   CHECK(noFs.install(&thirdState, &reason));
   // Missing luaL_error also disables loadfile/dofile, the clipboard group and request.
-  CHECK_EQ(g_fakeLuau.globals.size(), nameCount - 48);
+  CHECK_EQ(g_fakeLuau.globals.size(), nameCount - 49);
   bool hasReadfile = false;
   bool hasClipboard = false;
   for (const auto& name : g_fakeLuau.globals) {

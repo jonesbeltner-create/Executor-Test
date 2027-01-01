@@ -156,6 +156,14 @@ LuauVm LuauVm::fromGame(const Game& game) {
   layoutField(vm.layout_.instanceName, "InstanceName");
   layoutField(vm.layout_.instanceParent, "InstanceParent");
   layoutField(vm.layout_.protoSource, "ProtoSource");
+  if (auto value = game.field("Scripts.LocalBytecode")) {
+    vm.layout_.scriptsLocalBytecode = *value;
+  }
+  if (auto value = game.field("Scripts.ModuleBytecode")) {
+    vm.layout_.scriptsModuleBytecode = *value;
+  }
+  if (auto value = game.field("Bytecode.Pointer")) vm.layout_.bytecodePointer = *value;
+  if (auto value = game.field("Bytecode.Size")) vm.layout_.bytecodeSize = *value;
   layoutField(vm.layout_.tvalueTag, "TValueTag");
   layoutField(vm.layout_.tvalueSize, "TValueSize");
   layoutField(vm.layout_.tstringData, "TStringData");

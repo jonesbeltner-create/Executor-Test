@@ -75,6 +75,10 @@ int raise(State* L, const std::string& message) {
 void pushGcValue(State* L, void* object, uint32_t tag);
 void restoreClonedEnv(State* L, void* sourceClosure);
 void* mainState();
+bool readInstanceClass(void* instance, std::string* out);
+template <typename T>
+T readField(const void* base, uint64_t offset);
+const LuauVm::Layout& layout();
 
 void registerGlobal(State* L, LuauVm::CFunc function, const char* name) {
   g_api->pushcclosurek(L, function, name, 0, nullptr);
@@ -777,6 +781,87 @@ int u1MessageBox(State* L) {
   g_env->platform().messageBox(std::string_view(text ? text : "", textLength),
                                std::string_view(title ? title : "", titleLength));
   return 0;
+}
+
+int u1RConsoleCreate(State* L) {
+  (void)L;
+  return 0;
+}
+
+int u1RConsoleDestroy(State* L) {
+  (void)L;
+  if (g_env && g_env->platform().consoleClear) g_env->platform().consoleClear();
+  return 0;
+}
+
+int u1GetScriptHash(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) {
+    return raise(L, "getscripthash: expected a script instance");
+  }
+  g_api->getfield(L, 1, "Source");
+  if (g_api->type(L, -1) != kTypeString) {
+    g_api->settop(L, -2);
+    return raise(L, "getscripthash: could not read the script source");
+  }
+  size_t length = 0;
+  const char* source = g_api->tostring(L, -1, &length);
+  const std::string owned(source ? source : "", length);
+  g_api->settop(L, -2);
+  const auto digest = crypto::hash("sha256", owned);
+  if (!digest) return raise(L, "getscripthash: hashing failed");
+  g_api->pushlstring(L, digest->data(), digest->size());
+  return 1;
+}
+
+int u1GetCustomAsset(State* L) {
+  size_t length = 0;
+  const char* path = g_api->checklstring(L, 1, &length);
+  SandboxFilesystem* filesystem = requireFilesystem(L, "getcustomasset");
+  if (!filesystem) return 0;
+  const std::string relative(path ? path : "", length);
+  auto data = filesystem->readFile(relative);
+  if (!data) return raise(L, "getcustomasset: " + data.error().message);
+  if (!g_env || !g_env->platform().customAsset) {
+    return raise(L, "getcustomasset: not available on this platform");
+  }
+  std::string url;
+  std::string error;
+  if (!g_env->platform().customAsset(relative, data.value(), url, error)) {
+    return raise(L, "getcustomasset: " + (error.empty() ? std::string("failed") : error));
+  }
+  g_api->pushlstring(L, url.data(), url.size());
+  return 1;
+}
+
+int u1GetScriptBytecode(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) {
+    return raise(L, "getscriptbytecode: expected a script instance");
+  }
+  const LuauVm::Layout& l = layout();
+  void* payload = const_cast<void*>(g_api->touserdata(L, 1));
+  void* instance = readField<void*>(payload, 0);
+  std::string className;
+  if (!instance || !readInstanceClass(instance, &className)) {
+    return raise(L, "getscriptbytecode: expected a script instance");
+  }
+  uint64_t bytecodeOffset = 0;
+  if (className == "LocalScript") {
+    bytecodeOffset = l.scriptsLocalBytecode;
+  } else if (className == "ModuleScript") {
+    bytecodeOffset = l.scriptsModuleBytecode;
+  } else {
+    return raise(L, "getscriptbytecode: expected a script instance");
+  }
+  void* bytecode = readField<void*>(instance, bytecodeOffset);
+  const void* data = bytecode ? readField<const void*>(bytecode, l.bytecodePointer) : nullptr;
+  const uint32_t size = bytecode ? readField<uint32_t>(bytecode, l.bytecodeSize) : 0;
+  if (!data || size == 0) {
+    g_api->pushlstring(L, "", 0);
+    return 1;
+  }
+  if (size > (16u << 20)) return raise(L, "getscriptbytecode: bytecode is too large");
+  g_api->pushlstring(L, static_cast<const char*>(data), size);
+  return 1;
 }
 
 int u1GetUpvalue(State* L) {
@@ -2496,7 +2581,8 @@ const char* const* LuauEnvironment::globalNames() {
       "listfiles",         "isfile",            "isfolder",        "delfile",
       "delfolder",         "makefolder",        "loadfile",        "dofile",
       "newcclosure",       "clonefunction",     "setclipboard",    "getclipboard",
-      "toclipboard",       "isrbxactive",       "isgameactive",    "identifyexecutor",
+      "toclipboard",       "setrbxclipboard",   "isrbxactive",     "isgameactive",
+      "identifyexecutor",
       "getexecutorname",   "getupvalue",        "setupvalue",      "getupvalues",
       "request",           "http_request",      "getthreadidentity", "getidentity",
       "getthreadcontext",  "get_thread_identity", "setthreadidentity", "setidentity",
@@ -2511,6 +2597,9 @@ const char* const* LuauEnvironment::globalNames() {
       "getfflag",          "setfflag",           "setfpscap",       "rconsoleprint",
       "rconsoleinfo",      "rconsolewarn",       "rconsoleerr",     "rconsoleclear",
       "rconsolename",      "rconsoleinput",      "consoleclear",    "messagebox",
+      "rconsolecreate",    "consolecreate",      "rconsoledestroy", "consoledestroy",
+      "rconsolesettitle",  "consolesettitle",    "consoleinput",    "consoleprint",
+      "getscripthash",     "getcustomasset",     "getscriptbytecode", "dumpstring",
       nullptr,
   };
   return names;
@@ -2576,6 +2665,7 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1SetClipboard, "setclipboard");
     registerGlobal(L, u1GetClipboard, "getclipboard");
     aliasGlobal(L, "setclipboard", "toclipboard");
+    aliasGlobal(L, "setclipboard", "setrbxclipboard");
     registerGlobal(L, u1IsActive, "isrbxactive");
     registerGlobal(L, u1IsActive, "isgameactive");
   }
@@ -2674,6 +2764,18 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
   registerGlobal(L, u1RConsoleInput, "rconsoleinput");
   registerGlobal(L, u1ConsoleClear, "consoleclear");
   registerGlobal(L, u1MessageBox, "messagebox");
+  registerGlobal(L, u1RConsoleCreate, "rconsolecreate");
+  aliasGlobal(L, "rconsolecreate", "consolecreate");
+  registerGlobal(L, u1RConsoleDestroy, "rconsoledestroy");
+  aliasGlobal(L, "rconsoledestroy", "consoledestroy");
+  aliasGlobal(L, "rconsolename", "rconsolesettitle");
+  aliasGlobal(L, "rconsolename", "consolesettitle");
+  aliasGlobal(L, "rconsoleinput", "consoleinput");
+  aliasGlobal(L, "rconsoleprint", "consoleprint");
+  registerGlobal(L, u1GetScriptHash, "getscripthash");
+  registerGlobal(L, u1GetCustomAsset, "getcustomasset");
+  registerGlobal(L, u1GetScriptBytecode, "getscriptbytecode");
+  aliasGlobal(L, "getscriptbytecode", "dumpstring");
   installedState_ = globalState;
   return true;
 }

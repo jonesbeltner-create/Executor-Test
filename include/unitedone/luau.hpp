@@ -109,6 +109,13 @@ class LuauVm {
     uint64_t instanceName = 0x68;
     uint64_t instanceParent = 0x60;
     uint64_t protoSource = 0x68;
+    // Script bytecode: a LocalScript instance + scriptsLocalBytecode (or a
+    // ModuleScript instance + scriptsModuleBytecode) holds a Bytecode object
+    // whose encrypted blob sits at bytecodePointer with bytecodeSize bytes.
+    uint64_t scriptsLocalBytecode = 0x168;
+    uint64_t scriptsModuleBytecode = 0x110;
+    uint64_t bytecodePointer = 0x18;
+    uint64_t bytecodeSize = 0x20;
   };
 
   struct Api {

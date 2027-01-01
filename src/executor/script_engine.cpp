@@ -19,6 +19,8 @@ void u1_ios_console_write(int kind, const char* text);
 void u1_ios_console_clear(void);
 void u1_ios_console_name(const char* name);
 void u1_ios_messagebox(const char* text, const char* title);
+int u1_ios_custom_asset(const char* relativePath, const char* data, size_t size, char** outUrl,
+                        char** outError);
 }
 #endif
 
@@ -166,6 +168,23 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
     const std::string ownedText(text);
     const std::string ownedTitle(title);
     u1_ios_messagebox(ownedText.c_str(), ownedTitle.c_str());
+  };
+  platform.customAsset = [](std::string_view path, std::string_view data, std::string& url,
+                            std::string& error) -> bool {
+    const std::string ownedPath(path);
+    const std::string ownedData(data);
+    char* urlText = nullptr;
+    char* errorText = nullptr;
+    const int rc = u1_ios_custom_asset(ownedPath.c_str(), ownedData.data(), ownedData.size(),
+                                       &urlText, &errorText);
+    if (rc == 0) {
+      error = errorText ? std::string(errorText) : std::string("failed");
+      if (errorText) u1_ios_http_free(errorText);
+      return false;
+    }
+    url = urlText ? std::string(urlText) : std::string();
+    if (urlText) u1_ios_http_free(urlText);
+    return true;
   };
   environment_->setPlatform(std::move(platform));
 #endif

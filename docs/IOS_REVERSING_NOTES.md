@@ -842,3 +842,60 @@ over USB, in a live experience (place `132335197074703`):
 - **Roblox's `luau_load` template closures**: loading a chunk creates one Lua closure per nested Proto with `L->gt` (the real game globals) as its environment. `debug.getproto(f, i, true)` therefore sees that template closure (env `getrenv()`) plus every closure created since: `debug.getproto(f, 1)` adds one fresh closure with `f`'s env, and calling `f` adds the returned instance. The activated binding walks the main state's GC pages (`gc::forEachObject`, `tt == 7`, `ClosureIsC == 0`, `ClosureProto == child`), pushes raw TValues with tag 7, and falls back to a fresh closure only when the heap has none; the walk is guarded by `lua_State` tag byte 9 so the host's `int fakeState` is never dereferenced. Live: `before = getproto(make, 1, true)` → `table,1` (the template closure); after `i1 = make(); i2 = make()` → `#active == 3` containing the template plus `i1` and `i2` (`has1=true`, `has2=true`, `active[1]() == 41`); an uninstantiated proto → `table,1,x`; non-activated `getproto`/`getprotos` unchanged.
 - **Console hooks**: `LuauEnvironment::Platform` gained `consoleWrite(text, kind)` (0 print, 1 info, 2 warn, 3 error), `consoleClear`, `consoleName`, `consoleInput` and `messageBox(text, title)`. `rconsoleprint`/`rconsoleinfo`/`rconsolewarn`/`rconsoleerr`/`rconsoleclear`/`rconsolename`/`rconsoleinput`/`consoleclear`/`messagebox` are registered unconditionally after `setfpscap` (92 globals total). iOS wires them in `InProcessVmBackend::prepare` to `ios/UnitedOne.mm`: `u1_ios_console_write` appends `<prefix><text>\n` to `Documents/UnitedOne/console.log` and mirrors it through `NSLog(@"[UnitedOne] %@%@")`; `u1_ios_console_clear` truncates the file; `u1_ios_console_name` writes `Documents/UnitedOne/console_title.txt` and logs `=== name ===`; `u1_ios_messagebox` presents a `UIAlertController` (title + message + OK) asynchronously on the main queue, so the VM thread never blocks. `rconsoleinput` returns `""` (no stdin on iOS). Without platform hooks, console output is a no-op, `rconsoleinput` returns `""` and `messagebox` raises `messagebox: not available on this platform`.
 - Live verification (rebuilt dylib installed through the pipeline; pid 1296, base `0x103d54000`): `/load-offsets` 163 entries, `/attach` ok, `/opcodes/load` ok, place `123974602339071`. 9/9 v9 checks; device syslog showed `[UnitedOne] <private>`, `[UnitedOne] [info] <private>`, `[UnitedOne] [warn] <private>`, `[UnitedOne] [error] <private>` from `libUnitedOne.dylib[1296]` and FSEvents for `Documents/UnitedOne/console_title.txt` and `Documents/UnitedOne/console.log`; the messagebox alert (`UnitedOne Live` / `U1 messagebox live test` / `OK`) was visible in a device screenshot and tapping OK dismissed it; regressions 25/25 + 35/35 + 15/15 + 8/8 + 20/20 + 19/19 + 36/36 + 14/14, 30/30 stress in 1.83 s (60.9 ms/req), crash list unchanged (baseline three `.ips`). Host suite 1623 checks, 0 failures.
+
+### Script bytecode, script hash and custom assets — 2.751.1608 (verified live 2027-01-01)
+
+- **Script bytecode layout**: a `LocalScript` instance holds its `Bytecode`
+  object at `+0x168` (360) and a `ModuleScript` at `+0x110` (272) (PC reference
+  `Scripts.LocalBytecode` 376 / `Scripts.ModuleBytecode` 288 — the iOS fields
+  are 16 bytes earlier). The `Bytecode` object holds the data pointer at
+  `+0x18` (24) and the size at `+0x20` (32) (PC reference `Bytecode.Pointer`
+  24 / `Bytecode.Size` 40). The data is an encrypted blob: `Animate`'s blob is
+  10437 bytes starting `9b 4a 9f b5 ...`; other live LocalScripts measured
+  12765 / 3898 / 2976 / 5696 bytes and ModuleScripts 1914 / 1101 / 625 / 4245 /
+  3892 / 2421 bytes. The loader at `0x2495c74` checks the first 8 bytes
+  against magic `0xe009325b4a107a52` before calling `luau_load`, so the blob
+  is rejected by `loadstring` (UNC expects exactly that). Only persistent
+  instances keep valid bytecode pointers: a `Clone()` created in a chunk is
+  freed when the chunk exits and its memory is reused.
+- **Script source / hash**: `script.Source` returns `""` for existing scripts
+  on the client (the engine stores MD5(Source) hex at `LocalScript+0x178`,
+  e.g. `d41d8cd98f00b204e9800998ecf8427e` for `""`; setting a clone's `Source`
+  to `print("Hello, world!")` updates it to `ade540478250e37019625fe117df5422`
+  = MD5 of that text). `getscripthash(script)` therefore hashes the Lua
+  `Source` property with SHA-256 and returns the 64-char hex digest; it
+  changes when a clone's `Source` changes and is stable otherwise.
+- **Custom assets**: the app bundle is read-only at runtime (writing to
+  `Roblox.app` and `Roblox.app/Frameworks/RobloxLib.framework/content` fails).
+  The framework's content root is built from `[NSBundle mainBundle]` resource
+  path + `content` / `ExtraContent` (strings at `0x555cc67` / `0x555cc74`,
+  path builder `0x14ab4c`; the "rbxasset://" prefix is handled around
+  `0x2a263bc`). `rbxasset://textures/ArrowCursor.png` renders in an ImageLabel
+  on device, but `rbxasset://unitedone/...` written under
+  `Documents/UnitedOne/content` does not resolve (path traversal with `..` is
+  rejected too). `getcustomasset(path)` reads the workspace file, asks
+  `Platform::customAsset` to publish it — iOS `u1_ios_custom_asset` writes it
+  to `Documents/UnitedOne/content/<name>` (the first writable candidate) and
+  returns `rbxasset://unitedone/<name>` — and raises
+  `getcustomasset: not available on this platform` without a platform hook or
+  `getcustomasset: <error>` on failure. Making Roblox load these files needs a
+  hook on the engine's content resolver (follow-up).
+- **Console and clipboard aliases**: `rconsolecreate`/`consolecreate`,
+  `rconsoledestroy`/`consoledestroy`, `rconsolename`/`rconsolesettitle`/
+  `consolesettitle`, `rconsoleinput`/`consoleinput`, `rconsoleprint`/
+  `consoleprint` and `setclipboard`/`setrbxclipboard` share one closure each
+  (`aliasGlobal`), so the UNC identity checks pass. `getscriptbytecode` also
+  has the `dumpstring` alias. `LuauEnvironment` now installs 105 globals.
+- Live verification (rebuilt dylib installed through the pipeline; pid 1308,
+  base `0x10d39c000`): `/load-offsets` 167 entries (`Scripts.LocalBytecode`
+  0x168, `Scripts.ModuleBytecode` 0x110, `Bytecode.Pointer` 0x18,
+  `Bytecode.Size` 0x20 added to both iOS offset sets, `node
+  tools/check_offsets.mjs` READY), `/attach` ok, `/opcodes/load` ok, place
+  `123974602339071`. 9/9 v10 checks (`getscriptbytecode(Animate)` → string,
+  10437 bytes, `pcall(loadstring, bc)` does not yield a function, stable and
+  equal to `dumpstring`, loaded ModuleScript → non-empty string, non-script
+  and non-userdata raise, `getscripthash` clone round-trip, `getcustomasset` →
+  `rbxasset://unitedone/u1v10.txt`), all previous suites 25/25 + 35/35 +
+  15/15 + 8/8 + 20/20 + 19/19 + 36/36 + 14/14 + 9/9, 30/30 stress in 1.00 s
+  (33.4 ms/req), crash list unchanged (baseline three `.ips`). Host suite 1708
+  checks, 0 failures.

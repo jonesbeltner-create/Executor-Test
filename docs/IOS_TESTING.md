@@ -124,7 +124,36 @@ attached and executed against the live game:
   20/20 previous suites + 30/30 stress requests in 1.11 s, no new crash
   reports.
 
-Latest build (2027-01-01, dylib rebuilt with `rconsole*`/`consoleclear`/
+Latest build (2027-01-01, dylib rebuilt with `getscriptbytecode`/`dumpstring`,
+`getscripthash`, `getcustomasset` and the console/clipboard aliases): the iOS
+offset set carries 167 entries (`Scripts.LocalBytecode` 0x168,
+`Scripts.ModuleBytecode` 0x110, `Bytecode.Pointer` 0x18, `Bytecode.Size` 0x20).
+`LuauEnvironment` installs 105 globals: `getscriptbytecode(script)` copies the
+script's encrypted bytecode blob (`LocalScript+0x168` / `ModuleScript+0x110` →
+data pointer `+0x18`, size `+0x20`, 16 MiB guard, `""` when the script has no
+bytecode; raises `getscriptbytecode: expected a script instance` otherwise),
+`dumpstring` is an alias of it; `getscripthash(script)` returns the SHA-256
+hex of the script's `Source` string (Roblox returns `""` for existing scripts'
+`Source`; changing a clone's `Source` changes the hash); `getcustomasset(path)`
+reads a workspace file and publishes it through `Platform::customAsset` — on
+iOS `u1_ios_custom_asset` writes it to `Documents/UnitedOne/content/<name>`
+and returns `rbxasset://unitedone/<name>` (the app bundle is read-only and
+Roblox's content loader does not resolve `rbxasset://unitedone/...` from
+Documents yet, so the file is written and the URL returned but images do not
+render until the content resolver is hooked); `rconsolecreate`/`consolecreate`,
+`rconsoledestroy`/`consoledestroy`, `rconsolesettitle`/`consolesettitle`,
+`consoleinput`, `consoleprint` and `setrbxclipboard` share closures with their
+originals. Verified live in-game (place `123974602339071`): 9/9 v10 checks
+(`getscriptbytecode(Animate)` → 10437-byte string, `pcall(loadstring, bc)` does
+not return a function, stable and equal to `dumpstring`, a loaded ModuleScript
+returns a non-empty string, non-script and non-userdata arguments raise,
+`getscripthash` clone round-trip, `getcustomasset` →
+`rbxasset://unitedone/u1v10.txt`, missing file raises), all previous suites
+25/25 + 35/35 + 15/15 + 8/8 + 20/20 + 19/19 + 36/36 + 14/14 + 9/9, 30/30
+stress requests in 1.00 s (33.4 ms/req), no new crash reports; host suite 1708
+checks, 0 failures.
+
+Previous build (2027-01-01, dylib rebuilt with `rconsole*`/`consoleclear`/
 `messagebox` and activated `debug.getproto`): `LuauEnvironment` installs 92
 globals. The new `rconsoleprint`/`rconsoleinfo`/`rconsolewarn`/`rconsoleerr`/
 `rconsoleclear`/`rconsolename`/`rconsoleinput`/`consoleclear`/`messagebox`
