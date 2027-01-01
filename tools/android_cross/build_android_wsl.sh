@@ -5,10 +5,9 @@
 #   python tools/android_cross/build_android_java.py  -> dist/unitedone-classes.dex
 #
 # Toolchain cache layout (override with U1_ANDROID_TOOLS):
-#   $U1_ANDROID_TOOLS/android-ndk-r27c/
-#   $U1_ANDROID_TOOLS/plat/android-35/android.jar
-#   $U1_ANDROID_TOOLS/bt/android-15/lib/d8.jar
-#   $U1_ANDROID_TOOLS/d8.jar  (copy of d8.jar for the host java, Windows builds)
+#   $U1_ANDROID_TOOLS/android-ndk-r27c/   (NDK r27c, aarch64-linux-android24-clang++)
+# The Java dex step needs the host JDK plus .scratch/android/{android.jar,d8.jar}
+# (build-tools r35 d8.jar and platform android-35 android.jar), see build_android_java.py.
 #
 # Usage: bash tools/android_cross/build_android_wsl.sh [--clean]
 set -euo pipefail
