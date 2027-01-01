@@ -91,7 +91,7 @@ python tools/ios_sign/sign_ipa.py \
   --password <pass> --strip-plugins --out dist/UnitedOne-signed.ipa
 # -> OCSP: certificate is good (not revoked) ... stripped PlugIns (22 entries) ... SIGNATURE OK
 #    dist/UnitedOne-signed.ipa 101,257,448 bytes
-#    sha256 <see the commit that published it>
+#    sha256 8112c54296d7307376f6d23e6c3e5cc640f493bbef72c55163d06e12b63963e2
 
 python tools/ios_sign/publish_ota.py --ipa dist/UnitedOne-signed.ipa --pages-dir .scratch/ghpages
 # -> gh-pages commit 27ea54e, Pages built, served copy sha256 identical
