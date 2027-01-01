@@ -441,6 +441,142 @@
     "Luau.ProtoUserdata": {
       "kind": "offset",
       "value": 112
+    },
+    "Luau.ClosureContinuation": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.ClosureFunction": {
+      "kind": "offset",
+      "value": 40
+    },
+    "Luau.StateGlobal": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.StateGlobalsTable": {
+      "kind": "offset",
+      "value": 112
+    },
+    "Luau.StateRegistry": {
+      "kind": "offset",
+      "value": 488
+    },
+    "Luau.StateNamecall": {
+      "kind": "offset",
+      "value": 104
+    },
+    "Luau.GlobalStateUdataDirect": {
+      "kind": "offset",
+      "value": 2352
+    },
+    "Luau.UdataDirectStride": {
+      "kind": "offset",
+      "value": 72
+    },
+    "Luau.UdataDirectIndexTm": {
+      "kind": "offset",
+      "value": 0
+    },
+    "Luau.UdataDirectNewindexTm": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.UdataDirectNamecallTm": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.UdataDirectIndex": {
+      "kind": "offset",
+      "value": 48
+    },
+    "Luau.UdataDirectNewindex": {
+      "kind": "offset",
+      "value": 56
+    },
+    "Luau.UdataDirectNamecall": {
+      "kind": "offset",
+      "value": 64
+    },
+    "Luau.GlobalStatePages": {
+      "kind": "offset",
+      "value": 440
+    },
+    "Luau.GlobalStateLargePages": {
+      "kind": "offset",
+      "value": 1200
+    },
+    "Luau.GcPageNext": {
+      "kind": "offset",
+      "value": 8
+    },
+    "Luau.GcPageLimit": {
+      "kind": "offset",
+      "value": 32
+    },
+    "Luau.GcPageStride": {
+      "kind": "offset",
+      "value": 36
+    },
+    "Luau.GcPageOffset": {
+      "kind": "offset",
+      "value": 48
+    },
+    "Luau.GcPageCount": {
+      "kind": "offset",
+      "value": 52
+    },
+    "Luau.GcPageKind": {
+      "kind": "offset",
+      "value": 56
+    },
+    "Luau.GcPageData": {
+      "kind": "offset",
+      "value": 64
+    },
+    "Luau.GcHeaderSize": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.GcObjectTag": {
+      "kind": "offset",
+      "value": 3
+    },
+    "Luau.GcUserdataMetatable": {
+      "kind": "offset",
+      "value": 8
+    },
+    "Luau.InstanceUserdataTag": {
+      "kind": "offset",
+      "value": 52
+    },
+    "Luau.InstanceClassDescriptor": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.ClassDescriptorName": {
+      "kind": "offset",
+      "value": 8
+    },
+    "Luau.InstanceName": {
+      "kind": "offset",
+      "value": 104
+    },
+    "Luau.InstanceParent": {
+      "kind": "offset",
+      "value": 96
+    },
+    "Luau.ProtoSource": {
+      "kind": "offset",
+      "value": 104
+    },
+    "Luau.lua_newuserdatatagged": {
+      "kind": "rva",
+      "value": 34342168
+    },
+    "Luau.luaS_newudata": {
+      "kind": "rva",
+      "value": 34466924
     }
   }
 }

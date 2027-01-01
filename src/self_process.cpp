@@ -161,16 +161,36 @@ bool SelfProcess::regionAllows(uintptr_t address, size_t size, bool forWrite) co
 
 bool SelfProcess::readMemory(uintptr_t address, void* out, size_t size) const {
   if (size == 0) return true;
-  if (address == 0 || !regionAllows(address, size, false)) return false;
+  if (address == 0) return false;
+#if defined(__APPLE__)
+  // vm_read_overwrite reports an error for unmapped/protected pages instead
+  // of faulting the process like a raw memcpy would.
+  vm_size_t copied = 0;
+  const kern_return_t kr = vm_read_overwrite(mach_task_self(), static_cast<vm_address_t>(address),
+                                             static_cast<vm_size_t>(size),
+                                             reinterpret_cast<vm_address_t>(out), &copied);
+  return kr == KERN_SUCCESS && copied == size;
+#else
+  if (!regionAllows(address, size, false)) return false;
   std::memcpy(out, reinterpret_cast<const void*>(address), size);
   return true;
+#endif
 }
 
 bool SelfProcess::writeMemory(uintptr_t address, const void* in, size_t size) {
   if (size == 0) return true;
-  if (address == 0 || !regionAllows(address, size, true)) return false;
+  if (address == 0) return false;
+#if defined(__APPLE__)
+  if (!regionAllows(address, size, true)) return false;
+  const kern_return_t kr = vm_write(mach_task_self(), static_cast<vm_address_t>(address),
+                                    reinterpret_cast<vm_offset_t>(in),
+                                    static_cast<mach_msg_type_number_t>(size));
+  return kr == KERN_SUCCESS;
+#else
+  if (!regionAllows(address, size, true)) return false;
   std::memcpy(reinterpret_cast<void*>(address), in, size);
   return true;
+#endif
 }
 
 }  // namespace unitedone

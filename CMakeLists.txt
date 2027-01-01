@@ -37,6 +37,7 @@ set(UNITEDONE_SOURCES
   src/executor/environment.cpp
   src/executor/script_engine.cpp
   src/executor/luau_env.cpp
+  src/executor/luau_crypto.cpp
   src/executor/vm_dispatch.cpp
 )
 

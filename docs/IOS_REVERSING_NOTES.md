@@ -569,6 +569,112 @@ Live verification on the installed build (pid 1189, iPhone19,3, iOS 27.2.1 24B15
 - coroutines inherit the creator's identity (3 → resume returns 3; fresh coroutine at 8 returns 8); `setthreadidentity(2)` inside a coroutine leaves the parent at 8 with capabilities intact; `coroutine.wrap` runs in its own context (sets 8 inside, caller at 2 keeps failing DataCost); wrap still yields (`1`, `42`) and re-raises (`wrap-boom`); resume forwards results (`y1`, `42`, `done`) and reports dead coroutines.
 - `task.defer` captures identity 3 at creation, setting 2 inside the deferred thread stays there (DataCost fails) while the main thread remains 8; `printidentity` and `printidentity("probe")` run; a fresh request starts at 8 again.
 
+### GC walk, hooks and direct userdata access — 2.751.1608 (verified live 2026-12-31)
+
+The offset set now carries 152 entries. New offsets and RVAs (all verified
+against `RobloxLib` 2.751.1608 by live memory reads and static disassembly):
+
+- `Luau.StateNamecall` = 0x68 (104) — `lua_State.namecall` (`TString*`). The VM
+  NAMECALL handlers store the method `TString*` there (`str x9, [x19, #0x68]`
+  at 0x20e9f60 / 0x20e71e4 / 0x20e53a8), and `lua_namecallatom` (0x20bdb80)
+  reads `[L+0x68]` (`ldr x20, [x0, #0x68]`, returns `TString+0x18`, atom in
+  `TString+6`, length in `TString+0x14`). `getnamecallmethod` /
+  `setnamecallmethod` read/write that field.
+- `Luau.GlobalStateUdataDirect` = 0x930, `Luau.UdataDirectStride` = 0x48,
+  `Luau.UdataDirectIndexTm` = 0x00, `Luau.UdataDirectNewindexTm` = 0x10,
+  `Luau.UdataDirectNamecallTm` = 0x20, `Luau.UdataDirectIndex` = 0x30,
+  `Luau.UdataDirectNewindex` = 0x38, `Luau.UdataDirectNamecall` = 0x40 — the
+  `lua_UdataDirectAccessData udatadirect[tag]` array in `global_State`
+  (`lua_registeruserdatadirectaccess` caches the metatable's `__index`,
+  `__newindex` and `__namecall` TValues and the three direct handler pointers
+  the VM calls instead of a normal metamethod lookup). Live at startup, tag 52:
+  `indextm` = C closure 0x150b69340 (`f` = 0x2474a28, the engine
+  `Instance.__index`), `newindextm` = C closure 0x150b69310 (`f` = 0x2474a2c),
+  `namecalltm` = C closure 0x150b692b0 (`f` = 0x24776bc, the slow-path
+  `__namecall`), handlers `index` = 0x2477aa4, `newindex` = 0x2478688,
+  `namecall` = 0x24789a4. All three tm TValues are GC roots
+  (`markudatadirectaccess`).
+- The fast VM opcodes (inside `luau_execute`, 0x20e3008) dispatch through that
+  table when the handler pointer is non-null and the cached tm TValue is
+  non-nil:
+  - `LOP_GETUDATAKS` (0x20ea278): pushes `tm`, self and the key, calls
+    `luau_setupcci(L, 1, top)` and `index(L, payload, atom, &cachedslot, tag)`,
+    then stores `L->top - 1` into the destination register. The handler is
+    `void`; a yield cannot propagate (the opcode never checks `L->status`).
+  - `LOP_SETUDATAKS`: pushes `tm`, self, key, value and calls the `newindex`
+    handler with the same ABI.
+  - `LOP_NAMECALLUDATA` (0x20e9ec8 / 0x20eb6bc): pushes `tm`, self and the
+    arguments, sets `L->namecall`, `luau_setupcci(L, nresults, ra)` and calls
+    `int namecall(L, payload, atom, &nresults, tag)`; a negative return
+    propagates a yield (`results < 0 → return`), otherwise the results are
+    copied from `L->top - results`.
+- `hookmetamethod(obj, "__index" | "__newindex" | "__namecall", hook)` on an
+  instance userdata: reads the tag from the GCObject header (`+3`), toggles
+  `lua_getreadonly` around the metatable `lua_rawset` (instance metatables are
+  readonly), then replaces `udatadirect[tag]`'s cached tm TValue with a marker
+  C closure whose upvalue 1 is the hook and writes a trampoline into the direct
+  handler slot. The trampolines move the hook into `base[0]` and shift
+  self/arguments up by one, then call the hook:
+  - `u1NamecallTrampoline` calls `lua_callyieldable(L, nparams, -1)` so the
+    hook runs with `(self, ...)` and may yield (the marker carries
+    `u1ForwardCont`); `L->namecall` is already set by the VM, so
+    `getnamecallmethod()` returns the method inside the hook.
+  - `u1IndexTrampoline` / `u1NewindexTrampoline` call `lua_call` and leave the
+    result at `L->top - 1`; their marker has a null continuation so a yield
+    attempt raises `attempt to yield across metamethod/C-call boundary`
+    instead of corrupting the interpreter.
+  - The returned `old` is a C closure whose upvalue 1 wraps the original tm C
+    function (`0x2474a28` / `0x2474a2c` / `0x24776bc`) with
+    `cont = u1ForwardCont`; `old(self, ...)` forwards with the arguments the
+    hook received. For `__namecall`, the original f 0x24776bc resolves the
+    method through `lua_namecallatom(L)` and `L->namecall` is still set.
+- `lua_clonefunction` (0x20c11f8) creates the clone with `L->gt` as its
+  environment instead of the source closure's `env`. `clonefunction`,
+  `getscriptclosure` and the `hookfunction` original reference therefore
+  restore the clone's environment with `lua_setfenv`.
+- GC page walk (no `luaM_visitgco` call needed): `global_State` page list
+  heads at `g+0x1b8` and `g+0x4b0`; page header `+0x08` next page, `+0x20`
+  limit (0x3fe8), `+0x24` stride, `+0x30` slot offset, `+0x34` live count,
+  `+0x38` kind (1 = data pointer at `+0x40`), `+0x40` inline data. Slot
+  address = `data + stride + offset + stride * j` with
+  `n = (limit - 0x40) / stride`, `slots = n - 1 - offset / stride`. GCObject
+  header: `tt` at +0 (5 string, 6 table, 7 closure, 8 userdata, 9 lua_State,
+  14 Proto, 15 UpVal), `marked` at +2, userdata tag at +3, payload size at
+  +4, metatable/gclist at +8, payload at +0x10. Instance userdata: tag 52,
+  0x20-byte payload `[Instance*, per-instance]` at +0x10. Instance:
+  ClassDescriptor at +0x18 (name at descriptor+8, libc++ alt string), name at
+  +0x68, parent at +0x60. Closure: `isC` +5, `nupvalues` +6, `env` +0x10,
+  `proto`/debugname +0x18, `cont`/upref0 +0x20, `f` +0x28, C upvalues +0x30.
+- `LuauEnvironment` bindings added on top of that: `getgc(includeTables)`,
+  `getgco`, `getinstances`, `getnilinstances`, `getscripts`,
+  `getloadedmodules`, `getrunningscripts`, `getsenv`, `getscriptclosure` /
+  `getscriptfunction`, `getcallingscript`, `getreg`, `hookfunction` /
+  `replaceclosure`, `restorefunction`, `hookmetamethod`, `getnamecallmethod`,
+  `setnamecallmethod`, `cloneref`, `compareinstances`, `cache`
+  (`iscached`/`invalidate`/`replace`), `http` (`get`/`post`/`request`),
+  `crypt` (`base64encode`/`base64decode`/`base64_encode`/`base64_decode`,
+  `base64.encode`/`base64.decode`, `hash` md5/sha1/sha256/sha384/sha512/
+  sha3-224/256/384/512, `generatekey`, `generatebytes`, `encrypt`/`decrypt`
+  AES-128/192/256 CBC/ECB/CTR with PKCS7), `base64` table,
+  `base64_encode`/`base64_decode`, `lz4compress`/`lz4decompress`, `gethui`
+  (`game:GetService("CoreGui")`), `protectgui` (returns its argument).
+- `hookfunction` converts the target closure in place into a C closure
+  (`isC = 1`, `f = u1HookTrampoline`, `cont = u1ForwardCont`, `nup = 0`,
+  `proto = 0`), anchors the original closure (Lua clone with restored env /
+  C closure wrapping `f` + `cont`) and upvalue TValues (`tt = 0xf`) in a
+  table inside the game globals (`__unitedone_hooks`), and `restorefunction`
+  puts the saved header bytes back.
+
+Live verification on the installed build (pid 1260, iPhone19,3, iOS 27.2.1
+24B156, place `123974602339071`, module base `0x1090fc000`, 152 offsets):
+36/36 v7 checks + regressions 25/25 (v1) + 35/35 (v2) + 15/15 (v3) + 8/8
+(v4) + 20/20 (v5) + 19/19 (v6), 30/30 stress requests in 0.95 s (31.7
+ms/req), a 60k-allocation GC stress with `__namecall` + `__index` hooks
+installed (hooks survive and `old` still works), a yield inside a
+`__namecall` hook (`task.wait(0)` → resumed, `old` forwarded), `/memory/read`
+on `0x1000` and `0xfffffffffff00000` → HTTP 422, no new crash reports (latest
+baseline `/Roblox-2026-12-31-201636.ips`), host suite 1506 checks.
+
 ### lua_State layout in 2.751.1608
 
 `sizeof(lua_State) = 0x88`; `+0x00` tt (9 = thread), `+0x18` top, `+0x20`
@@ -630,3 +736,17 @@ over USB, in a live experience (place `132335197074703`):
   `loadstring`" above. The host suite now runs 622 checks, 0 failures. The
   device locked before the large-chunk (≥ 536 bytes) and bytecode-route
   re-checks could be repeated with this build.
+
+- Re-verified after adding the GC walk, hook layer, crypto/LZ4 and the direct
+  userdata access hooks (rebuilt dylib, installed through the pipeline; pid
+  1260, base `0x1090fc000`): `/load-offsets` 152 entries, `/attach` ok
+  (place `123974602339071`), `/opcodes/load` ok. 36/36 v7 checks (getgc /
+  getgco / getinstances / getnilinstances / getscripts / getloadedmodules /
+  getrunningscripts / getsenv / getscriptclosure / getcallingscript / getreg /
+  hookfunction + restore / hookmetamethod `__index` + `__newindex` +
+  `__namecall` / getnamecallmethod / setnamecallmethod / cloneref /
+  compareinstances / cache / crypt / lz4 / http / gethui / protectgui),
+  regressions 25/25 + 35/35 + 15/15 + 8/8 + 20/20 + 19/19, 30/30 stress in
+  0.95 s, 60k-allocation GC stress with hooks installed, yield inside a
+  `__namecall` hook, `/memory/read` bad addresses still 422, no new crash
+  reports. Host suite 1506 checks, 0 failures.

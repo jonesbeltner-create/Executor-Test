@@ -24,7 +24,9 @@
 #include "unitedone/android_process.hpp"
 #include "unitedone/windows_process.hpp"
 #include "unitedone/executor/environment.hpp"
+#include "unitedone/executor/luau_crypto.hpp"
 #include "unitedone/executor/luau_env.hpp"
+#include "unitedone/executor/luau_gc.hpp"
 #include "unitedone/executor/filesystem.hpp"
 #include "unitedone/executor/script_engine.hpp"
 #include "unitedone/executor/vm_dispatch.hpp"
@@ -1857,6 +1859,26 @@ void fakeRawSetI(LuauVm::State*, int index, int n) {
     table[static_cast<size_t>(n - 1)] = value;
   }
 }
+void fakeRawGet(LuauVm::State*, int) {
+  g_fakeLuau.ops.push_back("rawget");
+  g_fakeLuau.stack.push_back({2, "", -1});
+}
+void fakeRawGetI(LuauVm::State*, int, int) {
+  g_fakeLuau.ops.push_back("rawgeti");
+  g_fakeLuau.stack.push_back({2, "", -1});
+}
+void fakeRawSet(LuauVm::State*, int) { g_fakeLuau.ops.push_back("rawset"); }
+void* fakeToUserdata(LuauVm::State*, int index) {
+  if (index == -1) return const_cast<void*>(g_fakeLuau.lastPushedPointer);
+  if (index >= 1 && static_cast<size_t>(index - 1) < g_fakeLuau.argPointers.size()) {
+    return const_cast<void*>(g_fakeLuau.argPointers[static_cast<size_t>(index - 1)]);
+  }
+  return nullptr;
+}
+void* fakeNewUserdataTagged(LuauVm::State*, size_t, int) {
+  g_fakeLuau.ops.push_back("newuserdatatagged");
+  return nullptr;
+}
 int fakeGetMetatable(LuauVm::State*, int) { return g_fakeLuau.getMetatableResult; }
 int fakeSetMetatable(LuauVm::State*, int) {
   ++g_fakeLuau.setMetatableCalls;
@@ -1982,6 +2004,11 @@ void testLuauEnvironment() {
   api.toboolean = fakeToboolean;
   api.tocfunction = fakeTocFunction;
   api.topointer = fakeTopoPointer;
+  api.rawget = fakeRawGet;
+  api.rawgeti = fakeRawGetI;
+  api.rawset = fakeRawSet;
+  api.touserdata = fakeToUserdata;
+  api.newuserdatatagged = fakeNewUserdataTagged;
   api.getmetatable = fakeGetMetatable;
   api.setmetatable = fakeSetMetatable;
   api.getreadonly = fakeGetReadonly;
@@ -2027,7 +2054,7 @@ void testLuauEnvironment() {
   const char* const* names = executor::LuauEnvironment::globalNames();
   size_t nameCount = 0;
   while (names[nameCount]) ++nameCount;
-  CHECK_EQ(nameCount, size_t(50));
+  CHECK_EQ(nameCount, size_t(80));
   CHECK_EQ(g_fakeLuau.globals.size(), nameCount);
   for (size_t i = 0; i < g_fakeLuau.globals.size() && i < nameCount; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
@@ -2045,12 +2072,14 @@ void testLuauEnvironment() {
     const std::string name = names[i];
     if (name == "toclipboard" || name == "http_request" || name == "getidentity" ||
         name == "getthreadcontext" || name == "get_thread_identity" || name == "setidentity" ||
-        name == "setthreadcontext" || name == "set_thread_identity") {
+        name == "setthreadcontext" || name == "set_thread_identity" || name == "getscriptfunction" ||
+        name == "replaceclosure" || name == "cache" || name == "http" || name == "crypt" ||
+        name == "base64") {
       continue;
     }
     CHECK(registeredIndex(names[i]) != static_cast<size_t>(-1));
   }
-  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 8);
+  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 19);
   CHECK_EQ(g_fakeLuau.registered.size(), g_fakeLuau.functions.size());
   CHECK_EQ(g_fakeLuau.closurePointers.size(), g_fakeLuau.functions.size());
   // getgenv table: __index wired to the game globals, anchored in the globals;
@@ -3556,7 +3585,7 @@ void testLuauEnvironment() {
   executor::LuauEnvironment noFs(noFilesystem);
   CHECK(noFs.install(&thirdState, &reason));
   // Missing luaL_error also disables loadfile/dofile, the clipboard group and request.
-  CHECK_EQ(g_fakeLuau.globals.size(), nameCount - 18);
+  CHECK_EQ(g_fakeLuau.globals.size(), nameCount - 48);
   bool hasReadfile = false;
   bool hasClipboard = false;
   for (const auto& name : g_fakeLuau.globals) {
@@ -3879,6 +3908,182 @@ void testVmDispatch() {
   CHECK_EQ(backend->loadCount, 3);
 }
 
+void testLuauCrypto() {
+  using namespace unitedone::executor::crypto;
+  CHECK_EQ(base64Encode("test"), std::string("dGVzdA=="));
+  CHECK_EQ(base64Encode(""), std::string(""));
+  CHECK_EQ(base64Encode("f"), std::string("Zg=="));
+  CHECK_EQ(base64Encode("fo"), std::string("Zm8="));
+  CHECK_EQ(base64Encode("foo"), std::string("Zm9v"));
+  auto decoded = base64Decode("dGVzdA==");
+  CHECK(decoded.has_value());
+  if (decoded) CHECK_EQ(*decoded, std::string("test"));
+  CHECK(!base64Decode("!!!!").has_value());
+  const std::string binary("\x00\x01\xfe\xff\x7f", 5);
+  auto roundTrip = base64Decode(base64Encode(binary));
+  CHECK(roundTrip.has_value());
+  if (roundTrip) CHECK(*roundTrip == binary);
+
+  auto digest = [](const char* algorithm, const char* data) {
+    auto value = hash(algorithm, data);
+    return value ? *value : std::string("<none>");
+  };
+  CHECK_EQ(digest("md5", ""), std::string("d41d8cd98f00b204e9800998ecf8427e"));
+  CHECK_EQ(digest("md5", "abc"), std::string("900150983cd24fb0d6963f7d28e17f72"));
+  CHECK_EQ(digest("sha1", "abc"), std::string("a9993e364706816aba3e25717850c26c9cd0d89d"));
+  CHECK_EQ(digest("sha256", "abc"),
+           std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+  CHECK_EQ(digest("sha384", ""),
+           std::string("38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd"
+                       "51ad2f14898b95b"));
+  CHECK_EQ(digest("sha512", "abc"),
+           std::string("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a8"
+                       "36ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"));
+  CHECK_EQ(digest("sha3-256", ""),
+           std::string("a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"));
+  CHECK_EQ(digest("sha3-256", "abc"),
+           std::string("3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"));
+  CHECK_EQ(digest("sha3-224", ""),
+           std::string("6b4e03423667dbb73b6e15454f0eb1abd4597f9a1b078e3f5b5a6bc7"));
+  CHECK_EQ(digest("sha3-512", ""),
+           std::string("a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c"
+                       "11e3e9402c3ac558f500199d95b6d3e301758586281dcd26"));
+  CHECK(!hash("sha999", "abc").has_value());
+
+  const std::string key(32, '\x11');
+  std::string iv;
+  auto encrypted = encrypt("test message", key, "", "CBC", &iv);
+  CHECK(encrypted.has_value());
+  CHECK_EQ(iv.size(), size_t(16));
+  if (encrypted) {
+    auto plain = decrypt(*encrypted, key, iv, "CBC");
+    CHECK(plain.has_value());
+    if (plain) CHECK_EQ(*plain, std::string("test message"));
+  }
+  auto ctr = encrypt("ctr mode plaintext", key, "", "CTR", &iv);
+  CHECK(ctr.has_value());
+  if (ctr) {
+    auto plain = decrypt(*ctr, key, iv, "CTR");
+    CHECK(plain.has_value());
+    if (plain) CHECK_EQ(*plain, std::string("ctr mode plaintext"));
+  }
+  auto ecb = encrypt("ecb", key, "", "ECB", &iv);
+  CHECK(ecb.has_value());
+  CHECK(iv.empty());
+  if (ecb) {
+    auto plain = decrypt(*ecb, key, "", "ECB");
+    CHECK(plain.has_value());
+    if (plain) CHECK_EQ(*plain, std::string("ecb"));
+  }
+  CHECK(!encrypt("x", "short", "", "CBC", &iv).has_value());
+  CHECK_EQ(randomBytes(32).size(), size_t(32));
+
+  // NIST AES-128 ECB vector: key 000102...0f, plaintext 00112233445566778899aabbccddeeff.
+  std::string nistKey, nistPlain;
+  for (int i = 0; i < 16; ++i) {
+    nistKey.push_back(static_cast<char>(i));
+    nistPlain.push_back(static_cast<char>(i * 0x11));
+  }
+  auto nist = encrypt(nistPlain, nistKey, "", "ECB", &iv);
+  CHECK(nist.has_value());
+  if (nist) {
+    // First block is the AES vector; the second block is the PKCS#7 padding block.
+    const unsigned char expected[16] = {0x69, 0xc4, 0xe0, 0xd8, 0x6a, 0x7b, 0x04, 0x30,
+                                        0xd8, 0xcd, 0xb7, 0x80, 0x70, 0xb4, 0xc5, 0x5a};
+    CHECK_EQ(nist->size(), size_t(32));
+    CHECK(std::memcmp(nist->data(), expected, 16) == 0);
+  }
+
+  const std::string raw = "Hello, world! Hello, world! Hello, world!";
+  const std::string compressed = lz4Compress(raw);
+  CHECK(compressed.size() < raw.size());
+  auto decompressed = lz4Decompress(compressed, raw.size());
+  CHECK(decompressed.has_value());
+  if (decompressed) CHECK_EQ(*decompressed, raw);
+  std::string incompressible;
+  for (int i = 0; i < 300; ++i) incompressible.push_back(static_cast<char>((i * 37 + 11) & 0xff));
+  const std::string packed = lz4Compress(incompressible);
+  auto unpacked = lz4Decompress(packed, incompressible.size());
+  CHECK(unpacked.has_value());
+  if (unpacked) CHECK(*unpacked == incompressible);
+  CHECK_EQ(lz4Compress(""), std::string(""));
+  auto empty = lz4Decompress("", 0);
+  CHECK(empty.has_value());
+  if (empty) CHECK_EQ(*empty, std::string(""));
+  CHECK(!lz4Decompress("garbage!", 64).has_value());
+}
+
+void testGcWalk() {
+  // Synthetic page-based GC heap: global_State with one page list and a
+  // 32-byte stride page holding three objects (one empty slot).
+  const LuauVm::Layout layout{};
+  alignas(8) unsigned char state[0x100] = {};
+  alignas(8) unsigned char global[0x600] = {};
+  alignas(8) unsigned char page[0x2000] = {};
+  auto put = [](void* base, uint64_t offset, const auto& value) {
+    std::memcpy(static_cast<char*>(base) + offset, &value, sizeof(value));
+  };
+  put(state, layout.stateGlobal, static_cast<void*>(global));
+  put(global, layout.globalStatePages, static_cast<void*>(page));
+  const int32_t stride = 32;
+  const int32_t limit = 0x40 + stride * 4;  // 4 slots
+  put(page, layout.gcPageLimit, limit);
+  put(page, layout.gcPageStride, stride);
+  put(page, layout.gcPageOffset, -stride);
+  put(page, layout.gcPageKind, int32_t(0));
+  const uintptr_t data = reinterpret_cast<uintptr_t>(page) + 0x40;
+  // slots: userdata (tt=8, tag=52), empty, closure (tt=7), string (tt=5)
+  put(page, 0x40 + 0 * stride, uint8_t(8));
+  put(page, 0x40 + 0 * stride + layout.gcObjectTag, uint8_t(layout.instanceUserdataTag));
+  put(page, 0x40 + 2 * stride, uint8_t(7));
+  put(page, 0x40 + 3 * stride, uint8_t(5));
+
+  std::vector<std::pair<uintptr_t, int>> found;
+  unitedone::executor::gc::forEachObject(layout, state, [&](const char* object, uint8_t tt) {
+    found.emplace_back(reinterpret_cast<uintptr_t>(object), static_cast<int>(tt));
+  });
+  CHECK_EQ(found.size(), size_t(3));
+  if (found.size() == 3) {
+    CHECK_EQ(found[0].first, data);
+    CHECK_EQ(found[0].second, 8);
+    CHECK_EQ(found[1].first, data + 2 * stride);
+    CHECK_EQ(found[1].second, 7);
+    CHECK_EQ(found[2].first, data + 3 * stride);
+    CHECK_EQ(found[2].second, 5);
+  }
+
+  // Offset page: objects start `offset` bytes into the data area.
+  alignas(8) unsigned char page2[0x2000] = {};
+  put(page2, layout.gcPageLimit, limit);
+  put(page2, layout.gcPageStride, stride);
+  put(page2, layout.gcPageOffset, stride * 1);  // first slot = data + 2 * stride
+  put(page2, layout.gcPageKind, int32_t(0));
+  put(page2, 0x40 + 2 * stride, uint8_t(6));
+  put(page2, 0x40 + 3 * stride, uint8_t(9));
+  put(page, layout.gcPageNext, static_cast<void*>(page2));
+  found.clear();
+  unitedone::executor::gc::forEachObject(layout, state, [&](const char* object, uint8_t tt) {
+    found.emplace_back(reinterpret_cast<uintptr_t>(object), static_cast<int>(tt));
+  });
+  // page1 slots 0..2 (3 objects) + page2 slots 1..2 (2 objects).
+  CHECK_EQ(found.size(), size_t(5));
+
+  // libc++ alternate-layout string decoding (short and long forms).
+  alignas(8) unsigned char shortString[24] = {};
+  std::memcpy(shortString, "ContextActionService", 20);
+  shortString[23] = 20;
+  std::string text;
+  CHECK(unitedone::executor::gc::readString(shortString, &text));
+  CHECK_EQ(text, std::string("ContextActionService"));
+  alignas(8) unsigned char longString[24] = {};
+  const char* dataPointer = "a long instance name";
+  put(longString, 0, dataPointer);
+  put(longString, 8, uint64_t(20));
+  longString[23] = 0x80;
+  CHECK(unitedone::executor::gc::readString(longString, &text));
+  CHECK_EQ(text, std::string("a long instance name"));
+}
+
 }  // namespace
 
 int main() {
@@ -3906,6 +4111,8 @@ int main() {
       {"script engine real", testScriptEngineReal},
       {"script engine bytecode", testScriptEngineBytecode},
       {"luau environment", testLuauEnvironment},
+      {"luau crypto", testLuauCrypto},
+      {"luau gc walk", testGcWalk},
       {"luau compiler", testLuauCompiler},
       {"vm dispatch", testVmDispatch},
       {"c api real", testCApiReal},

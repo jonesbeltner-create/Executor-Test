@@ -32,6 +32,8 @@ class LuauVm {
     uint64_t closureProto = 0x18;        // Closure.l.p (Proto*)
     uint64_t closureEnv = 0x10;          // Closure.env (Table*)
     uint64_t closureUpvalues = 0x20;     // Closure.l.uprefs (TValue[])
+    uint64_t closureContinuation = 0x20; // Closure.c.cont (C closures)
+    uint64_t closureFunction = 0x28;     // Closure.c.f (C closures)
     uint64_t closureIsC = 5;             // Closure.isC
     uint64_t closureNupvalues = 6;       // Closure.nupvalues
     uint64_t closurePreload = 4;         // Closure.preload
@@ -62,6 +64,49 @@ class LuauVm {
     uint64_t threadDataIdentity = 0x58;      // thread data identity (int)
     uint64_t threadDataCapabilities = 0x80;  // thread data capabilities (uint64)
     uint64_t threadContextState = 0x18;      // security context lua_State* field
+    // Page-based GC heap and object headers (luaM_visitgco / luaS_newudata).
+    // global_State keeps the GC page lists at +0x1b8 and +0x4b0; each page is
+    // a 16-byte-stride header followed by fixed-size GCObject slots:
+    //   +0x08 next page, +0x20 slot limit, +0x24 stride, +0x30 slot offset,
+    //   +0x34 live count, +0x38 kind (1 = external data pointer at +0x40),
+    //   +0x40 inline data.
+    // A GCObject header is 0x10 bytes: tt at +0, marked at +2, userdata tag
+    // at +3, payload size (userdata) at +4, metatable / gclist at +8, payload
+    // at +0x10.
+    uint64_t stateGlobal = 0x20;             // lua_State.global (global_State*)
+    uint64_t stateGlobalsTable = 0x70;       // lua_State.gt (globals Table*)
+    uint64_t stateRegistry = 0x1e8;          // global_State.mainthread (lua_getregistry)
+    uint64_t stateNamecall = 0x68;           // lua_State.namecall (TString*)
+    // Direct userdata access table (lua_registeruserdatadirectaccess):
+    // global_State.udatadirect[tag] is 0x48 bytes: three cached metamethod
+    // TValues (__index, __newindex, __namecall) followed by the three direct
+    // handler pointers the VM calls instead of a normal metamethod lookup.
+    uint64_t globalStateUdataDirect = 0x930;
+    uint64_t udataDirectStride = 0x48;
+    uint64_t udataDirectIndexTm = 0x00;
+    uint64_t udataDirectNewindexTm = 0x10;
+    uint64_t udataDirectNamecallTm = 0x20;
+    uint64_t udataDirectIndex = 0x30;
+    uint64_t udataDirectNewindex = 0x38;
+    uint64_t udataDirectNamecall = 0x40;
+    uint64_t globalStatePages = 0x1b8;       // global_State GC page list head
+    uint64_t globalStateLargePages = 0x4b0;  // global_State large page list head
+    uint64_t gcPageNext = 8;
+    uint64_t gcPageLimit = 0x20;
+    uint64_t gcPageStride = 0x24;
+    uint64_t gcPageOffset = 0x30;
+    uint64_t gcPageCount = 0x34;
+    uint64_t gcPageKind = 0x38;
+    uint64_t gcPageData = 0x40;
+    uint64_t gcHeaderSize = 0x10;
+    uint64_t gcObjectTag = 3;
+    uint64_t gcUserdataMetatable = 8;
+    uint64_t instanceUserdataTag = 52;       // Instance userdata tag (0x34)
+    uint64_t instanceClassDescriptor = 0x18;
+    uint64_t classDescriptorName = 8;
+    uint64_t instanceName = 0x68;
+    uint64_t instanceParent = 0x60;
+    uint64_t protoSource = 0x68;
   };
 
   struct Api {
@@ -99,6 +144,8 @@ class LuauVm {
     const char* (*setupvalue)(State*, int, int) = nullptr;  // lua_setupvalue
     // Internal GC/closure helpers used by debug.getproto(s).
     void* (*newlclosure)(State*, int, void*, void*) = nullptr;  // luaF_newLclosure
+    void* (*newuserdatatagged)(State*, size_t, int) = nullptr;  // lua_newuserdatatagged
+    void* (*newudata)(State*, size_t, int) = nullptr;           // luaS_newudata
     void* (*findupval)(State*, void*) = nullptr;                // luaF_findupval
     void (*closeupvals)(State*, void*) = nullptr;               // luaF_close
     void (*barrier)(State*, void*, void*) = nullptr;            // luaC_barrier

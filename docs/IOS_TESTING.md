@@ -124,6 +124,28 @@ attached and executed against the live game:
   20/20 previous suites + 30/30 stress requests in 1.11 s, no new crash
   reports.
 
+Latest build (2026-12-31, dylib rebuilt with the GC walk, hook layer,
+crypto/LZ4 and direct userdata access hooks): the iOS offset set carries 152
+entries (`Luau.StateNamecall` = 0x68, the `global_State.udatadirect` table at
++0x930 stride 0x48 and the GC page layout). `LuauEnvironment` installs 80
+globals: `getgc`/`getgco`/`getinstances`/`getnilinstances`/`getscripts`/
+`getloadedmodules`/`getrunningscripts`/`getsenv`/`getscriptclosure`/
+`getscriptfunction`/`getcallingscript`/`getreg`, `hookfunction`/
+`replaceclosure`/`restorefunction`, `hookmetamethod` (for `__index`,
+`__newindex` and `__namecall` on instances, patching the VM's direct-access
+handlers), `getnamecallmethod`/`setnamecallmethod`, `cloneref`/
+`compareinstances`, `cache`, `http` (`get`/`post`/`request`), `crypt`
+(base64, hashes, AES encrypt/decrypt, key/byte generation), `base64` +
+`base64_encode`/`base64_decode`, `lz4compress`/`lz4decompress`, `gethui`/
+`protectgui`. Verified live in-game (place `123974602339071`): 36/36 new
+checks + 25/25 + 35/35 + 15/15 + 8/8 + 20/20 + 19/19 previous suites + 30/30
+stress requests in 0.95 s (31.7 ms/req) + a 60k-allocation GC stress with
+hooks installed + a yield inside a `__namecall` hook; `/memory/read` on
+unmapped addresses still answers HTTP 422; no new crash reports. The
+`/Roblox-2026-12-31-201636.ips` report in the crash list came from a test
+console `/memory/read` probe on a bad address before the `vm_read_overwrite`
+hardening, not from a script or the executor — it is part of the baseline.
+
 Note for free-account testers: iOS blocks **OTA** (`itms-services://`) installs
 of apps signed with a free-account profile (`LocalProvision = true`) — the
 install ends in "Unable to Install — Please try again later" even with a valid

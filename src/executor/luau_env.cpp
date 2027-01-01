@@ -2,10 +2,23 @@
 
 #include <cctype>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/vm_map.h>
+#endif
+
+#include "unitedone/executor/luau_crypto.hpp"
+#include "unitedone/executor/luau_gc.hpp"
 #include "unitedone/luau_compiler.hpp"
 
 namespace unitedone::executor {
@@ -26,6 +39,8 @@ constexpr int kTypeBoolean = 1;
 constexpr int kTypeString = 5;
 constexpr int kTypeTable = 6;
 constexpr int kTypeFunction = 7;
+constexpr int kTypeUserdata = 8;
+constexpr int kTypeThread = 9;
 
 // TValue tags (same numbering as lua_type for the values constants can hold).
 constexpr uint32_t kTagNil = 0;
@@ -55,6 +70,9 @@ int raise(State* L, const std::string& message) {
   g_api->pushlstring(L, message.data(), message.size());
   return g_api->error(L);
 }
+
+void pushGcValue(State* L, void* object, uint32_t tag);
+void restoreClonedEnv(State* L, void* sourceClosure);
 
 void registerGlobal(State* L, LuauVm::CFunc function, const char* name) {
   g_api->pushcclosurek(L, function, name, 0, nullptr);
@@ -476,7 +494,9 @@ int u1CloneFunction(State* L) {
   const bool wasExecutor =
       g_env && g_api->topointer && g_env->isExecutorClosure(g_api->topointer(L, 1));
   if (g_api->tocfunction(L, 1) == nullptr) {
+    void* source = const_cast<void*>(g_api->topointer(L, 1));
     g_api->clonefunction(L, 1);
+    if (source) restoreClonedEnv(L, source);
   } else {
     // Upstream lua_clonefunction only clones Lua closures; C closures get a
     // fresh yieldable wrapper with the same behaviour.
@@ -1069,6 +1089,918 @@ int u1SetStack(State* L) {
   return 0;
 }
 
+// ---------------------------------------------------------------------------
+// GC heap walk, instance enumeration, hooks, cache and platform tables.
+// ---------------------------------------------------------------------------
+
+// Global holding the hook registry table (id -> { hook, original, anchors }).
+constexpr const char* kHooksKey = "__unitedone_hooks";
+
+// State saved for a closure converted in place into the hook trampoline.
+struct HookRecord {
+  int id = 0;
+  uint8_t isC = 0;
+  uint8_t nupvalues = 0;
+  uint8_t preload = 0;
+  uint8_t stacksize = 0;
+  void* env = nullptr;
+  void* proto = nullptr;  // Lua: Proto*, C: debugname
+  unsigned char savedSlot0[16] = {};  // bytes at closure+0x20 (upref0 / cont+f)
+};
+
+std::unordered_map<void*, HookRecord> g_hooks;
+int g_nextHookId = 0;
+void* g_hooksTable = nullptr;
+std::unordered_set<const void*> g_uncachedUserdata;
+
+int u1HookTrampoline(State* L);
+
+// Direct userdata access (global_State.udatadirect[tag]) hooks. The VM calls
+// the registered handler pointers instead of looking metamethods up on the
+// metatable, so hookmetamethod patches the cached metamethod TValue and the
+// handler pointer for the object's tag.
+struct DirectHookRecord {
+  void* originalFn = nullptr;
+  void* originalF = nullptr;
+  void* markerClosure = nullptr;
+};
+
+std::unordered_map<uint64_t, DirectHookRecord> g_directHooks;  // tag * 4 + kind
+
+int u1DirectOld(State* L);
+int u1NamecallTrampoline(State* L, void* udata, int atom, uint16_t* cachedslot, int utag);
+void u1IndexTrampoline(State* L, void* udata, int atom, uint16_t* cachedslot, int utag);
+void u1NewindexTrampoline(State* L, void* udata, int atom, uint16_t* cachedslot, int utag);
+
+void* mainState() { return g_env ? g_env->installedState() : nullptr; }
+
+// Pushes a raw TValue { object, tag } (GC object or lightuserdata pointer).
+void pushGcValue(State* L, void* object, uint32_t tag) {
+  const LuauVm::Layout& l = layout();
+  alignas(8) unsigned char tvalue[32] = {};
+  const uint64_t address = reinterpret_cast<uint64_t>(object);
+  std::memcpy(tvalue, &address, sizeof(address));
+  std::memcpy(tvalue + l.tvalueTag, &tag, sizeof(tag));
+  pushRawTValue(L, tvalue);
+}
+
+// lua_clonefunction gives the clone the caller's globals table instead of the
+// source closure's environment; restore it on the clone at the top of the stack.
+void restoreClonedEnv(State* L, void* sourceClosure) {
+  const LuauVm::Layout& l = layout();
+  if (!g_api->setfenv) return;
+  void* env = readField<void*>(sourceClosure, l.closureEnv);
+  if (!env) return;
+  pushGcValue(L, env, kTypeTable);
+  g_api->setfenv(L, -2);
+}
+
+bool readInstanceClass(void* instance, std::string* out) {
+  const LuauVm::Layout& l = layout();
+  if (!instance) return false;
+  void* descriptor = readField<void*>(instance, l.instanceClassDescriptor);
+  if (!descriptor) return false;
+  void* name = readField<void*>(descriptor, l.classDescriptorName);
+  return gc::readString(name, out, 128);
+}
+
+// Collects the addresses of all live Instance userdata objects (deduplicated
+// by their Instance pointer). `filter` selects which instances are kept.
+enum class InstanceFilter { kAll, kNilParent, kScripts, kModuleScripts, kRunningScripts };
+
+std::vector<char*> collectInstanceUserdata(InstanceFilter filter) {
+  std::vector<char*> result;
+  const LuauVm::Layout& l = layout();
+  State* main = static_cast<State*>(mainState());
+  if (!main) return result;
+  std::unordered_set<void*> seen;
+  gc::forEachObject(l, main, [&](const char* object, uint8_t tt) {
+    if (tt != 8) return;
+    if (readField<uint8_t>(object, l.gcObjectTag) != l.instanceUserdataTag) return;
+    char* userdata = const_cast<char*>(object);
+    void* instance = readField<void*>(userdata, l.gcHeaderSize);
+    if (!instance) return;
+    if (!seen.insert(instance).second) return;
+    if (filter != InstanceFilter::kAll) {
+      if (filter == InstanceFilter::kNilParent) {
+        if (readField<void*>(instance, l.instanceParent) != nullptr) return;
+      } else {
+        std::string className;
+        if (!readInstanceClass(instance, &className)) return;
+        const bool isModule = className == "ModuleScript";
+        const bool isScript = className == "Script" || className == "LocalScript";
+        if (filter == InstanceFilter::kScripts && !isScript && !isModule) return;
+        if (filter == InstanceFilter::kModuleScripts && !isModule) return;
+        if (filter == InstanceFilter::kRunningScripts && !isModule && className != "LocalScript") return;
+      }
+    }
+    result.push_back(userdata);
+  });
+  return result;
+}
+
+// Finds the environment table of a script instance: the table whose `script`
+// global is the instance userdata.
+void* findScriptEnv(State* L, void* instance) {
+  const LuauVm::Layout& l = layout();
+  State* main = static_cast<State*>(mainState());
+  if (!main || !instance || !g_api->rawget || !g_api->touserdata) return nullptr;
+  std::vector<char*> tables;
+  gc::forEachObject(l, main, [&](const char* object, uint8_t tt) {
+    if (tt == 6) tables.push_back(const_cast<char*>(object));
+  });
+  if (tables.empty()) return nullptr;
+  g_api->checkstack(L, 8);
+  const int base = g_api->gettop(L);
+  void* found = nullptr;
+  for (char* table : tables) {
+    pushGcValue(L, table, kTypeTable);
+    g_api->pushstring(L, "script");
+    g_api->rawget(L, -2);
+    if (g_api->type(L, -1) == kTypeUserdata) {
+      const char* payload = static_cast<const char*>(g_api->touserdata(L, -1));
+      if (payload && readField<void*>(payload, 0) == instance) found = table;
+    }
+    g_api->settop(L, base);
+    if (found) break;
+  }
+  return found;
+}
+
+int u1GetGc(State* L) {
+  const LuauVm::Layout& l = layout();
+  State* main = static_cast<State*>(mainState());
+  if (!main) return raise(L, "getgc: Lua state is not available");
+  bool includeTables = false;
+  if (g_api->type(L, 1) == kTypeBoolean) includeTables = g_api->toboolean(L, 1) != 0;
+  std::vector<void*> objects;
+  std::vector<uint32_t> tags;
+  objects.reserve(1024);
+  tags.reserve(1024);
+  gc::forEachObject(l, main, [&](const char* object, uint8_t tt) {
+    if (tt == 7 || tt == 8 || tt == 9 || (includeTables && tt == 6)) {
+      objects.push_back(const_cast<char*>(object));
+      tags.push_back(tt);
+    }
+  });
+  g_api->checkstack(L, 2);
+  g_api->createtable(L, static_cast<int>(objects.size()), 0);
+  for (size_t i = 0; i < objects.size(); ++i) {
+    pushGcValue(L, objects[i], tags[i]);
+    g_api->rawseti(L, -2, static_cast<int>(i + 1));
+  }
+  return 1;
+}
+
+int u1GetGco(State* L) {
+  const LuauVm::Layout& l = layout();
+  g_api->checkany(L, 1);
+  const int t = g_api->type(L, 1);
+  const void* pointer = nullptr;
+  if (t == kTypeTable || t == kTypeFunction || t == kTypeThread || t == kTypeString) {
+    pointer = g_api->topointer(L, 1);
+  } else if (t == kTypeUserdata) {
+    const char* payload = static_cast<const char*>(g_api->topointer(L, 1));
+    if (payload) pointer = payload - l.gcHeaderSize;
+  }
+  if (!pointer) {
+    g_api->pushnil(L);
+    return 1;
+  }
+  pushGcValue(L, const_cast<void*>(pointer), 2);  // LUA_TLIGHTUSERDATA
+  return 1;
+}
+
+int pushInstanceList(State* L, InstanceFilter filter, const char* name) {
+  std::vector<char*> userdata = collectInstanceUserdata(filter);
+  if (userdata.empty() && filter == InstanceFilter::kAll) {
+    return raise(L, std::string(name) + ": no instances found");
+  }
+  g_api->checkstack(L, 2);
+  g_api->createtable(L, static_cast<int>(userdata.size()), 0);
+  for (size_t i = 0; i < userdata.size(); ++i) {
+    pushGcValue(L, userdata[i], kTypeUserdata);
+    g_api->rawseti(L, -2, static_cast<int>(i + 1));
+  }
+  return 1;
+}
+
+int u1GetInstances(State* L) { return pushInstanceList(L, InstanceFilter::kAll, "getinstances"); }
+int u1GetNilInstances(State* L) {
+  return pushInstanceList(L, InstanceFilter::kNilParent, "getnilinstances");
+}
+int u1GetScripts(State* L) { return pushInstanceList(L, InstanceFilter::kScripts, "getscripts"); }
+int u1GetLoadedModules(State* L) {
+  return pushInstanceList(L, InstanceFilter::kModuleScripts, "getloadedmodules");
+}
+int u1GetRunningScripts(State* L) {
+  return pushInstanceList(L, InstanceFilter::kRunningScripts, "getrunningscripts");
+}
+
+int u1GetSenV(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "getsenv: expected a script instance");
+  const char* payload = static_cast<const char*>(g_api->touserdata(L, 1));
+  void* instance = payload ? readField<void*>(payload, 0) : nullptr;
+  if (!instance) return raise(L, "getsenv: expected a script instance");
+  void* env = findScriptEnv(L, instance);
+  if (!env) return raise(L, "getsenv: could not find the script environment");
+  pushGcValue(L, env, kTypeTable);
+  return 1;
+}
+
+int u1GetScriptClosure(State* L) {
+  const LuauVm::Layout& l = layout();
+  State* main = static_cast<State*>(mainState());
+  if (!main) return raise(L, "getscriptclosure: Lua state is not available");
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "getscriptclosure: expected a script instance");
+  const char* payload = static_cast<const char*>(g_api->touserdata(L, 1));
+  void* instance = payload ? readField<void*>(payload, 0) : nullptr;
+  if (!instance) return raise(L, "getscriptclosure: expected a script instance");
+  void* env = findScriptEnv(L, instance);
+  if (!env) return raise(L, "getscriptclosure: could not find the script environment");
+  char* chosen = nullptr;
+  char* fallback = nullptr;
+  gc::forEachObject(l, main, [&](const char* object, uint8_t tt) {
+    if (tt != 7) return;
+    if (readField<uint8_t>(object, l.closureIsC) != 0) return;
+    if (readField<void*>(object, l.closureEnv) != env) return;
+    char* closure = const_cast<char*>(object);
+    if (!fallback) fallback = closure;
+    void* proto = readField<void*>(closure, l.closureProto);
+    if (proto && readField<uint8_t>(proto, l.protoNups) == 0 && !chosen) chosen = closure;
+  });
+  char* closure = chosen ? chosen : fallback;
+  if (!closure) return raise(L, "getscriptclosure: no closure found for this script");
+  g_api->checkstack(L, 4);
+  pushGcValue(L, closure, kTypeFunction);
+  g_api->clonefunction(L, -1);
+  restoreClonedEnv(L, closure);
+  g_api->remove(L, -2);
+  return 1;
+}
+
+int u1GetCallingScript(State* L) {
+  const LuauVm::Layout& l = layout();
+  if (!g_api->rawget) return raise(L, "getcallingscript: rawget is unavailable");
+  const int base = g_api->gettop(L);
+  g_api->checkstack(L, 8);
+  char* ci = readField<char*>(L, l.stateCi);
+  char* baseCi = readField<char*>(L, l.stateBaseCi);
+  for (char* frame = ci; frame && baseCi && frame > baseCi; frame -= l.callInfoSize) {
+    char* func = readField<char*>(frame, l.callInfoFunc);
+    void* closure = func ? readField<void*>(func, 0) : nullptr;
+    if (!closure || readField<uint8_t>(closure, l.closureIsC) != 0) continue;
+    void* env = readField<void*>(closure, l.closureEnv);
+    if (!env) continue;
+    pushGcValue(L, env, kTypeTable);
+    g_api->pushstring(L, "script");
+    g_api->rawget(L, -2);
+    if (g_api->type(L, -1) == kTypeUserdata) {
+      g_api->remove(L, -2);
+      return 1;
+    }
+    g_api->settop(L, base);
+  }
+  g_api->settop(L, base);
+  g_api->pushnil(L);
+  return 1;
+}
+
+int u1GetReg(State* L) {
+  const LuauVm::Layout& l = layout();
+  void* g = readField<void*>(L, l.stateGlobal);
+  void* main = g ? readField<void*>(g, l.stateRegistry) : nullptr;
+  void* globals = main ? readField<void*>(main, l.stateGlobalsTable) : nullptr;
+  if (!globals) return raise(L, "getreg: the registry is not available");
+  pushGcValue(L, globals, kTypeTable);
+  return 1;
+}
+
+// ------------------------------------------------------------------ hooks --
+
+int u1HookTrampoline(State* L) {
+  const LuauVm::Layout& l = layout();
+  char* ci = readField<char*>(L, l.stateCi);
+  char* func = ci ? readField<char*>(ci, l.callInfoFunc) : nullptr;
+  void* closure = func ? readField<void*>(func, 0) : nullptr;
+  auto it = closure ? g_hooks.find(closure) : g_hooks.end();
+  if (it == g_hooks.end() || !g_hooksTable) {
+    return raise(L, "hookfunction: the hook trampoline has no hook record");
+  }
+  const int nargs = g_api->gettop(L);
+  g_api->checkstack(L, 6);
+  pushGcValue(L, g_hooksTable, kTypeTable);
+  g_api->rawgeti(L, -1, it->second.id);
+  g_api->remove(L, -2);
+  g_api->rawgeti(L, -1, 1);
+  g_api->remove(L, -2);
+  g_api->insert(L, 1);
+  return g_api->callyieldable(L, nargs, -1);
+}
+
+int u1HookFunction(State* L) {
+  const LuauVm::Layout& l = layout();
+  g_api->checktype(L, 1, kTypeFunction);
+  g_api->checktype(L, 2, kTypeFunction);
+  if (!g_hooksTable) return raise(L, "hookfunction: the hook registry is not initialized");
+  void* closure = const_cast<void*>(g_api->topointer(L, 1));
+  if (!closure) return raise(L, "hookfunction: invalid function");
+  const bool isC = readField<uint8_t>(closure, l.closureIsC) != 0;
+  auto existing = g_hooks.find(closure);
+  if (existing != g_hooks.end()) {
+    g_api->checkstack(L, 4);
+    pushGcValue(L, g_hooksTable, kTypeTable);
+    g_api->rawgeti(L, -1, existing->second.id);
+    g_api->remove(L, -2);
+    g_api->pushvalue(L, 2);
+    g_api->rawseti(L, -2, 1);
+    g_api->getfield(L, -1, "original");
+    g_api->remove(L, -2);
+    return 1;
+  }
+  g_api->checkstack(L, 12);
+  // Original reference (built before the closure is mutated).
+  if (isC) {
+    void* fn = readField<void*>(closure, l.closureFunction);
+    void* cont = readField<void*>(closure, l.closureContinuation);
+    g_api->pushcclosurek(L, reinterpret_cast<LuauVm::CFunc>(fn), "hookoriginal", 0,
+                         reinterpret_cast<LuauVm::Continuation>(cont));
+  } else {
+    g_api->pushvalue(L, 1);
+    g_api->clonefunction(L, -1);
+    restoreClonedEnv(L, closure);
+    g_api->remove(L, -2);
+  }
+  // stack: [f, hook, originalRef]
+  const int id = ++g_nextHookId;
+  g_api->createtable(L, 0, 2);  // [f, hook, originalRef, entry]
+  g_api->pushvalue(L, 2);
+  g_api->rawseti(L, -2, 1);
+  g_api->pushvalue(L, 3);
+  g_api->setfield(L, -2, "original");
+  const uint8_t nupvalues = readField<uint8_t>(closure, l.closureNupvalues);
+  if (!isC && nupvalues > 0 && nupvalues <= 64) {
+    for (int i = 0; i < nupvalues; ++i) {
+      const char* upref = static_cast<const char*>(closure) + l.closureUpvalues +
+                          static_cast<uint64_t>(i) * l.tvalueSize;
+      const uint32_t tag = readField<uint32_t>(upref, l.tvalueTag);
+      if (tag != kTagUpvalue) continue;
+      pushRawTValue(L, upref);
+      g_api->rawseti(L, -2, 2 + i);
+    }
+  }
+  pushGcValue(L, g_hooksTable, kTypeTable);  // [f, hook, originalRef, entry, hooks]
+  g_api->pushvalue(L, 4);
+  g_api->rawseti(L, -2, id);
+  g_api->remove(L, -1);  // [f, hook, originalRef, entry]
+  HookRecord record;
+  record.id = id;
+  record.isC = readField<uint8_t>(closure, l.closureIsC);
+  record.nupvalues = nupvalues;
+  record.preload = readField<uint8_t>(closure, l.closurePreload);
+  record.stacksize = readField<uint8_t>(closure, 3);
+  record.env = readField<void*>(closure, l.closureEnv);
+  record.proto = readField<void*>(closure, l.closureProto);
+  std::memcpy(record.savedSlot0, static_cast<const char*>(closure) + l.closureUpvalues, 16);
+  g_hooks[closure] = record;
+  // Convert the closure in place into a C closure running the trampoline.
+  writeField<uint8_t>(closure, l.closureIsC, 1);
+  writeField<uint8_t>(closure, l.closureNupvalues, 0);
+  writeField<uint8_t>(closure, l.closurePreload, 0);
+  writeField<void*>(closure, l.closureProto, nullptr);
+  writeField<void*>(closure, l.closureContinuation, reinterpret_cast<void*>(u1ForwardCont));
+  writeField<void*>(closure, l.closureFunction, reinterpret_cast<void*>(u1HookTrampoline));
+  g_api->settop(L, 3);
+  return 1;
+}
+
+int u1RestoreFunction(State* L) {
+  const LuauVm::Layout& l = layout();
+  g_api->checktype(L, 1, kTypeFunction);
+  void* closure = const_cast<void*>(g_api->topointer(L, 1));
+  auto it = closure ? g_hooks.find(closure) : g_hooks.end();
+  if (it == g_hooks.end()) return raise(L, "restorefunction: function is not hooked");
+  const HookRecord record = it->second;
+  writeField<uint8_t>(closure, l.closureIsC, record.isC);
+  writeField<uint8_t>(closure, l.closureNupvalues, record.nupvalues);
+  writeField<uint8_t>(closure, l.closurePreload, record.preload);
+  writeField<uint8_t>(closure, 3, record.stacksize);
+  writeField<void*>(closure, l.closureEnv, record.env);
+  writeField<void*>(closure, l.closureProto, record.proto);
+  std::memcpy(static_cast<char*>(closure) + l.closureUpvalues, record.savedSlot0, 16);
+  if (g_hooksTable) {
+    const int base = g_api->gettop(L);
+    g_api->checkstack(L, 4);
+    pushGcValue(L, g_hooksTable, kTypeTable);
+    g_api->pushnil(L);
+    g_api->rawseti(L, -2, record.id);
+    g_api->settop(L, base);
+  }
+  g_hooks.erase(it);
+  return 0;
+}
+
+int u1DirectMarker(State* L) {
+  return raise(L, "hookmetamethod: internal direct-access marker invoked");
+}
+
+// old(self, ...) for a hooked metamethod: forwards to a C closure wrapping the
+// original metamethod implementation (upvalue 1) with the same arguments.
+int u1DirectOld(State* L) {
+  const int nargs = g_api->gettop(L);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->insert(L, 1);
+  return g_api->callyieldable(L, nargs, -1);
+}
+
+// Replaces the direct-access function slot on the stack (base[0] = the cached
+// metamethod TValue copied by the VM) with the hook (upvalue 1 of the marker
+// closure at ci->func) and shifts self/arguments up by one.
+void shiftInDirectHook(State* L, const LuauVm::Layout& l, int nparams) {
+  g_api->checkstack(L, 2);
+  g_api->pushvalue(L, kUpvalue1);
+  char* base = readField<char*>(L, l.stateBase);
+  char* top = readField<char*>(L, l.stateTop);
+  alignas(8) unsigned char hook[32] = {};
+  std::memcpy(hook, top - l.tvalueSize, l.tvalueSize);
+  for (int i = nparams - 1; i >= 0; --i) {
+    std::memcpy(base + static_cast<uint64_t>(i + 1) * l.tvalueSize,
+                base + static_cast<uint64_t>(i) * l.tvalueSize, l.tvalueSize);
+  }
+  std::memcpy(base, hook, l.tvalueSize);
+}
+
+// LOP_NAMECALLUDATA fast-path handler: the VM calls it with the stack set up
+// like a C call frame (base[0] = self, base[1..] = arguments, L->namecall set)
+// and expects the result count (or -1 when the hook yielded).
+int u1NamecallTrampoline(State* L, void* udata, int atom, uint16_t* cachedslot, int utag) {
+  (void)udata;
+  (void)atom;
+  (void)cachedslot;
+  (void)utag;
+  const LuauVm::Layout& l = layout();
+  const int nparams = g_api->gettop(L);
+  if (nparams < 1) return raise(L, "hookmetamethod: namecall without self");
+  shiftInDirectHook(L, l, nparams);
+  return g_api->callyieldable(L, nparams, -1);
+}
+
+// LOP_GETUDATAKS fast-path handler: base[0] = self, base[1] = key; the VM takes
+// the value at L->top - 1 as the result.
+void u1IndexTrampoline(State* L, void* udata, int atom, uint16_t* cachedslot, int utag) {
+  (void)udata;
+  (void)atom;
+  (void)cachedslot;
+  (void)utag;
+  const LuauVm::Layout& l = layout();
+  const int nparams = g_api->gettop(L);
+  if (nparams < 2) return;
+  shiftInDirectHook(L, l, nparams);
+  g_api->call(L, nparams, 1);
+}
+
+// LOP_SETUDATAKS fast-path handler: base[0] = self, base[1] = key,
+// base[2] = value.
+void u1NewindexTrampoline(State* L, void* udata, int atom, uint16_t* cachedslot, int utag) {
+  (void)udata;
+  (void)atom;
+  (void)cachedslot;
+  (void)utag;
+  const LuauVm::Layout& l = layout();
+  const int nparams = g_api->gettop(L);
+  if (nparams < 3) return;
+  shiftInDirectHook(L, l, nparams);
+  g_api->call(L, nparams, 0);
+}
+
+int u1HookMetamethod(State* L) {
+  g_api->checkany(L, 1);
+  size_t nameLength = 0;
+  const char* name = g_api->checklstring(L, 2, &nameLength);
+  g_api->checktype(L, 3, kTypeFunction);
+  if (!g_api->getmetatable(L, 1)) return raise(L, "hookmetamethod: object has no metatable");
+  const LuauVm::Layout& l = layout();
+  g_api->checkstack(L, 12);
+  // stack: [obj, name, hook, mt]
+  int kind = -1;
+  if (name && g_api->type(L, 1) == kTypeUserdata && g_api->touserdata && g_api->pushcclosurek &&
+      g_api->callyieldable && g_api->call) {
+    if (nameLength == 7 && std::memcmp(name, "__index", 7) == 0) {
+      kind = 0;
+    } else if (nameLength == 10 && std::memcmp(name, "__newindex", 10) == 0) {
+      kind = 1;
+    } else if (nameLength == 10 && std::memcmp(name, "__namecall", 10) == 0) {
+      kind = 2;
+    }
+  }
+  char* direct = nullptr;
+  uint64_t directKey = 0;
+  DirectHookRecord* record = nullptr;
+  if (kind >= 0) {
+    const char* payload = static_cast<const char*>(g_api->touserdata(L, 1));
+    char* object = payload ? const_cast<char*>(payload) - l.gcHeaderSize : nullptr;
+    void* g = readField<void*>(L, l.stateGlobal);
+    if (object && g) {
+      const uint8_t tag = readField<uint8_t>(object, l.gcObjectTag);
+      const uint64_t fnOffset = kind == 0   ? l.udataDirectIndex
+                                : kind == 1 ? l.udataDirectNewindex
+                                            : l.udataDirectNamecall;
+      const uint64_t tmOffset = kind == 0   ? l.udataDirectIndexTm
+                                : kind == 1 ? l.udataDirectNewindexTm
+                                            : l.udataDirectNamecallTm;
+      char* entry = static_cast<char*>(g) + l.globalStateUdataDirect +
+                    static_cast<uint64_t>(tag) * l.udataDirectStride;
+      void* fn = readField<void*>(entry, fnOffset);
+      if (fn) {
+        directKey = static_cast<uint64_t>(tag) * 4 + static_cast<uint64_t>(kind);
+        DirectHookRecord& candidate = g_directHooks[directKey];
+        if (!candidate.originalFn) {
+          candidate.originalFn = fn;
+          void* origClosure = readField<void*>(entry + tmOffset, 0);
+          if (origClosure && readField<uint8_t>(origClosure, l.closureIsC) != 0) {
+            candidate.originalF = readField<void*>(origClosure, l.closureFunction);
+          }
+        }
+        if (candidate.originalF) {
+          direct = entry;
+          record = &candidate;
+        } else {
+          g_directHooks.erase(directKey);
+        }
+      }
+    }
+  }
+  // [obj, name, hook, mt] -> [obj, name, hook, mt, original]
+  g_api->pushlstring(L, name, nameLength);
+  g_api->rawget(L, -2);
+  // mt[name] = hook; instance metatables are readonly, so toggle while writing.
+  const bool readonly =
+      g_api->getreadonly && g_api->setreadonly && g_api->getreadonly(L, 4) != 0;
+  if (readonly) g_api->setreadonly(L, 4, 0);
+  g_api->pushlstring(L, name, nameLength);
+  g_api->pushvalue(L, 3);
+  g_api->rawset(L, 4);
+  if (readonly) g_api->setreadonly(L, 4, 1);
+  if (direct && record) {
+    const uint64_t fnOffset = kind == 0   ? l.udataDirectIndex
+                              : kind == 1 ? l.udataDirectNewindex
+                                          : l.udataDirectNamecall;
+    const uint64_t tmOffset = kind == 0   ? l.udataDirectIndexTm
+                              : kind == 1 ? l.udataDirectNewindexTm
+                                          : l.udataDirectNamecallTm;
+    // old = C closure with upvalue 1 = wrapper around the original implementation.
+    g_api->pushcclosurek(L, reinterpret_cast<LuauVm::CFunc>(record->originalF),
+                         "__unitedone_direct_original", 0, u1ForwardCont);
+    g_api->pushcclosurek(L, u1DirectOld, "__unitedone_direct_old", 1, u1ForwardCont);
+    g_api->replace(L, 5);  // [obj, name, hook, mt, old]
+    // Marker closure (upvalue 1 = hook) becomes the cached metamethod TValue.
+    // Only the namecall handler is yieldable (its VM opcode checks the return
+    // value); __index/__newindex handlers cannot yield, so their marker keeps
+    // a null continuation and a yield attempt raises instead of corrupting
+    // the interpreter state.
+    g_api->pushvalue(L, 3);
+    g_api->pushcclosurek(L, u1DirectMarker, "__unitedone_direct_marker", 1,
+                         kind == 2 ? u1ForwardCont : nullptr);
+    char* top = readField<char*>(L, l.stateTop);
+    record->markerClosure = readField<void*>(top - l.tvalueSize, 0);
+    std::memcpy(direct + tmOffset, top - l.tvalueSize, l.tvalueSize);
+    void* trampoline = kind == 2   ? reinterpret_cast<void*>(u1NamecallTrampoline)
+                       : kind == 1 ? reinterpret_cast<void*>(u1NewindexTrampoline)
+                                   : reinterpret_cast<void*>(u1IndexTrampoline);
+    writeField<void*>(direct, fnOffset, trampoline);
+    g_api->settop(L, 5);  // [obj, name, hook, mt, old]
+  }
+  g_api->remove(L, 4);  // [obj, name, hook, original/old]
+  return 1;
+}
+
+int u1GetNamecallMethod(State* L) {
+  const LuauVm::Layout& l = layout();
+  void* namecall = readField<void*>(L, l.stateNamecall);
+  if (!namecall) {
+    g_api->pushnil(L);
+    return 1;
+  }
+  const char* data = static_cast<const char*>(namecall) + l.tstringData;
+  const uint32_t length = readField<uint32_t>(namecall, l.tstringLength);
+  g_api->pushlstring(L, data, length);
+  return 1;
+}
+
+int u1SetNamecallMethod(State* L) {
+  const LuauVm::Layout& l = layout();
+  const int t = g_api->type(L, 1);
+  if (t == kTypeNil || t == kTypeNone) {
+    writeField<void*>(L, l.stateNamecall, nullptr);
+    return 0;
+  }
+  if (t != kTypeString) return raise(L, "setnamecallmethod: expected a string or nil");
+  size_t length = 0;
+  const char* text = g_api->tostring(L, 1, &length);
+  g_api->pushlstring(L, text ? text : "", length);
+  char* top = readField<char*>(L, l.stateTop);
+  void* tstring = readField<void*>(top - l.tvalueSize, 0);
+  g_api->settop(L, g_api->gettop(L) - 1);
+  writeField<void*>(L, l.stateNamecall, tstring);
+  return 0;
+}
+
+// -------------------------------------------------------- cache / clones --
+
+int u1CacheIsCached(State* L) {
+  const LuauVm::Layout& l = layout();
+  bool cached = false;
+  if (g_api->type(L, 1) == kTypeUserdata) {
+    const char* payload = static_cast<const char*>(g_api->touserdata(L, 1));
+    const char* object = payload ? payload - l.gcHeaderSize : nullptr;
+    cached = object && readField<uint8_t>(object, l.gcObjectTag) == l.instanceUserdataTag &&
+             g_uncachedUserdata.count(payload) == 0;
+  }
+  g_api->pushboolean(L, cached ? 1 : 0);
+  return 1;
+}
+
+int u1CacheInvalidate(State* L) {
+  if (g_api->type(L, 1) == kTypeUserdata) {
+    const void* payload = g_api->touserdata(L, 1);
+    if (payload) g_uncachedUserdata.insert(payload);
+  }
+  return 0;
+}
+
+int u1CacheReplace(State* L) {
+  const LuauVm::Layout& l = layout();
+  if (g_api->type(L, 1) != kTypeUserdata || g_api->type(L, 2) != kTypeUserdata) {
+    return raise(L, "cache.replace: expected two instances");
+  }
+  char* target = static_cast<char*>(g_api->touserdata(L, 1));
+  const char* source = static_cast<const char*>(g_api->touserdata(L, 2));
+  if (!target || !source) return raise(L, "cache.replace: invalid instance");
+  std::memcpy(target, source, l.gcHeaderSize);
+  g_uncachedUserdata.erase(target);
+  return 0;
+}
+
+int u1CloneRef(State* L) {
+  const LuauVm::Layout& l = layout();
+  if (g_api->type(L, 1) != kTypeUserdata || !g_api->newuserdatatagged) {
+    return raise(L, "cloneref: expected an instance");
+  }
+  char* payload = static_cast<char*>(g_api->touserdata(L, 1));
+  if (!payload) return raise(L, "cloneref: expected an instance");
+  char* object = payload - l.gcHeaderSize;
+  if (readField<uint8_t>(object, l.gcObjectTag) != l.instanceUserdataTag) {
+    return raise(L, "cloneref: expected an instance");
+  }
+  char* newPayload = static_cast<char*>(
+      g_api->newuserdatatagged(L, l.gcHeaderSize, static_cast<int>(l.instanceUserdataTag)));
+  if (!newPayload) return raise(L, "cloneref: could not allocate userdata");
+  char* newObject = newPayload - l.gcHeaderSize;
+  std::memcpy(newPayload, payload, l.gcHeaderSize);
+  writeField<void*>(newObject, l.gcUserdataMetatable,
+                    readField<void*>(object, l.gcUserdataMetatable));
+  return 1;
+}
+
+int u1CompareInstances(State* L) {
+  bool equal = false;
+  if (g_api->type(L, 1) == kTypeUserdata && g_api->type(L, 2) == kTypeUserdata) {
+    const char* first = static_cast<const char*>(g_api->touserdata(L, 1));
+    const char* second = static_cast<const char*>(g_api->touserdata(L, 2));
+    equal = first && second && readField<void*>(first, 0) == readField<void*>(second, 0);
+  }
+  g_api->pushboolean(L, equal ? 1 : 0);
+  return 1;
+}
+
+// ------------------------------------------------------ platform tables ---
+
+int u1GetHui(State* L) {
+  const int base = g_api->gettop(L);
+  g_api->checkstack(L, 8);
+  g_api->getfield(L, kGlobalsIndex, "game");
+  if (g_api->type(L, -1) != kTypeTable && g_api->type(L, -1) != kTypeUserdata) {
+    g_api->settop(L, base);
+    return raise(L, "gethui: game is not available");
+  }
+  g_api->getfield(L, -1, "GetService");
+  if (g_api->type(L, -1) != kTypeFunction) {
+    g_api->settop(L, base);
+    return raise(L, "gethui: GetService is not available");
+  }
+  g_api->pushvalue(L, -2);  // game
+  g_api->pushstring(L, "CoreGui");
+  g_api->call(L, 2, 1);
+  g_api->remove(L, -2);  // drop game
+  return 1;
+}
+
+int u1ProtectGui(State* L) {
+  g_api->checkany(L, 1);
+  g_api->pushvalue(L, 1);
+  return 1;
+}
+
+void pushHttpResponse(State* L, const HttpResponse& response) {
+  g_api->createtable(L, 0, 4);
+  g_api->pushboolean(L, response.status >= 200 && response.status < 300 ? 1 : 0);
+  g_api->setfield(L, -2, "Success");
+  g_api->pushinteger(L, response.status);
+  g_api->setfield(L, -2, "StatusCode");
+  g_api->pushlstring(L, response.body.data(), response.body.size());
+  g_api->setfield(L, -2, "Body");
+  g_api->createtable(L, 0, 0);
+  for (const auto& header : response.headers) {
+    g_api->pushlstring(L, header.second.data(), header.second.size());
+    g_api->setfield(L, -2, header.first.c_str());
+  }
+  g_api->setfield(L, -2, "Headers");
+}
+
+bool readHeaderTable(State* L, int index, HttpRequest& request) {
+  if (g_api->type(L, index) != kTypeTable) return true;
+  g_api->pushnil(L);
+  while (g_api->next(L, index < 0 ? index - 1 : index)) {
+    if (g_api->type(L, -2) == kTypeString && g_api->type(L, -1) == kTypeString) {
+      size_t keyLength = 0;
+      size_t valueLength = 0;
+      const char* key = g_api->tostring(L, -2, &keyLength);
+      const char* value = g_api->tostring(L, -1, &valueLength);
+      request.headers.emplace_back(std::string(key ? key : "", keyLength),
+                                   std::string(value ? value : "", valueLength));
+    }
+    g_api->settop(L, -2);
+  }
+  return true;
+}
+
+int httpCall(State* L, const char* method) {
+  if (!g_env || !g_env->platform().httpRequest) {
+    return raise(L, "http: HTTP is not available on this platform");
+  }
+  HttpRequest request;
+  request.method = method;
+  size_t urlLength = 0;
+  const char* url = g_api->checklstring(L, 1, &urlLength);
+  request.url.assign(url ? url : "", urlLength);
+  if (std::strcmp(method, "POST") == 0) {
+    if (g_api->type(L, 2) == kTypeString) {
+      size_t bodyLength = 0;
+      const char* body = g_api->tostring(L, 2, &bodyLength);
+      request.body.assign(body ? body : "", bodyLength);
+    }
+    if (g_api->type(L, 3) == kTypeTable) readHeaderTable(L, 3, request);
+  } else {
+    if (g_api->type(L, 2) == kTypeTable) readHeaderTable(L, 2, request);
+  }
+  HttpResponse response;
+  std::string error;
+  if (!g_env->platform().httpRequest(request, response, error)) {
+    return raise(L, "http: " + (error.empty() ? std::string("request failed") : error));
+  }
+  g_api->checkstack(L, 8);
+  pushHttpResponse(L, response);
+  return 1;
+}
+
+int u1HttpGet(State* L) { return httpCall(L, "GET"); }
+int u1HttpPost(State* L) { return httpCall(L, "POST"); }
+
+// ---------------------------------------------------------- crypto / lz4 --
+
+std::optional<std::string> decodeMaybeBase64(std::string_view text) {
+  if (auto decoded = crypto::base64Decode(text)) return decoded;
+  return std::string(text);
+}
+
+int u1CryptBase64Encode(State* L) {
+  size_t length = 0;
+  const char* data = g_api->checklstring(L, 1, &length);
+  const std::string encoded = crypto::base64Encode(std::string_view(data ? data : "", length));
+  g_api->pushlstring(L, encoded.data(), encoded.size());
+  return 1;
+}
+
+int u1CryptBase64Decode(State* L) {
+  size_t length = 0;
+  const char* data = g_api->checklstring(L, 1, &length);
+  auto decoded = crypto::base64Decode(std::string_view(data ? data : "", length));
+  if (!decoded) return raise(L, "crypt.base64decode: invalid base64 input");
+  g_api->pushlstring(L, decoded->data(), decoded->size());
+  return 1;
+}
+
+int u1CryptHash(State* L) {
+  size_t dataLength = 0;
+  const char* data = g_api->checklstring(L, 1, &dataLength);
+  size_t algorithmLength = 0;
+  const char* algorithm = g_api->optlstring(L, 2, "sha256", &algorithmLength);
+  auto digest = crypto::hash(std::string_view(algorithm ? algorithm : "sha256", algorithmLength),
+                             std::string_view(data ? data : "", dataLength));
+  if (!digest) return raise(L, "crypt.hash: unsupported algorithm");
+  g_api->pushlstring(L, digest->data(), digest->size());
+  return 1;
+}
+
+int u1CryptGenerateKey(State* L) {
+  const std::string key = crypto::base64Encode(crypto::randomBytes(32));
+  g_api->pushlstring(L, key.data(), key.size());
+  return 1;
+}
+
+int u1CryptGenerateBytes(State* L) {
+  const int count = g_api->checkinteger(L, 1);
+  if (count <= 0 || count > 1024 * 1024) {
+    return raise(L, "crypt.generatebytes: size must be between 1 and 1048576");
+  }
+  const std::string bytes = crypto::base64Encode(crypto::randomBytes(static_cast<size_t>(count)));
+  g_api->pushlstring(L, bytes.data(), bytes.size());
+  return 1;
+}
+
+int u1CryptEncrypt(State* L) {
+  size_t dataLength = 0, keyLength = 0, ivLength = 0, modeLength = 0;
+  const char* data = g_api->checklstring(L, 1, &dataLength);
+  const char* keyText = g_api->checklstring(L, 2, &keyLength);
+  const char* ivText = g_api->optlstring(L, 3, "", &ivLength);
+  const char* modeText = g_api->optlstring(L, 4, "CBC", &modeLength);
+  const std::string key = *decodeMaybeBase64(std::string_view(keyText ? keyText : "", keyLength));
+  std::string iv;
+  if (ivLength > 0) iv = *decodeMaybeBase64(std::string_view(ivText, ivLength));
+  std::string usedIv;
+  auto encrypted = crypto::encrypt(std::string_view(data ? data : "", dataLength), key, iv,
+                                   std::string_view(modeText ? modeText : "CBC", modeLength),
+                                   &usedIv);
+  if (!encrypted) return raise(L, "crypt.encrypt: encryption failed");
+  g_api->pushlstring(L, encrypted->data(), encrypted->size());
+  if (!usedIv.empty()) {
+    const std::string encodedIv = crypto::base64Encode(usedIv);
+    g_api->pushlstring(L, encodedIv.data(), encodedIv.size());
+    return 2;
+  }
+  return 1;
+}
+
+int u1CryptDecrypt(State* L) {
+  size_t dataLength = 0, keyLength = 0, ivLength = 0, modeLength = 0;
+  const char* data = g_api->checklstring(L, 1, &dataLength);
+  const char* keyText = g_api->checklstring(L, 2, &keyLength);
+  const char* ivText = g_api->optlstring(L, 3, "", &ivLength);
+  const char* modeText = g_api->optlstring(L, 4, "CBC", &modeLength);
+  const std::string key = *decodeMaybeBase64(std::string_view(keyText ? keyText : "", keyLength));
+  std::string iv;
+  if (ivLength > 0) iv = *decodeMaybeBase64(std::string_view(ivText, ivLength));
+  auto decrypted = crypto::decrypt(std::string_view(data ? data : "", dataLength), key, iv,
+                                   std::string_view(modeText ? modeText : "CBC", modeLength));
+  if (!decrypted) return raise(L, "crypt.decrypt: decryption failed");
+  g_api->pushlstring(L, decrypted->data(), decrypted->size());
+  return 1;
+}
+
+int u1Lz4Compress(State* L) {
+  size_t length = 0;
+  const char* data = g_api->checklstring(L, 1, &length);
+  const std::string compressed = crypto::lz4Compress(std::string_view(data ? data : "", length));
+  g_api->pushlstring(L, compressed.data(), compressed.size());
+  return 1;
+}
+
+int u1Lz4Decompress(State* L) {
+  size_t length = 0;
+  const char* data = g_api->checklstring(L, 1, &length);
+  const int size = g_api->checkinteger(L, 2);
+  if (size < 0) return raise(L, "lz4decompress: size must not be negative");
+  auto decompressed =
+      crypto::lz4Decompress(std::string_view(data ? data : "", length), static_cast<size_t>(size));
+  if (!decompressed) return raise(L, "lz4decompress: invalid LZ4 block");
+  g_api->pushlstring(L, decompressed->data(), decompressed->size());
+  return 1;
+}
+
+void registerFunctionTable(State* L, const char* tableName,
+                           const std::vector<std::pair<const char*, LuauVm::CFunc>>& entries) {
+  g_api->createtable(L, 0, static_cast<int>(entries.size()));
+  for (const auto& entry : entries) {
+    g_api->pushcclosurek(L, entry.second, entry.first, 0, nullptr);
+    if (g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
+    g_api->setfield(L, -2, entry.first);
+  }
+  g_api->setfield(L, kGlobalsIndex, tableName);
+}
+
+// Registers a nested function table inside the table currently at the top of
+// the stack, leaving the parent table in place.
+void registerSubTable(State* L, const char* tableName,
+                      const std::vector<std::pair<const char*, LuauVm::CFunc>>& entries) {
+  g_api->createtable(L, 0, static_cast<int>(entries.size()));
+  for (const auto& entry : entries) {
+    g_api->pushcclosurek(L, entry.second, entry.first, 0, nullptr);
+    if (g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
+    g_api->setfield(L, -2, entry.first);
+  }
+  g_api->setfield(L, -2, tableName);
+}
+
 struct GlobalBinding {
   const char* name;
   LuauVm::CFunc function;
@@ -1149,6 +2081,16 @@ bool hasStackApi(const LuauVm::Api& api) {
   return api.type && api.checkinteger && api.checkany && api.createtable && api.rawseti &&
          api.pushnil && api.pushboolean && api.pushnumber && api.pushlstring && api.checkstack &&
          api.error;
+}
+
+bool hasGcApi(const LuauVm::Api& api) {
+  return api.type && api.checktype && api.checkany && api.checkinteger && api.pushinteger &&
+         api.pushboolean && api.pushnil && api.pushlstring && api.pushstring && api.pushvalue &&
+         api.tostring && api.touserdata && api.topointer && api.createtable && api.rawget &&
+         api.rawset && api.rawgeti && api.rawseti && api.getfield && api.setfield &&
+         api.getmetatable && api.clonefunction && api.newuserdatatagged && api.call && api.insert &&
+         api.remove && api.settop && api.gettop && api.checkstack && api.error && api.callyieldable &&
+         api.tothread && api.pushcclosurek && api.optlstring && api.rawseti;
 }
 
 bool hasRequestApi(const LuauVm::Api& api) {
@@ -1354,7 +2296,15 @@ const char* const* LuauEnvironment::globalNames() {
       "getexecutorname",   "getupvalue",        "setupvalue",      "getupvalues",
       "request",           "http_request",      "getthreadidentity", "getidentity",
       "getthreadcontext",  "get_thread_identity", "setthreadidentity", "setidentity",
-      "setthreadcontext",  "set_thread_identity", nullptr,
+      "setthreadcontext",  "set_thread_identity", "getgc",           "getgco",
+      "getinstances",      "getnilinstances",    "getscripts",      "getloadedmodules",
+      "getrunningscripts", "getsenv",            "getscriptclosure", "getscriptfunction",
+      "getcallingscript",  "getreg",             "hookfunction",    "replaceclosure",
+      "restorefunction",   "hookmetamethod",     "getnamecallmethod", "setnamecallmethod",
+      "cloneref",          "compareinstances",   "cache",           "http",
+      "crypt",             "base64",             "base64_encode",   "base64_decode",
+      "lz4compress",       "lz4decompress",      "gethui",          "protectgui",
+      nullptr,
   };
   return names;
 }
@@ -1441,6 +2391,70 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
   aliasGlobal(L, "setthreadidentity", "setidentity");
   aliasGlobal(L, "setthreadidentity", "setthreadcontext");
   aliasGlobal(L, "setthreadidentity", "set_thread_identity");
+  if (hasGcApi(api_)) {
+    // Hook registry table anchored in the executor environment table.
+    const int base = api_.gettop ? api_.gettop(L) : 0;
+    api_.getfield(L, kGlobalsIndex, kGenvKey);
+    if (api_.type(L, -1) == kTypeTable) {
+      api_.createtable(L, 0, 0);
+      if (api_.topointer) g_hooksTable = const_cast<void*>(api_.topointer(L, -1));
+      api_.setfield(L, -2, kHooksKey);
+    }
+    api_.settop(L, base);
+    registerGlobal(L, u1GetGc, "getgc");
+    registerGlobal(L, u1GetGco, "getgco");
+    registerGlobal(L, u1GetInstances, "getinstances");
+    registerGlobal(L, u1GetNilInstances, "getnilinstances");
+    registerGlobal(L, u1GetScripts, "getscripts");
+    registerGlobal(L, u1GetLoadedModules, "getloadedmodules");
+    registerGlobal(L, u1GetRunningScripts, "getrunningscripts");
+    registerGlobal(L, u1GetSenV, "getsenv");
+    registerGlobal(L, u1GetScriptClosure, "getscriptclosure");
+    aliasGlobal(L, "getscriptclosure", "getscriptfunction");
+    registerGlobal(L, u1GetCallingScript, "getcallingscript");
+    registerGlobal(L, u1GetReg, "getreg");
+    registerGlobal(L, u1HookFunction, "hookfunction");
+    aliasGlobal(L, "hookfunction", "replaceclosure");
+    registerGlobal(L, u1RestoreFunction, "restorefunction");
+    registerGlobal(L, u1HookMetamethod, "hookmetamethod");
+    registerGlobal(L, u1GetNamecallMethod, "getnamecallmethod");
+    registerGlobal(L, u1SetNamecallMethod, "setnamecallmethod");
+    registerGlobal(L, u1CloneRef, "cloneref");
+    registerGlobal(L, u1CompareInstances, "compareinstances");
+    registerFunctionTable(L, "cache",
+                          {{"iscached", u1CacheIsCached},
+                           {"invalidate", u1CacheInvalidate},
+                           {"replace", u1CacheReplace}});
+    registerFunctionTable(L, "http",
+                          {{"get", u1HttpGet}, {"post", u1HttpPost}, {"request", u1Request}});
+    registerFunctionTable(L, "crypt",
+                          {{"base64encode", u1CryptBase64Encode},
+                           {"base64decode", u1CryptBase64Decode},
+                           {"base64_encode", u1CryptBase64Encode},
+                           {"base64_decode", u1CryptBase64Decode},
+                           {"hash", u1CryptHash},
+                           {"generatekey", u1CryptGenerateKey},
+                           {"generatebytes", u1CryptGenerateBytes},
+                           {"encrypt", u1CryptEncrypt},
+                           {"decrypt", u1CryptDecrypt}});
+    {
+      const int top = g_api->gettop(L);
+      g_api->getfield(L, kGlobalsIndex, "crypt");
+      if (g_api->type(L, -1) == kTypeTable) {
+        registerSubTable(L, "base64", {{"encode", u1CryptBase64Encode},
+                                       {"decode", u1CryptBase64Decode}});
+      }
+      g_api->settop(L, top);
+    }
+    registerFunctionTable(L, "base64",
+                          {{"encode", u1CryptBase64Encode}, {"decode", u1CryptBase64Decode}});
+    registerGlobal(L, u1CryptBase64Encode, "base64_encode");
+    registerGlobal(L, u1CryptBase64Decode, "base64_decode");
+    registerGlobal(L, u1Lz4Compress, "lz4compress");
+    registerGlobal(L, u1Lz4Decompress, "lz4decompress");
+    registerGlobal(L, u1GetHui, "gethui");
+    registerGlobal(L, u1ProtectGui, "protectgui");
+  }
   installedState_ = globalState;
   return true;
 }
