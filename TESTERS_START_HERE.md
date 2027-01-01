@@ -20,7 +20,13 @@ UNITEDONE — iPhone install (5 minutes, 1 download)
 5) Open Roblox -> join any game -> tap the round "U1" button. Done.
 
 Free Apple ID: repeat step 3 every 7 days to renew (1 minute).
-No computer? Use ESign or Feather with a certificate: import UnitedOne.ipa -> Sign -> Install -> Trust.
+
+NO COMPUTER? iPhone only, free (SideStore):
+- Safari -> https://sideinstaller.net/install.html
+- Install WireGuard + a-Shell mini (App Store), add Loopback.conf in WireGuard and turn Loopback ON
+- Paste the command from that page into a-Shell mini -> SideStore installs
+- Trust your Apple ID (step 4), then SideStore -> sign in -> My Apps -> + -> UnitedOne.ipa -> install
+- Keep Loopback ON and SideStore renews it every 7 days by itself
 ```
 
 Full guide (same steps, more detail): [`docs/INSTALL_FOR_USERS.md`](docs/INSTALL_FOR_USERS.md)
@@ -47,4 +53,5 @@ The IPA is unsigned on purpose: every user signs it with their own Apple ID
 | "Developer Mode required" | Settings → Privacy & Security → Developer Mode → ON → restart. |
 | Roblox updated from the App Store and UnitedOne is gone | Turn off automatic app updates, or run step 3 again with the same zip. |
 | Stopped opening after a week | Free Apple ID expired: repeat step 3 (takes about a minute). |
-| No computer | ESign or Feather with a certificate: import `UnitedOne.ipa` → Sign → Install → Trust. |
+| No computer | Use the SideStore route (free, iPhone only) — see `docs/INSTALL_FOR_USERS.md` → "No computer?". Needs WireGuard + a-Shell mini + <https://sideinstaller.net/install.html>. |
+| Has a certificate | Feather (free, open source) or another signer: import `.p12` + profile → import `UnitedOne.ipa` → Sign → Install → Trust. |
