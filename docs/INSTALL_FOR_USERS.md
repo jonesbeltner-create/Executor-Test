@@ -18,13 +18,29 @@ Roblox account is not affected — you just log in again).
 
 | Method | Computer? | Apple ID? | How long it lasts |
 |---|---|---|---|
+| **0. Direct link** (in-house certificate) | No | No | until Apple blocks the certificate (valid to 1 March 2027) |
 | **1. GBox** (shared certificate) | No | No | until Apple blocks the shared certificate |
 | **2. AppleJr E-Sign** (your own Apple ID) | No | Yes | 7 days, refresh on the phone in seconds |
 | **3. SideInstaller** (your own Apple ID) | No | Yes | 7 days, refresh on the phone in seconds |
 | **4. Sideloadly** (your own Apple ID) | Yes | Yes | 7 days, re-sign on the computer |
 
-Start with **GBox** — it's the shortest. If it fails with *"integrity could not be verified"*, see
-the fix under GBox; if it still fails, use **E-Sign** (free, no computer, your own Apple ID).
+Start with the **direct link** — it's one tap. If it fails, use **GBox** (same certificate, done on the
+phone); if that fails with *"integrity could not be verified"*, see the fix under GBox; if it still
+fails, use **E-Sign** (free, no computer, your own Apple ID).
+
+---
+
+## 0. Direct install — one link, about 1 minute
+
+1. **On the iPhone in Safari** open: <https://jonesbeltner-create.github.io/Executor-Test/>
+2. Tap **Install UnitedOne** → **Install** (iOS asks *"Would you like to install Roblox?"* → **Install**).
+3. When it finishes: Settings → General → **VPN & Device Management** → tap **The Saudi British
+   Bank** → **Trust** → **Allow & Restart** (iOS 18 and newer).
+4. Open **Roblox** → join any game → tap the round **U1** button.
+
+No Apple ID, no computer, nothing to refresh every 7 days. If the install fails with *"integrity
+could not be verified"*, or Roblox stops opening later, the shared certificate was blocked — use
+**GBox** below (it uses the same certificate) or **E-Sign** (your own Apple ID).
 
 ---
 
@@ -162,6 +178,10 @@ UNITEDONE — iPhone install (FREE, no PC)
 
 1) Download on the iPhone: https://github.com/jonesbeltner-create/Executor-Test/releases/download/ios-v1.0/UnitedOne.ipa
 2) Delete the normal Roblox app.
+
+METHOD A0 — direct link (1 minute, no Apple ID):
+  Safari on the iPhone -> https://jonesbeltner-create.github.io/Executor-Test/ -> Install UnitedOne -> Install
+  Settings -> General -> VPN & Device Management -> "The Saudi British Bank" -> Trust
 
 METHOD A — GBox (3 minutes, no Apple ID):
   Safari -> https://gbox.run -> "Enterprise (Free)" -> Install

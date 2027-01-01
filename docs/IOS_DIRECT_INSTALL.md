@@ -75,9 +75,41 @@ GBox itself ships `com.nes.gbox` signed with the profile for
 `tools/ota/verify_ipa.py` therefore only notes the difference for
 `ProvisionsAllDevices` profiles and keeps it an error for device-bound ones.
 
-## Certificate check (1 January 2027)
+## Live build (1 January 2027)
 
-The certificate downloaded from `NexSideloading/certificates`
+Published with the **The Saudi British Bank** in-house certificate (team
+`278ZVZASU9`, profile `SAB sendagiftwidget In House`, app id
+`278ZVZASU9.com.sabb.enterprise.mobilebanking.sendagiftwidget`,
+`ProvisionsAllDevices`, profile + certificate valid until 2027-03-01, p12
+matches the profile, OCSP: `Cert Status: good`) — the same certificate GBox
+ships with.
+
+```bash
+python tools/ios_sign/sign_ipa.py \
+  --p12 C:/Users/rayan/.capy/work/ios_sign/sabb.p12 \
+  --profile C:/Users/rayan/.capy/work/ios_sign/sabb.mobileprovision \
+  --password <pass> --out dist/UnitedOne-signed.ipa
+# -> OCSP: certificate is good (not revoked) ... SIGNATURE OK
+#    dist/UnitedOne-signed.ipa 101,910,270 bytes
+#    sha256 0988b3c31af41edb3c680b5b0c47c98b06a39e53a2e4feaa8534e8a8ddfb39f6
+
+python tools/ios_sign/publish_ota.py --ipa dist/UnitedOne-signed.ipa --pages-dir .scratch/ghpages
+# -> gh-pages commit 27ea54e, Pages built, served copy sha256 identical
+```
+
+Install page: <https://jonesbeltner-create.github.io/Executor-Test/> (Safari on
+the iPhone → Install → trust *The Saudi British Bank* in Settings → General →
+VPN & Device Management). Certificate files stay in
+`C:\Users\rayan\.capy\work\ios_sign\` (`sabb.p12`, `sabb.mobileprovision`).
+
+The certificate expires (and shared certificates get revoked without warning),
+so when installs start failing re-check OCSP, and if it is revoked the direct
+link goes away until another identity is available — GBox
+(`docs/INSTALL_FOR_USERS.md`, method 1) is the fallback.
+
+## Revoked certificate check (HANSSEM, 1 January 2027)
+
+The certificate downloaded earlier from `NexSideloading/certificates`
 (`HANSSEM (Hanssem Haru)`, team `J5K8N2ZRDL`, app id
 `J5K8N2ZRDL.com.hanssem.iHaru`, all-devices, profile valid until 2027-06-26,
 certificate until 2027-06-19, p12 matches the profile) is **revoked**:
@@ -90,19 +122,12 @@ Revocation Time: Dec 15 08:53:00 2026 GMT
 Revocation Reason: certificateHold (0x6)
 ```
 
-`sign_ipa.py` refuses to sign with it (`refusing to sign: Apple revoked this
-certificate, iOS will reject the app`). The repo's own
+`sign_ipa.py` refused to sign with it (`refusing to sign: Apple revoked this
+certificate, iOS will reject the app`), and the repo's own
 `certificates_state.json` marks all 24 p12 certificates as revoked except
-"The Saudi British Bank" — the shared certificate GBox uses, whose p12 is not
-public. So the direct-install page was rolled back to point at the install
-guide; the working no-computer route stays **GBox** (`docs/INSTALL_FOR_USERS.md`,
-method 1).
+"The Saudi British Bank".
 
-To use this pipeline you need a certificate that is not revoked and is either
-in-house (all devices) or ad-hoc (your phones' UDIDs registered): a paid Apple
-Developer Program membership can issue ad-hoc profiles (register each device's
-UDID, rebuild the profile, re-sign, republish), and an Enterprise account can
-issue an all-devices profile. Check any candidate first:
+Check any candidate before signing:
 
 ```bash
 openssl pkcs12 -in cert.p12 -nokeys -clcerts -passin pass:<pass> -legacy \
