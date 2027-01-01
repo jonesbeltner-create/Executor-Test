@@ -124,7 +124,35 @@ attached and executed against the live game:
   20/20 previous suites + 30/30 stress requests in 1.11 s, no new crash
   reports.
 
-Latest build (2026-12-31, dylib rebuilt with the GC walk, hook layer,
+Latest build (2027-01-01, dylib rebuilt with `getfflag`/`setfflag`/`setfpscap`
+and the `isexecutorclosure` identity check): the iOS offset set carries 163
+entries (`FFlags.Normalize` 0x2cc961c, `FFlags.Lookup` 0x2cc9e54,
+`FFlags.SetOverride` 0x2cc9db4, `FFlags.GetFFlag` 0x2db5988, `FFlags.Registry`
+0x68c7318, `TaskScheduler.SetFrameDelay` 0x2c6c6c0,
+`TaskScheduler.GetFrameDelay` 0x2c6c7bc, `TaskScheduler.GetTargetFps` 0x2c6c5d0
+and the `TaskScheduler.FrameDelay`/`FrameDelayOverride`/`FrameDelaySaved`
+offsets 0xb8/0xc0/0xc8). `LuauEnvironment` installs 83 globals: the new
+`getfflag(name)` reads the engine FFlag registry (booleans for
+`"true"`/`"false"`, numbers for numeric values, strings otherwise, nil for
+unknown flags; bare or `DFInt`/`DFFlag`/`FFlag`-prefixed names),
+`setfflag(name, value)` writes through the engine override setter (bool/int
+flags update the static storage the engine reads — e.g.
+`TaskSchedulerTargetFps` at 0x6609b90 — string flags assign the value object's
+string; unknown flags return false without creating entries), and
+`setfpscap(n)` writes the TaskScheduler frame delay (`1/n` seconds, `0` for
+uncapped). `isexecutorclosure` now stores each executor closure's identity
+(proto for Lua closures, C function pointer for C closures) and re-reads it on
+check, fixing a rare false positive when a freed executor closure address was
+reused. Verified live in-game (place `123974602339071`): 14/14 v8 checks
+(`getfflag` → 0 / 4000 / false / nil, `setfflag` → static slot 75 / 90 / 0
+read back from memory, bool flag round-trip, unknown flag, invalid value
+raises, `setfpscap(30/120/0/60)` → 0.0333333 / 0.0083333 / 0.0 / 0.0166667 in
+`TaskScheduler+0xb8`, negative fps raises) + 25/25 + 35/35 (four runs in a
+row) + 15/15 + 8/8 + 20/20 + 19/19 + 36/36 previous suites + 30/30 stress
+requests in 1.20 s (39.9 ms/req); no new crash reports. (The first join after
+install hit Roblox HTTP 529; tapping Play again from the game page joined.)
+
+Previous build (2026-12-31, dylib rebuilt with the GC walk, hook layer,
 crypto/LZ4 and direct userdata access hooks): the iOS offset set carries 152
 entries (`Luau.StateNamecall` = 0x68, the `global_State.udatadirect` table at
 +0x930 stride 0x48 and the GC page layout). `LuauEnvironment` installs 80

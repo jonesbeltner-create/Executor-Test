@@ -2054,7 +2054,7 @@ void testLuauEnvironment() {
   const char* const* names = executor::LuauEnvironment::globalNames();
   size_t nameCount = 0;
   while (names[nameCount]) ++nameCount;
-  CHECK_EQ(nameCount, size_t(80));
+  CHECK_EQ(nameCount, size_t(83));
   CHECK_EQ(g_fakeLuau.globals.size(), nameCount);
   for (size_t i = 0; i < g_fakeLuau.globals.size() && i < nameCount; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
@@ -2651,6 +2651,113 @@ void testLuauEnvironment() {
   CHECK_EQ(fn("isgameactive")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.booleans.back(), 0);
   env.setPlatform(executor::LuauEnvironment::Platform{});
+
+  // getfflag / setfflag / setfpscap through injected game hooks.
+  {
+    std::optional<std::string> flagValue;
+    std::string setFlagName;
+    std::string setFlagValue;
+    bool setFlagResult = true;
+    double frameDelay = -1.0;
+    bool setDelayResult = true;
+    executor::LuauEnvironment::GameHooks hooks;
+    hooks.getFFlag = [&](std::string_view name) -> std::optional<std::string> {
+      if (name != "TaskSchedulerTargetFps" && name != "DFIntTaskSchedulerTargetFps") {
+        return std::nullopt;
+      }
+      return flagValue;
+    };
+    hooks.setFFlag = [&](std::string_view name, std::string_view value) {
+      setFlagName.assign(name);
+      setFlagValue.assign(value);
+      return setFlagResult;
+    };
+    hooks.setFrameDelay = [&](double seconds) {
+      frameDelay = seconds;
+      return setDelayResult;
+    };
+    env.setGameHooks(hooks);
+
+    g_fakeLuau.argStrings = {"TaskSchedulerTargetFps"};
+    flagValue = std::string("true");
+    g_fakeLuau.booleans.clear();
+    CHECK_EQ(fn("getfflag")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+    flagValue = std::string("false");
+    CHECK_EQ(fn("getfflag")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+    flagValue = std::string("240");
+    g_fakeLuau.numbers.clear();
+    CHECK_EQ(fn("getfflag")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.numbers.back(), 240.0);
+    flagValue = std::string("hello");
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(fn("getfflag")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.strings.back(), std::string("hello"));
+    flagValue = std::nullopt;
+    g_fakeLuau.pushNilCount = 0;
+    CHECK_EQ(fn("getfflag")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.pushNilCount, 1);
+    g_fakeLuau.argStrings = {"DFIntTaskSchedulerTargetFps"};
+    flagValue = std::string("true");
+    CHECK_EQ(fn("getfflag")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+
+    // setfflag: boolean, number and string values are forwarded as strings.
+    g_fakeLuau.argStrings = {"DFIntTaskSchedulerTargetFps", ""};
+    g_fakeLuau.argTypes = {5, 1};
+    g_fakeLuau.argBooleans = {0, 1};
+    g_fakeLuau.booleans.clear();
+    CHECK_EQ(fn("setfflag")(&fakeState), 1);
+    CHECK_EQ(setFlagName, std::string("DFIntTaskSchedulerTargetFps"));
+    CHECK_EQ(setFlagValue, std::string("true"));
+    CHECK_EQ(g_fakeLuau.booleans.back(), 1);
+    g_fakeLuau.argTypes = {5, 3};
+    g_fakeLuau.checkInts[1] = 120;
+    CHECK_EQ(fn("setfflag")(&fakeState), 1);
+    CHECK_EQ(setFlagValue, std::string("120"));
+    setFlagResult = false;
+    g_fakeLuau.booleans.clear();
+    CHECK_EQ(fn("setfflag")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+    setFlagResult = true;
+    g_fakeLuau.argTypes = {5, 0};
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(fn("setfflag")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+
+    // setfpscap: fps 60 -> 1/60 s, 0 -> 0 (uncapped), invalid fps raises.
+    g_fakeLuau.argTypes.clear();
+    g_fakeLuau.checkInts[0] = 60;
+    CHECK_EQ(fn("setfpscap")(&fakeState), 0);
+    CHECK(frameDelay > 0.01666 && frameDelay < 0.01667);
+    g_fakeLuau.checkInts[0] = 0;
+    CHECK_EQ(fn("setfpscap")(&fakeState), 0);
+    CHECK_EQ(frameDelay, 0.0);
+    setDelayResult = false;
+    g_fakeLuau.checkInts[0] = 120;
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(fn("setfpscap")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    setDelayResult = true;
+    g_fakeLuau.checkInts[0] = -1;
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(fn("setfpscap")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    env.setGameHooks(executor::LuauEnvironment::GameHooks{});
+    g_fakeLuau.checkInts[0] = 60;
+    g_fakeLuau.pushNilCount = 0;
+    CHECK_EQ(fn("getfflag")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.pushNilCount, 1);
+    g_fakeLuau.argTypes = {5, 1};
+    g_fakeLuau.argBooleans = {0, 1};
+    g_fakeLuau.booleans.clear();
+    CHECK_EQ(fn("setfflag")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.booleans.back(), 0);
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(fn("setfpscap")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+  }
 
   // identifyexecutor / getexecutorname.
   g_fakeLuau.strings.clear();

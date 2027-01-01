@@ -35,6 +35,12 @@ class TaskScheduler {
   std::optional<double> frameDelay() const;
   // In-process only: writes the TargetFps float (setfpscap foundation).
   bool setTargetFps(float fps);
+  // Frame delay in seconds (the TaskScheduler field the engine paces frames
+  // with; 1/60 at the default 60 FPS). The getter/setter call the engine
+  // helpers when the offset set provides them and otherwise read/write the
+  // active delay slot directly.
+  std::optional<double> frameDelaySeconds() const;
+  bool setFrameDelaySeconds(double seconds) const;
 
  private:
   const Game* game_ = nullptr;

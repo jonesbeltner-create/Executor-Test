@@ -577,6 +577,50 @@
     "Luau.luaS_newudata": {
       "kind": "rva",
       "value": 34466924
+    },
+    "FFlags.GetFFlag": {
+      "kind": "rva",
+      "value": 47929736
+    },
+    "FFlags.Normalize": {
+      "kind": "rva",
+      "value": 46962204
+    },
+    "FFlags.Lookup": {
+      "kind": "rva",
+      "value": 46964308
+    },
+    "FFlags.SetOverride": {
+      "kind": "rva",
+      "value": 46964148
+    },
+    "FFlags.Registry": {
+      "kind": "rva",
+      "value": 109867800
+    },
+    "TaskScheduler.SetFrameDelay": {
+      "kind": "rva",
+      "value": 46581440
+    },
+    "TaskScheduler.GetFrameDelay": {
+      "kind": "rva",
+      "value": 46581692
+    },
+    "TaskScheduler.GetTargetFps": {
+      "kind": "rva",
+      "value": 46581200
+    },
+    "TaskScheduler.FrameDelay": {
+      "kind": "offset",
+      "value": 184
+    },
+    "TaskScheduler.FrameDelayOverride": {
+      "kind": "offset",
+      "value": 192
+    },
+    "TaskScheduler.FrameDelaySaved": {
+      "kind": "offset",
+      "value": 200
     }
   }
 }

@@ -750,3 +750,89 @@ over USB, in a live experience (place `132335197074703`):
   0.95 s, 60k-allocation GC stress with hooks installed, yield inside a
   `__namecall` hook, `/memory/read` bad addresses still 422, no new crash
   reports. Host suite 1506 checks, 0 failures.
+
+### FFlag registry and TaskScheduler frame delay — 2.751.1608 (verified live 2027-01-01)
+
+- **FFlag registry**: `[0x68c7318]` (`FFlags.Registry`, RVA 0x68c7318) points
+  to the live registry object. Layout: `+0x00` bucket array, `+0x08` bucket
+  count (62129 live), `+0x10` node list head, `+0x18` entry count (36975 live),
+  `+0x20` float max load factor, `+0x28` mutex, `+0x140` a second map
+  (669 entries) used for legacy-name canonicalization. Node layout (0x40
+  bytes): `+0x00` next, `+0x08` hash, `+0x10` libc++ `std::string` key,
+  `+0x28` pointer to the flag's value object. Value object header: `+0x00`
+  vtable, `+0x10` type (`1` = string, `2` = bool/int), `+0x20` value pointer
+  (bool byte or int slot in static data, e.g. FVariable storage) or inline
+  `std::string` for string flags, `+0x18`/`+0x28` flags. Virtual interface:
+  `+0x10` type, `+0x18` value pointer, `+0x20` int storage pointer (int class),
+  `+0x28` `setFromString(const std::string*, int expectedType, std::string*
+  error)` (expectedType `0x7f` accepts any), `+0x60` isSet, `+0x68` format to
+  string. Three classes seen: bool (`vt` RVA 0x63f86f8, reads a byte at
+  `[obj+0x20]`, formats `"true"`/`"false"`), int (`vt` RVA 0x63f8ac8, reads an
+  int32 at `[obj+0x20]`, formats decimal), string (`vt` RVA 0x63f8fc8, embedded
+  `std::string` at `+0x20`). The registry contains bare flag names
+  (`TaskSchedulerTargetFps`, `TaskSchedulerBackgroundCycleRateMs`,
+  `DebugDisplayFPS`, plus a few literal `FFlag*`/`DFFlag*`/`FString*` names);
+  executors accept the Roblox type prefixes (`DFFlag`, `FFlag`, `DFInt`,
+  `FInt`, `DFString`, `FString`, ...) and strip them when the bare name is the
+  registered one.
+- **FFlag entry points** (libc++ `std::string` ABI): `FFlags.Normalize` RVA
+  0x2cc961c `std::string(const std::string*)` (legacy-name canonicalization
+  through the map at registry+0x140); `FFlags.Lookup` RVA 0x2cc9e54
+  `bool(const std::string*, std::string* out, int includeUnset)` (locks the
+  registry mutex, resolves the node, checks the value object; third arg 1
+  skips the FFlag-only type filter so every type reads); `FFlags.SetOverride`
+  RVA 0x2cc9db4 `bool(const std::string*, const std::string* value, int type,
+  uintptr_t filter, uintptr_t apply)` (locks, looks up the node — or inserts
+  one — and calls the value object's `setFromString` with type `0x7f`; for
+  bool/int flags it writes the static storage the engine reads directly, for
+  string flags it assigns the embedded string); `FFlags.GetFFlag` RVA
+  0x2db5988 `bool(const std::string*)` (Lua `GetFFlag`: normalize, lookup with
+  includeUnset=0, compare the string with `"true"`); `FFlags.GetFVariable` RVA
+  0x2db5b50 (Lua `GetFVariable`, returns the string value). Lua registration
+  block 0x9fd628–0x9fd8ec registers `GetFFlag`, `GetFVariable`, `GetFFlags`,
+  `GetFFlagOverrides`, `SetFFlagOverrides` and `applyFlagsDangerous`.
+- **FVariable static storage**: table at RVA 0x6609b08 with 0x18-byte entries
+  `{uint64 value; const char* name; uint64 len}` (value first — the name
+  pointer is at entry+0x08). `TaskSchedulerTargetFps` = 0 at RVA 0x6609b90,
+  `TaskSchedulerBackgroundCycleRateMs` = 4000 at 0x6609b78,
+  `TaskSchedulerPlatformDefaultFps` = 0 at 0x6609ba8,
+  `TaskSchedulerAsyncTasksMinimumThreadCount` = 3 at 0x6609b60,
+  `TaskSchedulerBlockingShutdownTimeoutInMs` = 1000 at 0x6609b48,
+  `TaskSchedulerBlockingShutdownInClients` = 0 at 0x6609b30,
+  `TaskSchedulerAutoThreadLimit` = 8 at 0x6609b00,
+  `TaskSchedulerThreadMin` = 0 at 0x6609b18. The FFlag value objects for these
+  flags point at the same slots, so `setfflag("TaskSchedulerTargetFps", n)`
+  changes what `TaskScheduler::getTargetFps` reads. `0x2c6c5d0` returns the
+  target FPS (default 60, max 240): it reads byte `PlatformDefaultFps` and int
+  `TargetFps`, and falls back to `[ts+0x114]` when `PlatformDefaultFps` is set
+  and `TargetFps == 0`.
+- **TaskScheduler frame delay**: `ts + 0xb8` is the active frame delay in
+  **seconds** (1/60 = 0.016666… live), `+0xc0` an override byte and `+0xc8`
+  the saved delay when the override is active. `TaskScheduler.SetFrameDelay`
+  RVA 0x2c6c6c0 `void(double seconds)` takes the mutex at `ts+0x98`, writes
+  `+0xb8` (or `+0xc8` when `+0xc0 != 0`) — the setter behind the engine's
+  `setTargetFps` path (`0x2b998f4` converts ms × 0.001 and calls it);
+  `TaskScheduler.GetFrameDelay` RVA 0x2c6c7bc `double()` returns the active
+  delay (same `+0xc0` selection). `setfpscap(n)` calls the setter with
+  `1/n` seconds and `0.0` for `n == 0` (uncapped). The `+0xc0` override toggle
+  `0x2c6c9f0(bool, double)` clamps the delay to at least
+  `BackgroundCycleRateMs / 1000` (4 s) and is used by the AppBridge emergency
+  stop policy, not by FPS caps.
+
+- Re-verified after adding `getfflag` / `setfflag` / `setfpscap` and the
+  closure-identity hardening for `isexecutorclosure` (rebuilt dylib, installed
+  through the pipeline; pid 1290, base `0x10c808000`): `/load-offsets` 163
+  entries, `/attach` ok (place `123974602339071`), `/opcodes/load` ok. 14/14
+  v8 checks (`getfflag` reads `TaskSchedulerTargetFps` = 0,
+  `TaskSchedulerBackgroundCycleRateMs` = 4000, `DebugDisplayFPS` = false, bare
+  and `DFInt`-prefixed names; `setfflag` writes the static FVariable slot
+  0x6609b90 (75 / 90 / 0 read back from memory), bool flag round-trip, unknown
+  flag returns false without creating an entry, invalid value raises;
+  `setfpscap(30/120/0/60)` writes 0.0333333 / 0.0083333 / 0.0 / 0.0166667 into
+  `TaskScheduler+0xb8`, negative fps raises), v2 35/35 four times in a row
+  (the `clonefunction lua closure` probe previously flaked when a freed
+  executor closure address was reused), regressions 25/25 + 15/15 + 8/8 +
+  20/20 + 19/19 + 36/36, 30/30 stress in 1.20 s (39.9 ms/req), no new crash
+  reports. Host suite 1565 checks, 0 failures. (The first join attempt after
+  install failed with Roblox HTTP 529; retrying from the game page joined the
+  same place.)

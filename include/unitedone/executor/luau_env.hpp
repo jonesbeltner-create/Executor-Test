@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "unitedone/bytecode.hpp"
@@ -61,18 +62,30 @@ class LuauEnvironment {
   void setPlatform(Platform platform) { platform_ = std::move(platform); }
   const Platform& platform() const { return platform_; }
 
+  // Game integrations for getfflag/setfflag/setfpscap. Empty handlers mean
+  // the capability is unavailable: getfflag returns nil, setfflag returns
+  // false and setfpscap raises.
+  struct GameHooks {
+    std::function<std::optional<std::string>(std::string_view)> getFFlag;
+    std::function<bool(std::string_view, std::string_view)> setFFlag;
+    std::function<std::optional<double>()> getFrameDelay;
+    std::function<bool(double)> setFrameDelay;
+  };
+  void setGameHooks(GameHooks hooks) { gameHooks_ = std::move(hooks); }
+  const GameHooks& gameHooks() const { return gameHooks_; }
+
   // Threads created by the executor (checkcaller) and closures loaded by it
   // (isexecutorclosure).
   void registerThread(void* thread) { executorThreads_.insert(thread); }
   bool isExecutorThread(void* thread) const {
     return thread && executorThreads_.count(thread) != 0;
   }
-  void registerClosure(const void* closure) {
-    if (closure) executorClosures_.insert(closure);
-  }
-  bool isExecutorClosure(const void* closure) const {
-    return closure && executorClosures_.count(closure) != 0;
-  }
+  // Records a closure created by the executor together with its identity
+  // (the prototype for Lua closures, the C function pointer for C closures).
+  // isExecutorClosure re-reads the header so a freed closure whose address is
+  // later reused by an unrelated closure is not reported as an executor one.
+  void registerClosure(const void* closure);
+  bool isExecutorClosure(const void* closure) const;
 
   // Opcode map used by loadstring() to encode freshly compiled chunks for the
   // build. When unset, compiled bytecode is loaded with standard opcodes.
@@ -118,9 +131,10 @@ class LuauEnvironment {
   void applyProtoCapabilities(void* proto) const;
   SandboxFilesystem* filesystem_ = nullptr;
   Platform platform_;
+  GameHooks gameHooks_;
   bool globalEnvReady_ = false;
   std::unordered_set<void*> executorThreads_;
-  std::unordered_set<const void*> executorClosures_;
+  std::unordered_map<const void*, uint64_t> executorClosures_;
 };
 
 }  // namespace unitedone::executor

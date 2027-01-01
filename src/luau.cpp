@@ -178,6 +178,10 @@ bool LuauVm::isInProcess() const {
   return game_ && game_->process().isSelf();
 }
 
+std::optional<uintptr_t> LuauVm::resolve(std::string_view path) const {
+  return game_ ? game_->resolve(path) : std::nullopt;
+}
+
 std::vector<std::string> LuauVm::invalidEntryPoints() const {
   std::vector<std::string> invalid;
   if (!game_) return invalid;

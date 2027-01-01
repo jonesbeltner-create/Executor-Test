@@ -2,6 +2,7 @@
 
 #include "unitedone/bytecode.hpp"
 #include "unitedone/executor/vm_dispatch.hpp"
+#include "unitedone/game.hpp"
 #include "unitedone/luau_compiler.hpp"
 
 #if defined(__APPLE__)
@@ -150,6 +151,27 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
   };
   environment_->setPlatform(std::move(platform));
 #endif
+  if (vm_.valid() && vm_.isInProcess()) {
+    const Game* game = vm_.game();
+    LuauEnvironment::GameHooks hooks;
+    hooks.getFFlag = [game](std::string_view name) -> std::optional<std::string> {
+      return game->fflags().getValue(name);
+    };
+    hooks.setFFlag = [game](std::string_view name, std::string_view value) -> bool {
+      return game->fflags().setValue(name, value);
+    };
+    hooks.getFrameDelay = [game]() -> std::optional<double> {
+      auto scheduler = game->scheduler();
+      if (!scheduler) return std::nullopt;
+      return scheduler->frameDelaySeconds();
+    };
+    hooks.setFrameDelay = [game](double seconds) -> bool {
+      auto scheduler = game->scheduler();
+      if (!scheduler) return false;
+      return scheduler->setFrameDelaySeconds(seconds);
+    };
+    environment_->setGameHooks(std::move(hooks));
+  }
   return environment_->install(globalState, reason);
 }
 

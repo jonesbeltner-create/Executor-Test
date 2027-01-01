@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "unitedone/export.hpp"
@@ -204,6 +206,9 @@ class LuauVm {
   static LuauVm fromGame(const Game& game);
 
   bool valid() const { return game_ != nullptr; }
+  const Game* game() const { return game_; }
+  // Resolves an offset path (e.g. "FFlags.Registry") against the game.
+  std::optional<uintptr_t> resolve(std::string_view path) const;
   const Api& api() const { return api_; }
   const Layout& layout() const { return layout_; }
   const std::vector<std::string>& missing() const { return missing_; }

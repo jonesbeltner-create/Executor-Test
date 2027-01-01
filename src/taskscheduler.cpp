@@ -1,6 +1,7 @@
 #include "unitedone/taskscheduler.hpp"
 
 #include "unitedone/game.hpp"
+#include "unitedone/platform.hpp"
 
 namespace unitedone {
 
@@ -110,6 +111,57 @@ std::optional<double> TaskScheduler::frameDelay() const {
     if (*asDouble > 0.0 && *asDouble < 1000.0) return *asDouble;
   }
   return std::nullopt;
+}
+
+std::optional<double> TaskScheduler::frameDelaySeconds() const {
+  if (!valid()) return std::nullopt;
+  if (game_->process().isSelf()) {
+    if (auto address = game_->resolve("TaskScheduler.GetFrameDelay")) {
+      if (game_->isExecutableAddress(*address)) {
+        using GetFn = double (*)();
+        const double delay = reinterpret_cast<GetFn>(makeFunctionPointer(*address))();
+        if (delay >= 0.0 && delay < 3600.0) return delay;
+      }
+    }
+  }
+  auto delayOffset = game_->field("TaskScheduler.FrameDelay");
+  if (!delayOffset) return std::nullopt;
+  uintptr_t slot = address_ + static_cast<uintptr_t>(*delayOffset);
+  auto overrideOffset = game_->field("TaskScheduler.FrameDelayOverride");
+  auto savedOffset = game_->field("TaskScheduler.FrameDelaySaved");
+  if (overrideOffset && savedOffset) {
+    const auto overridden =
+        game_->process().read<uint8_t>(address_ + static_cast<uintptr_t>(*overrideOffset));
+    if (overridden && *overridden != 0) {
+      slot = address_ + static_cast<uintptr_t>(*savedOffset);
+    }
+  }
+  return game_->process().read<double>(slot);
+}
+
+bool TaskScheduler::setFrameDelaySeconds(double seconds) const {
+  if (!valid() || !game_->process().isSelf()) return false;
+  if (!(seconds >= 0.0) || seconds > 3600.0) return false;
+  if (auto address = game_->resolve("TaskScheduler.SetFrameDelay")) {
+    if (game_->isExecutableAddress(*address)) {
+      using SetFn = void (*)(double);
+      reinterpret_cast<SetFn>(makeFunctionPointer(*address))(seconds);
+      return true;
+    }
+  }
+  auto delayOffset = game_->field("TaskScheduler.FrameDelay");
+  if (!delayOffset) return false;
+  uintptr_t slot = address_ + static_cast<uintptr_t>(*delayOffset);
+  auto overrideOffset = game_->field("TaskScheduler.FrameDelayOverride");
+  auto savedOffset = game_->field("TaskScheduler.FrameDelaySaved");
+  if (overrideOffset && savedOffset) {
+    const auto overridden =
+        game_->process().read<uint8_t>(address_ + static_cast<uintptr_t>(*overrideOffset));
+    if (overridden && *overridden != 0) {
+      slot = address_ + static_cast<uintptr_t>(*savedOffset);
+    }
+  }
+  return game_->process().write<double>(slot, seconds);
 }
 
 }  // namespace unitedone

@@ -36,6 +36,7 @@ constexpr int kUpvalue2 = kGlobalsIndex - 2;  // lua_upvalueindex(2)
 constexpr int kTypeNone = -1;  // LUA_TNONE: argument not present
 constexpr int kTypeNil = 0;
 constexpr int kTypeBoolean = 1;
+constexpr int kTypeNumber = 3;
 constexpr int kTypeString = 5;
 constexpr int kTypeTable = 6;
 constexpr int kTypeFunction = 7;
@@ -616,6 +617,98 @@ int u1GetExecutorName(State* L) {
   return 1;
 }
 
+int u1GetFFlag(State* L) {
+  size_t length = 0;
+  const char* name = g_api->checklstring(L, 1, &length);
+  if (!g_env || !g_env->gameHooks().getFFlag) {
+    g_api->pushnil(L);
+    return 1;
+  }
+  const auto value = g_env->gameHooks().getFFlag(std::string_view(name ? name : "", length));
+  if (!value) {
+    g_api->pushnil(L);
+    return 1;
+  }
+  if (*value == "true") {
+    g_api->pushboolean(L, 1);
+    return 1;
+  }
+  if (*value == "false") {
+    g_api->pushboolean(L, 0);
+    return 1;
+  }
+  char* end = nullptr;
+  const double number = std::strtod(value->c_str(), &end);
+  if (!value->empty() && end && *end == '\0') {
+    g_api->pushnumber(L, number);
+    return 1;
+  }
+  g_api->pushlstring(L, value->data(), value->size());
+  return 1;
+}
+
+int u1SetFFlag(State* L) {
+  size_t length = 0;
+  const char* name = g_api->checklstring(L, 1, &length);
+  const int valueType = g_api->type(L, 2);
+  std::string value;
+  if (valueType == kTypeBoolean) {
+    value = g_api->toboolean(L, 2) ? "true" : "false";
+  } else if (valueType == kTypeNumber) {
+    double number = 0.0;
+    if (g_api->tonumberx) {
+      int isNumber = 0;
+      number = g_api->tonumberx(L, 2, &isNumber);
+    } else if (g_api->checknumber) {
+      number = g_api->checknumber(L, 2);
+    } else {
+      number = static_cast<double>(g_api->checkinteger(L, 2));
+    }
+    char buffer[64];
+    if (number == static_cast<double>(static_cast<long long>(number)) &&
+        number > -9.0e18 && number < 9.0e18) {
+      std::snprintf(buffer, sizeof(buffer), "%lld", static_cast<long long>(number));
+    } else {
+      std::snprintf(buffer, sizeof(buffer), "%.17g", number);
+    }
+    value = buffer;
+  } else if (valueType == kTypeString) {
+    size_t valueLength = 0;
+    const char* text = g_api->tostring(L, 2, &valueLength);
+    value.assign(text ? text : "", valueLength);
+  } else {
+    return raise(L, "setfflag: expected boolean, number or string");
+  }
+  bool ok = false;
+  if (g_env && g_env->gameHooks().setFFlag) {
+    ok = g_env->gameHooks().setFFlag(std::string_view(name ? name : "", length), value);
+  }
+  g_api->pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+int u1SetFpsCap(State* L) {
+  double fps = 0.0;
+  if (g_api->tonumberx) {
+    int isNumber = 0;
+    fps = g_api->tonumberx(L, 1, &isNumber);
+    if (!isNumber) return raise(L, "setfpscap: expected number");
+  } else if (g_api->checknumber) {
+    fps = g_api->checknumber(L, 1);
+  } else {
+    fps = static_cast<double>(g_api->checkinteger(L, 1));
+  }
+  if (!(fps >= 0.0) || fps > 100000.0) return raise(L, "setfpscap: invalid fps");
+  if (!g_env || !g_env->gameHooks().setFrameDelay) {
+    return raise(L, "setfpscap: not available on this platform");
+  }
+  const double delay = fps > 0.0 ? 1.0 / fps : 0.0;
+  if (!g_env->gameHooks().setFrameDelay(delay)) {
+    return raise(L, "setfpscap: failed to update the frame delay");
+  }
+  return 0;
+}
+
 int u1GetUpvalue(State* L) {
   g_api->checktype(L, 1, kTypeFunction);
   const int index = g_api->checkinteger(L, 2);
@@ -669,6 +762,14 @@ void writeField(void* base, uint64_t offset, const T& value) {
 const LuauVm::Layout& layout() {
   static const LuauVm::Layout fallback{};
   return g_env ? g_env->layout() : fallback;
+}
+
+uint64_t closureIdentity(const void* closure, const LuauVm::Layout& l) {
+  if (!closure) return 0;
+  if (readField<uint8_t>(closure, l.closureIsC) != 0) {
+    return readField<uint64_t>(closure, l.closureFunction);
+  }
+  return readField<uint64_t>(closure, l.closureProto);
 }
 
 // Reads the identity stored in the thread data object of L (0 when the thread
@@ -2282,6 +2383,18 @@ LuauEnvironment::~LuauEnvironment() {
   if (g_api == &api_) g_api = nullptr;
 }
 
+void LuauEnvironment::registerClosure(const void* closure) {
+  if (!closure) return;
+  executorClosures_[closure] = closureIdentity(closure, layout_);
+}
+
+bool LuauEnvironment::isExecutorClosure(const void* closure) const {
+  if (!closure) return false;
+  auto it = executorClosures_.find(closure);
+  if (it == executorClosures_.end()) return false;
+  return it->second == closureIdentity(closure, layout_);
+}
+
 const char* const* LuauEnvironment::globalNames() {
   static const char* names[] = {
       "unitedone_version", "unitedone_echo",   "unitedone_add",   "unitedone_enabled",
@@ -2304,7 +2417,7 @@ const char* const* LuauEnvironment::globalNames() {
       "cloneref",          "compareinstances",   "cache",           "http",
       "crypt",             "base64",             "base64_encode",   "base64_decode",
       "lz4compress",       "lz4decompress",      "gethui",          "protectgui",
-      nullptr,
+      "getfflag",          "setfflag",           "setfpscap",       nullptr,
   };
   return names;
 }
@@ -2455,6 +2568,9 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1GetHui, "gethui");
     registerGlobal(L, u1ProtectGui, "protectgui");
   }
+  registerGlobal(L, u1GetFFlag, "getfflag");
+  registerGlobal(L, u1SetFFlag, "setfflag");
+  registerGlobal(L, u1SetFpsCap, "setfpscap");
   installedState_ = globalState;
   return true;
 }
