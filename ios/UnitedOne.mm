@@ -564,3 +564,574 @@ extern "C" int u1_ios_custom_asset(const char *relativePath, const char *data, s
     return 0;
   }
 }
+
+// ----------------------------------------------------------- drawing layer --
+//
+// Drawing.new creates shapes in the Lua environment; every property change is
+// forwarded here as text and rendered by a transparent overlay view attached
+// to the Roblox key window. The overlay never receives touches.
+
+@interface U1DrawingShape : NSObject
+@property (nonatomic, copy) NSString *type;
+@property (nonatomic, assign) BOOL visible;
+@property (nonatomic, strong) UIColor *color;
+@property (nonatomic, assign) CGPoint position;
+@property (nonatomic, assign) CGSize size;
+@property (nonatomic, assign) CGFloat thickness;
+@property (nonatomic, assign) CGFloat transparency;
+@property (nonatomic, assign) CGFloat zindex;
+@property (nonatomic, assign) BOOL filled;
+@property (nonatomic, copy) NSString *text;
+@property (nonatomic, assign) int font;
+@property (nonatomic, assign) CGFloat fontSize;
+@property (nonatomic, assign) BOOL center;
+@property (nonatomic, assign) BOOL outline;
+@property (nonatomic, strong) UIColor *outlineColor;
+@property (nonatomic, assign) CGPoint from;
+@property (nonatomic, assign) CGPoint to;
+@property (nonatomic, assign) CGPoint pointA;
+@property (nonatomic, assign) CGPoint pointB;
+@property (nonatomic, assign) CGPoint pointC;
+@property (nonatomic, assign) CGPoint pointD;
+@property (nonatomic, assign) CGFloat radius;
+@property (nonatomic, copy) NSString *data;
+@property (nonatomic, strong) UIImage *image;
+@property (nonatomic, assign) BOOL imageRequested;
+@end
+
+@implementation U1DrawingShape
+- (instancetype)init {
+  if ((self = [super init])) {
+    _visible = YES;
+    _color = [UIColor whiteColor];
+    _outlineColor = [UIColor blackColor];
+    _thickness = 1;
+    _zindex = 1;
+    _filled = YES;
+    _fontSize = 14;
+  }
+  return self;
+}
+@end
+
+static UIColor *u1_parse_color(const char *text, UIColor *fallback) {
+  if (!text) return fallback;
+  double r = 0, g = 0, b = 0;
+  if (sscanf(text, "%lf,%lf,%lf", &r, &g, &b) != 3) return fallback;
+  return [UIColor colorWithRed:r green:g blue:b alpha:1.0];
+}
+
+static CGPoint u1_parse_point(const char *text, CGPoint fallback) {
+  if (!text) return fallback;
+  double x = 0, y = 0;
+  if (sscanf(text, "%lf,%lf", &x, &y) != 2) return fallback;
+  return CGPointMake(x, y);
+}
+
+static CGFloat u1_parse_number(const char *text) {
+  return text ? (CGFloat)atof(text) : 0;
+}
+
+@interface U1DrawView : UIView
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, U1DrawingShape *> *shapes;
+@property (nonatomic, assign) BOOL dirty;
+@end
+
+@implementation U1DrawView
+- (instancetype)initWithFrame:(CGRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    _shapes = [NSMutableDictionary dictionary];
+    self.userInteractionEnabled = NO;
+    self.opaque = NO;
+    self.backgroundColor = [UIColor clearColor];
+  }
+  return self;
+}
+
+- (void)applyShape:(U1DrawingShape *)shape property:(NSString *)name value:(NSString *)value {
+  const char *text = value.UTF8String ?: "";
+  if ([name isEqualToString:@"Visible"]) {
+    shape.visible = text[0] == '1';
+  } else if ([name isEqualToString:@"Color"]) {
+    shape.color = u1_parse_color(text, shape.color);
+  } else if ([name isEqualToString:@"OutlineColor"]) {
+    shape.outlineColor = u1_parse_color(text, shape.outlineColor);
+  } else if ([name isEqualToString:@"Position"]) {
+    shape.position = u1_parse_point(text, shape.position);
+  } else if ([name isEqualToString:@"Size"]) {
+    if ([shape.type isEqualToString:@"Text"]) {
+      shape.fontSize = u1_parse_number(text);
+    } else {
+      const CGPoint size = u1_parse_point(text, CGPointMake(shape.size.width, shape.size.height));
+      shape.size = CGSizeMake(size.x, size.y);
+    }
+  } else if ([name isEqualToString:@"From"]) {
+    shape.from = u1_parse_point(text, shape.from);
+  } else if ([name isEqualToString:@"To"]) {
+    shape.to = u1_parse_point(text, shape.to);
+  } else if ([name isEqualToString:@"PointA"]) {
+    shape.pointA = u1_parse_point(text, shape.pointA);
+  } else if ([name isEqualToString:@"PointB"]) {
+    shape.pointB = u1_parse_point(text, shape.pointB);
+  } else if ([name isEqualToString:@"PointC"]) {
+    shape.pointC = u1_parse_point(text, shape.pointC);
+  } else if ([name isEqualToString:@"PointD"]) {
+    shape.pointD = u1_parse_point(text, shape.pointD);
+  } else if ([name isEqualToString:@"Thickness"]) {
+    shape.thickness = u1_parse_number(text);
+  } else if ([name isEqualToString:@"Transparency"]) {
+    shape.transparency = u1_parse_number(text);
+  } else if ([name isEqualToString:@"ZIndex"]) {
+    shape.zindex = u1_parse_number(text);
+  } else if ([name isEqualToString:@"Radius"]) {
+    shape.radius = u1_parse_number(text);
+  } else if ([name isEqualToString:@"Filled"]) {
+    shape.filled = text[0] == '1';
+  } else if ([name isEqualToString:@"Center"]) {
+    shape.center = text[0] == '1';
+  } else if ([name isEqualToString:@"Outline"]) {
+    shape.outline = text[0] == '1';
+  } else if ([name isEqualToString:@"Font"]) {
+    shape.font = (int)u1_parse_number(text);
+  } else if ([name isEqualToString:@"Text"]) {
+    shape.text = value;
+  } else if ([name isEqualToString:@"Data"]) {
+    shape.data = value;
+    shape.image = nil;
+    shape.imageRequested = NO;
+    [self requestImageForShape:shape];
+  }
+  self.dirty = YES;
+}
+
+- (void)requestImageForShape:(U1DrawingShape *)shape {
+  if (shape.imageRequested) return;
+  NSString *data = shape.data;
+  if (!data.length) return;
+  if ([data hasPrefix:@"rbxasset://unitedone/"] || [data hasPrefix:@"rbxasset://content/unitedone/"]) {
+    NSString *name = data.lastPathComponent;
+    NSFileManager *manager = [NSFileManager defaultManager];
+    NSString *bundle = [NSBundle mainBundle].resourcePath;
+    NSString *documents =
+        [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)
+            firstObject];
+    NSArray<NSString *> *candidates = @[
+      [bundle stringByAppendingPathComponent:[@"unitedone/" stringByAppendingString:name]],
+      [documents stringByAppendingPathComponent:
+                     [@"UnitedOne/content/" stringByAppendingString:name]]
+    ];
+    for (NSString *path in candidates) {
+      if ([manager fileExistsAtPath:path]) {
+        shape.image = [UIImage imageWithContentsOfFile:path];
+        shape.imageRequested = YES;
+        self.dirty = YES;
+        return;
+      }
+    }
+    return;
+  }
+  NSString *urlString = nil;
+  if ([data hasPrefix:@"http://"] || [data hasPrefix:@"https://"]) {
+    urlString = data;
+  } else {
+    NSString *digits = data;
+    if ([digits hasPrefix:@"rbxassetid://"]) digits = [digits substringFromIndex:13];
+    NSCharacterSet *nonDigits = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
+    if (digits.length && [digits rangeOfCharacterFromSet:nonDigits].location == NSNotFound) {
+      urlString = [NSString stringWithFormat:
+          @"https://www.roblox.com/asset-thumbnail/image?assetId=%@&width=420&height=420&format=png",
+          digits];
+    }
+  }
+  if (!urlString.length) return;
+  shape.imageRequested = YES;
+  NSURL *url = [NSURL URLWithString:urlString];
+  if (!url) return;
+  __weak U1DrawingShape *weakShape = shape;
+  __weak U1DrawView *weakView = self;
+  NSURLSessionDataTask *task =
+      [[NSURLSession sharedSession] dataTaskWithURL:url
+                                  completionHandler:^(NSData *data, NSURLResponse *response,
+                                                      NSError *error) {
+                                    if (!data || error) return;
+                                    UIImage *image = [UIImage imageWithData:data];
+                                    if (!image) return;
+                                    dispatch_async(dispatch_get_main_queue(), ^{
+                                      U1DrawingShape *strongShape = weakShape;
+                                      U1DrawView *strongView = weakView;
+                                      if (!strongShape || !strongView) return;
+                                      strongShape.image = image;
+                                      strongView.dirty = YES;
+                                    });
+                                  }];
+  [task resume];
+}
+
+- (void)drawRect:(CGRect)rect {
+  CGContextRef ctx = UIGraphicsGetCurrentContext();
+  if (!ctx) return;
+  NSArray<NSNumber *> *keys = [self.shapes.allKeys
+      sortedArrayUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) {
+        U1DrawingShape *sa = self.shapes[a];
+        U1DrawingShape *sb = self.shapes[b];
+        if (sa.zindex < sb.zindex) return NSOrderedAscending;
+        if (sa.zindex > sb.zindex) return NSOrderedDescending;
+        return [a compare:b];
+      }];
+  for (NSNumber *key in keys) {
+    U1DrawingShape *s = self.shapes[key];
+    if (!s.visible) continue;
+    const CGFloat alpha = MAX(0.0, MIN(1.0, 1.0 - s.transparency));
+    if (alpha <= 0.0) continue;
+    UIColor *color = [s.color colorWithAlphaComponent:alpha];
+    CGContextSaveGState(ctx);
+    CGContextSetAlpha(ctx, alpha);
+    if ([s.type isEqualToString:@"Square"]) {
+      const CGRect box = CGRectMake(s.position.x, s.position.y, s.size.width, s.size.height);
+      if (s.filled) {
+        CGContextSetFillColorWithColor(ctx, color.CGColor);
+        CGContextFillRect(ctx, box);
+      } else {
+        CGContextSetStrokeColorWithColor(ctx, color.CGColor);
+        CGContextSetLineWidth(ctx, MAX(0.5, s.thickness));
+        const CGFloat inset = MAX(0.5, s.thickness) / 2.0;
+        CGContextStrokeRect(ctx, CGRectInset(box, inset, inset));
+      }
+    } else if ([s.type isEqualToString:@"Line"]) {
+      CGContextSetStrokeColorWithColor(ctx, color.CGColor);
+      CGContextSetLineWidth(ctx, MAX(0.5, s.thickness));
+      CGContextMoveToPoint(ctx, s.from.x, s.from.y);
+      CGContextAddLineToPoint(ctx, s.to.x, s.to.y);
+      CGContextStrokePath(ctx);
+    } else if ([s.type isEqualToString:@"Circle"]) {
+      const CGRect box = CGRectMake(s.position.x - s.radius, s.position.y - s.radius,
+                                    s.radius * 2.0, s.radius * 2.0);
+      if (s.filled) {
+        CGContextSetFillColorWithColor(ctx, color.CGColor);
+        CGContextFillEllipseInRect(ctx, box);
+      } else {
+        CGContextSetStrokeColorWithColor(ctx, color.CGColor);
+        CGContextSetLineWidth(ctx, MAX(0.5, s.thickness));
+        const CGFloat inset = MAX(0.5, s.thickness) / 2.0;
+        CGContextStrokeEllipseInRect(ctx, CGRectInset(box, inset, inset));
+      }
+    } else if ([s.type isEqualToString:@"Triangle"] || [s.type isEqualToString:@"Quad"]) {
+      CGContextBeginPath(ctx);
+      CGContextMoveToPoint(ctx, s.pointA.x, s.pointA.y);
+      CGContextAddLineToPoint(ctx, s.pointB.x, s.pointB.y);
+      CGContextAddLineToPoint(ctx, s.pointC.x, s.pointC.y);
+      if ([s.type isEqualToString:@"Quad"]) {
+        CGContextAddLineToPoint(ctx, s.pointD.x, s.pointD.y);
+      }
+      CGContextClosePath(ctx);
+      if (s.filled) {
+        CGContextSetFillColorWithColor(ctx, color.CGColor);
+        CGContextFillPath(ctx);
+      } else {
+        CGContextSetStrokeColorWithColor(ctx, color.CGColor);
+        CGContextSetLineWidth(ctx, MAX(0.5, s.thickness));
+        CGContextStrokePath(ctx);
+      }
+    } else if ([s.type isEqualToString:@"Text"]) {
+      NSString *text = s.text ?: @"";
+      if (!text.length) {
+        CGContextRestoreGState(ctx);
+        continue;
+      }
+      UIFont *font = nil;
+      if (s.font == 3) {
+        font = [UIFont monospacedSystemFontOfSize:MAX(1.0, s.fontSize) weight:UIFontWeightRegular];
+      } else {
+        font = [UIFont systemFontOfSize:MAX(1.0, s.fontSize)];
+      }
+      NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+      style.alignment = s.center ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+      NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+      attributes[NSFontAttributeName] = font;
+      attributes[NSParagraphStyleAttributeName] = style;
+      if (s.outline) {
+        attributes[NSForegroundColorAttributeName] = color;
+        attributes[NSStrokeColorAttributeName] = [s.outlineColor colorWithAlphaComponent:alpha];
+        attributes[NSStrokeWidthAttributeName] = @(-3.0);
+      } else {
+        attributes[NSForegroundColorAttributeName] = color;
+      }
+      CGRect bounds = [text boundingRectWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)
+                                         options:NSStringDrawingUsesLineFragmentOrigin
+                                      attributes:attributes
+                                         context:nil];
+      CGRect box = s.center
+                       ? CGRectMake(s.position.x - bounds.size.width / 2.0,
+                                    s.position.y - bounds.size.height / 2.0, bounds.size.width,
+                                    bounds.size.height)
+                       : CGRectMake(s.position.x, s.position.y, bounds.size.width,
+                                    bounds.size.height);
+      [text drawInRect:box withAttributes:attributes];
+    } else if ([s.type isEqualToString:@"Image"]) {
+      if (s.image) {
+        const CGRect box = CGRectMake(s.position.x, s.position.y, s.size.width, s.size.height);
+        [s.image drawInRect:box blendMode:kCGBlendModeNormal alpha:alpha];
+      }
+    }
+    CGContextRestoreGState(ctx);
+  }
+}
+@end
+
+@interface U1DrawTicker : NSObject
+@property (nonatomic, weak) U1DrawView *view;
+- (void)tick;
+@end
+
+@implementation U1DrawTicker
+- (void)tick {
+  U1DrawView *view = self.view;
+  if (!view) return;
+  UIWindow *window = nil;
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+    for (UIWindow *candidate in ((UIWindowScene *)scene).windows) {
+      if (candidate.isKeyWindow) {
+        window = candidate;
+        break;
+      }
+    }
+    if (window) break;
+  }
+  if (!window) return;
+  if (view.superview != window || window.subviews.lastObject != view) {
+    if (view.superview != window) {
+      view.frame = window.bounds;
+      [window addSubview:view];
+    }
+    [window bringSubviewToFront:view];
+  }
+  if (view.dirty) {
+    view.dirty = NO;
+    [view setNeedsDisplay];
+  }
+}
+@end
+
+static U1DrawView *gDrawView = nil;
+static CADisplayLink *gDrawLink = nil;
+static U1DrawTicker *gDrawTicker = nil;
+
+static U1DrawView *u1_ensure_draw_view(void) {
+  if (gDrawView) return gDrawView;
+  gDrawView = [[U1DrawView alloc] initWithFrame:CGRectZero];
+  gDrawTicker = [[U1DrawTicker alloc] init];
+  gDrawTicker.view = gDrawView;
+  gDrawLink = [CADisplayLink displayLinkWithTarget:gDrawTicker selector:@selector(tick)];
+  gDrawLink.preferredFramesPerSecond = 60;
+  [gDrawLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+  return gDrawView;
+}
+
+extern "C" void u1_ios_draw_create(int id, const char *type) {
+  @autoreleasepool {
+    NSString *typeName = type ? [NSString stringWithUTF8String:type] : @"Square";
+    dispatch_async(dispatch_get_main_queue(), ^{
+      U1DrawView *view = u1_ensure_draw_view();
+      U1DrawingShape *shape = [[U1DrawingShape alloc] init];
+      shape.type = typeName;
+      view.shapes[@(id)] = shape;
+      view.dirty = YES;
+    });
+  }
+}
+
+extern "C" void u1_ios_draw_update(int id, const char *property, const char *value) {
+  @autoreleasepool {
+    NSString *name = property ? [NSString stringWithUTF8String:property] : @"";
+    NSString *text = value ? [NSString stringWithUTF8String:value] : @"";
+    dispatch_async(dispatch_get_main_queue(), ^{
+      U1DrawView *view = u1_ensure_draw_view();
+      U1DrawingShape *shape = view.shapes[@(id)];
+      if (!shape) return;
+      [view applyShape:shape property:name value:text];
+    });
+  }
+}
+
+extern "C" void u1_ios_draw_destroy(int id) {
+  @autoreleasepool {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      U1DrawView *view = gDrawView;
+      if (!view) return;
+      [view.shapes removeObjectForKey:@(id)];
+      view.dirty = YES;
+    });
+  }
+}
+
+// -------------------------------------------------------------- websocket --
+
+@interface U1Socket : NSObject <NSURLSessionWebSocketDelegate>
+@property (nonatomic, assign) int socketId;
+@property (nonatomic, strong) NSURLSession *session;
+@property (nonatomic, strong) NSURLSessionWebSocketTask *task;
+@property (nonatomic, assign) BOOL closed;
+@end
+
+static NSMutableDictionary<NSNumber *, U1Socket *> *gSockets = nil;
+static NSMutableArray<NSDictionary *> *gSocketEvents = nil;
+
+static void u1_ws_push_event(int socketId, int kind, NSString *payload) {
+  @synchronized (gSocketEvents) {
+    if (!gSocketEvents) gSocketEvents = [NSMutableArray array];
+    if (gSocketEvents.count >= 256) return;
+    [gSocketEvents addObject:@{
+      @"id" : @(socketId),
+      @"kind" : @(kind),
+      @"payload" : payload ?: @""
+    }];
+  }
+}
+
+@implementation U1Socket
+- (void)receiveNext {
+  if (self.closed || !self.task) return;
+  __weak U1Socket *weakSelf = self;
+  [self.task receiveMessageWithCompletionHandler:^(
+                  NSURLSessionWebSocketMessage *_Nullable message, NSError *_Nullable error) {
+    U1Socket *strongSelf = weakSelf;
+    if (!strongSelf) return;
+    if (error || !message) {
+      [strongSelf markClosed];
+      return;
+    }
+    if (message.type == NSURLSessionWebSocketMessageTypeString) {
+      u1_ws_push_event(strongSelf.socketId, 0, message.string ?: @"");
+    } else if (message.data) {
+      u1_ws_push_event(strongSelf.socketId, 0,
+                       [message.data base64EncodedStringWithOptions:0] ?: @"");
+    }
+    [strongSelf receiveNext];
+  }];
+}
+
+- (void)markClosed {
+  if (self.closed) return;
+  self.closed = YES;
+  u1_ws_push_event(self.socketId, 1, @"");
+}
+
+- (void)URLSession:(NSURLSession *)session
+    webSocketTask:(NSURLSessionWebSocketTask *)webSocketTask
+    didOpenWithProtocol:(NSString *)protocol {
+}
+
+- (void)URLSession:(NSURLSession *)session
+    webSocketTask:(NSURLSessionWebSocketTask *)webSocketTask
+    didCloseWithCode:(NSURLSessionWebSocketCloseCode)closeCode
+              reason:(NSData *)reason {
+  [self markClosed];
+}
+
+- (void)URLSession:(NSURLSession *)session
+    task:(NSURLSessionTask *)task
+    didCompleteWithError:(NSError *)error {
+  if (error) [self markClosed];
+}
+@end
+
+extern "C" int u1_ios_ws_open(const char *url, char **outError) {
+  @autoreleasepool {
+    NSString *text = url ? [NSString stringWithUTF8String:url] : nil;
+    if (text.length == 0) {
+      if (outError) *outError = strdup("invalid URL");
+      return 0;
+    }
+    NSURL *nsurl = [NSURL URLWithString:text];
+    NSString *scheme = nsurl.scheme.lowercaseString;
+    if (!nsurl || nsurl.host.length == 0 ||
+        !([scheme isEqualToString:@"ws"] || [scheme isEqualToString:@"wss"])) {
+      if (outError) *outError = strdup("invalid URL (expected ws:// or wss://)");
+      return 0;
+    }
+    static int nextSocketId = 0;
+    const int socketId = ++nextSocketId;
+    U1Socket *socket = [[U1Socket alloc] init];
+    socket.socketId = socketId;
+    NSURLSessionConfiguration *config = [NSURLSessionConfiguration defaultSessionConfiguration];
+    config.timeoutIntervalForRequest = 30;
+    NSOperationQueue *queue = [[NSOperationQueue alloc] init];
+    queue.maxConcurrentOperationCount = 1;
+    socket.session = [NSURLSession sessionWithConfiguration:config
+                                                   delegate:socket
+                                              delegateQueue:queue];
+    @try {
+      socket.task = [socket.session webSocketTaskWithURL:nsurl];
+    } @catch (NSException *exception) {
+      [socket.session invalidateAndCancel];
+      if (outError) *outError = strdup(exception.reason.UTF8String ?: "could not create the socket");
+      return 0;
+    }
+    if (!socket.task) {
+      [socket.session invalidateAndCancel];
+      if (outError) *outError = strdup("could not create the socket");
+      return 0;
+    }
+    @synchronized (gSockets) {
+      if (!gSockets) gSockets = [NSMutableDictionary dictionary];
+      gSockets[@(socketId)] = socket;
+    }
+    [socket.task resume];
+    [socket receiveNext];
+    return socketId;
+  }
+}
+
+extern "C" int u1_ios_ws_send(int id, const char *data, size_t length) {
+  @autoreleasepool {
+    U1Socket *socket = nil;
+    @synchronized (gSockets) { socket = gSockets[@(id)]; }
+    if (!socket || socket.closed) return 0;
+    NSString *text = [[NSString alloc] initWithBytes:data ? data : "" length:length
+                                            encoding:NSUTF8StringEncoding];
+    if (!text) return 0;
+    __weak U1Socket *weakSocket = socket;
+    [socket.task
+        sendMessage:[[NSURLSessionWebSocketMessage alloc] initWithString:text]
+  completionHandler:^(NSError *_Nullable error) {
+    if (error) {
+      U1Socket *strongSocket = weakSocket;
+      if (strongSocket) [strongSocket markClosed];
+    }
+  }];
+    return 1;
+  }
+}
+
+extern "C" void u1_ios_ws_close(int id) {
+  @autoreleasepool {
+    U1Socket *socket = nil;
+    @synchronized (gSockets) {
+      socket = gSockets[@(id)];
+      if (socket) [gSockets removeObjectForKey:@(id)];
+    }
+    if (!socket) return;
+    [socket markClosed];
+    [socket.task cancelWithCloseCode:NSURLSessionWebSocketCloseCodeNormalClosure reason:nil];
+    [socket.session finishTasksAndInvalidate];
+  }
+}
+
+extern "C" int u1_ios_ws_poll(int *outId, int *outKind, char **outPayload) {
+  @autoreleasepool {
+    NSDictionary *event = nil;
+    @synchronized (gSocketEvents) {
+      if (gSocketEvents.count == 0) return 0;
+      event = gSocketEvents.firstObject;
+      [gSocketEvents removeObjectAtIndex:0];
+    }
+    if (outId) *outId = [event[@"id"] intValue];
+    if (outKind) *outKind = [event[@"kind"] intValue];
+    if (outPayload) {
+      NSString *payload = event[@"payload"] ?: @"";
+      *outPayload = strdup(payload.UTF8String ?: "");
+    }
+    return 1;
+  }
+}

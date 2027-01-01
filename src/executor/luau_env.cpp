@@ -2660,6 +2660,597 @@ bool installSignalTracking(State* L) {
 }
 
 
+// ------------------------------------------------ drawing and websockets --
+
+constexpr const char* kDrawingsKey = "__unitedone_drawings";
+constexpr const char* kWebSocketsKey = "__unitedone_websockets";
+
+int g_nextDrawingId = 0;
+
+enum DrawingKind {
+  kDrawBoolean = 0,
+  kDrawNumber = 1,
+  kDrawColor = 2,
+  kDrawVector2 = 3,
+  kDrawString = 4,
+};
+
+struct DrawingProp {
+  const char* name;
+  int kind;
+};
+
+// Property tables per drawing type (the properties real executors expose).
+const DrawingProp kSquareProps[] = {{"Visible", kDrawBoolean},   {"Color", kDrawColor},
+                                    {"Position", kDrawVector2},  {"Size", kDrawVector2},
+                                    {"Thickness", kDrawNumber},  {"Transparency", kDrawNumber},
+                                    {"ZIndex", kDrawNumber},     {"Filled", kDrawBoolean}};
+const DrawingProp kLineProps[] = {{"Visible", kDrawBoolean},  {"Color", kDrawColor},
+                                  {"From", kDrawVector2},     {"To", kDrawVector2},
+                                  {"Thickness", kDrawNumber}, {"Transparency", kDrawNumber},
+                                  {"ZIndex", kDrawNumber}};
+const DrawingProp kCircleProps[] = {{"Visible", kDrawBoolean},  {"Color", kDrawColor},
+                                    {"Position", kDrawVector2}, {"Radius", kDrawNumber},
+                                    {"Thickness", kDrawNumber}, {"Transparency", kDrawNumber},
+                                    {"ZIndex", kDrawNumber},    {"Filled", kDrawBoolean}};
+const DrawingProp kTextProps[] = {{"Visible", kDrawBoolean},     {"Color", kDrawColor},
+                                  {"Position", kDrawVector2},    {"Size", kDrawNumber},
+                                  {"Text", kDrawString},         {"Font", kDrawNumber},
+                                  {"Transparency", kDrawNumber}, {"ZIndex", kDrawNumber},
+                                  {"Center", kDrawBoolean},      {"Outline", kDrawBoolean},
+                                  {"OutlineColor", kDrawColor}};
+const DrawingProp kImageProps[] = {{"Visible", kDrawBoolean},  {"Color", kDrawColor},
+                                   {"Position", kDrawVector2}, {"Size", kDrawVector2},
+                                   {"Data", kDrawString},      {"Transparency", kDrawNumber},
+                                   {"ZIndex", kDrawNumber}};
+const DrawingProp kTriangleProps[] = {{"Visible", kDrawBoolean},  {"Color", kDrawColor},
+                                      {"PointA", kDrawVector2},   {"PointB", kDrawVector2},
+                                      {"PointC", kDrawVector2},   {"Thickness", kDrawNumber},
+                                      {"Transparency", kDrawNumber}, {"ZIndex", kDrawNumber},
+                                      {"Filled", kDrawBoolean}};
+const DrawingProp kQuadProps[] = {{"Visible", kDrawBoolean},  {"Color", kDrawColor},
+                                  {"PointA", kDrawVector2},   {"PointB", kDrawVector2},
+                                  {"PointC", kDrawVector2},   {"PointD", kDrawVector2},
+                                  {"Thickness", kDrawNumber}, {"Transparency", kDrawNumber},
+                                  {"ZIndex", kDrawNumber},    {"Filled", kDrawBoolean}};
+
+const DrawingProp* drawingProps(const std::string& type, size_t* count) {
+  if (type == "Square") {
+    *count = sizeof(kSquareProps) / sizeof(kSquareProps[0]);
+    return kSquareProps;
+  }
+  if (type == "Line") {
+    *count = sizeof(kLineProps) / sizeof(kLineProps[0]);
+    return kLineProps;
+  }
+  if (type == "Circle") {
+    *count = sizeof(kCircleProps) / sizeof(kCircleProps[0]);
+    return kCircleProps;
+  }
+  if (type == "Text") {
+    *count = sizeof(kTextProps) / sizeof(kTextProps[0]);
+    return kTextProps;
+  }
+  if (type == "Image") {
+    *count = sizeof(kImageProps) / sizeof(kImageProps[0]);
+    return kImageProps;
+  }
+  if (type == "Triangle") {
+    *count = sizeof(kTriangleProps) / sizeof(kTriangleProps[0]);
+    return kTriangleProps;
+  }
+  if (type == "Quad") {
+    *count = sizeof(kQuadProps) / sizeof(kQuadProps[0]);
+    return kQuadProps;
+  }
+  return nullptr;
+}
+
+int drawingPropKind(const std::string& type, const std::string& name) {
+  size_t count = 0;
+  const DrawingProp* props = drawingProps(type, &count);
+  if (!props) return -1;
+  for (size_t i = 0; i < count; ++i) {
+    if (name == props[i].name) return props[i].kind;
+  }
+  return -1;
+}
+
+std::string formatNumber(double value) {
+  char buffer[64];
+  std::snprintf(buffer, sizeof(buffer), "%.6g", value);
+  return std::string(buffer);
+}
+
+// Encodes a drawing property value as text for the platform renderer:
+// booleans "1"/"0", numbers as decimal, Color3 "r,g,b", Vector2 "x,y", strings
+// verbatim.
+bool encodeDrawingValue(State* L, int index, int kind, std::string* out) {
+  const int top = g_api->gettop(L);
+  if (index < 0) index = top + index + 1;
+  g_api->checkstack(L, 8);
+  bool ok = false;
+  switch (kind) {
+    case kDrawBoolean:
+      if (g_api->type(L, index) == kTypeBoolean) {
+        *out = g_api->toboolean && g_api->toboolean(L, index) != 0 ? "1" : "0";
+        ok = true;
+      }
+      break;
+    case kDrawNumber:
+      if (g_api->type(L, index) == kTypeNumber) {
+        int success = 0;
+        const double value = g_api->tonumberx ? g_api->tonumberx(L, index, &success) : 0.0;
+        if (success) {
+          *out = formatNumber(value);
+          ok = true;
+        }
+      }
+      break;
+    case kDrawColor: {
+      if (g_api->type(L, index) != kTypeUserdata) break;
+      g_api->getfield(L, index, "R");
+      int okR = 0;
+      int okG = 0;
+      int okB = 0;
+      const double r = g_api->tonumberx ? g_api->tonumberx(L, -1, &okR) : 0.0;
+      g_api->getfield(L, index, "G");
+      const double g = g_api->tonumberx ? g_api->tonumberx(L, -1, &okG) : 0.0;
+      g_api->getfield(L, index, "B");
+      const double b = g_api->tonumberx ? g_api->tonumberx(L, -1, &okB) : 0.0;
+      g_api->settop(L, top);
+      if (okR && okG && okB) {
+        *out = formatNumber(r) + "," + formatNumber(g) + "," + formatNumber(b);
+        ok = true;
+      }
+      break;
+    }
+    case kDrawVector2: {
+      if (g_api->type(L, index) != kTypeUserdata) break;
+      g_api->getfield(L, index, "X");
+      int okX = 0;
+      int okY = 0;
+      const double x = g_api->tonumberx ? g_api->tonumberx(L, -1, &okX) : 0.0;
+      g_api->getfield(L, index, "Y");
+      const double y = g_api->tonumberx ? g_api->tonumberx(L, -1, &okY) : 0.0;
+      g_api->settop(L, top);
+      if (okX && okY) {
+        *out = formatNumber(x) + "," + formatNumber(y);
+        ok = true;
+      }
+      break;
+    }
+    case kDrawString: {
+      if (g_api->type(L, index) != kTypeString) break;
+      size_t length = 0;
+      const char* text = g_api->tostring(L, index, &length);
+      out->assign(text ? text : "", length);
+      ok = true;
+      break;
+    }
+    default:
+      break;
+  }
+  g_api->settop(L, top);
+  return ok;
+}
+
+const char* drawingKindName(int kind) {
+  switch (kind) {
+    case kDrawBoolean: return "boolean";
+    case kDrawNumber: return "number";
+    case kDrawColor: return "Color3";
+    case kDrawVector2: return "Vector2";
+    case kDrawString: return "string";
+    default: return "value";
+  }
+}
+
+// Pushes drawings[obj] (the property table of a render object).
+bool pushDrawingProps(State* L, int objIndex) {
+  const int top = g_api->gettop(L);
+  pushEnvTable(L, kDrawingsKey);
+  if (g_api->type(L, -1) != kTypeTable) {
+    g_api->settop(L, top);
+    return false;
+  }
+  g_api->pushvalue(L, objIndex);
+  g_api->rawget(L, -2);
+  g_api->remove(L, -2);
+  if (g_api->type(L, -1) != kTypeTable) {
+    g_api->settop(L, top);
+    return false;
+  }
+  return true;
+}
+
+std::string drawingStringField(State* L, int tableIndex, const char* key) {
+  const int top = g_api->gettop(L);
+  g_api->getfield(L, tableIndex, key);
+  std::string value;
+  if (g_api->type(L, -1) == kTypeString) {
+    size_t length = 0;
+    const char* text = g_api->tostring(L, -1, &length);
+    value.assign(text ? text : "", length);
+  }
+  g_api->settop(L, top);
+  return value;
+}
+
+int drawingIdField(State* L, int tableIndex) {
+  const int top = g_api->gettop(L);
+  g_api->getfield(L, tableIndex, "__id");
+  int id = 0;
+  if (g_api->type(L, -1) == kTypeNumber && g_api->tonumberx) {
+    id = static_cast<int>(g_api->tonumberx(L, -1, nullptr));
+  }
+  g_api->settop(L, top);
+  return id;
+}
+
+void pushColor3(State* L, double r, double g, double b) {
+  const int top = g_api->gettop(L);
+  g_api->getfield(L, kGlobalsIndex, "Color3");
+  if (g_api->type(L, -1) == kTypeTable) {
+    g_api->getfield(L, -1, "new");
+    if (g_api->type(L, -1) == kTypeFunction) {
+      g_api->pushnumber(L, r);
+      g_api->pushnumber(L, g);
+      g_api->pushnumber(L, b);
+      g_api->call(L, 3, 1);
+      g_api->remove(L, top + 1);
+      return;
+    }
+  }
+  g_api->settop(L, top);
+  g_api->pushnil(L);
+}
+
+void pushVector2(State* L, double x, double y) {
+  const int top = g_api->gettop(L);
+  g_api->getfield(L, kGlobalsIndex, "Vector2");
+  if (g_api->type(L, -1) == kTypeTable) {
+    g_api->getfield(L, -1, "new");
+    if (g_api->type(L, -1) == kTypeFunction) {
+      g_api->pushnumber(L, x);
+      g_api->pushnumber(L, y);
+      g_api->call(L, 2, 1);
+      g_api->remove(L, top + 1);
+      return;
+    }
+  }
+  g_api->settop(L, top);
+  g_api->pushnil(L);
+}
+
+int u1DrawingDestroy(State* L);
+
+int u1DrawingIndex(State* L) {
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 8);
+  if (g_api->type(L, 2) == kTypeString) {
+    size_t length = 0;
+    const char* key = g_api->tostring(L, 2, &length);
+    if (key && ((length == 7 && std::memcmp(key, "Destroy", 7) == 0) ||
+                (length == 6 && std::memcmp(key, "Remove", 6) == 0))) {
+      g_api->pushcclosurek(L, u1DrawingDestroy, "Destroy", 0, nullptr);
+      return 1;
+    }
+  }
+  if (!pushDrawingProps(L, 1)) {
+    g_api->settop(L, top);
+    g_api->pushnil(L);
+    return 1;
+  }
+  if (g_api->type(L, 2) == kTypeString) {
+    size_t length = 0;
+    const char* key = g_api->tostring(L, 2, &length);
+    if (key && length >= 2 && key[0] == '_' && key[1] == '_') {
+      g_api->settop(L, top);
+      g_api->pushnil(L);
+      return 1;
+    }
+  }
+  g_api->pushvalue(L, 2);
+  g_api->rawget(L, -2);
+  return 1;
+}
+
+int u1DrawingNewindex(State* L) {
+  if (g_api->type(L, 1) != kTypeTable) return raise(L, "drawing: expected a render object");
+  size_t keyLength = 0;
+  const char* keyText = g_api->checklstring(L, 2, &keyLength);
+  const std::string key(keyText ? keyText : "", keyLength);
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 12);
+  if (!pushDrawingProps(L, 1)) return raise(L, "drawing: this render object was destroyed");
+  const int propsIndex = g_api->gettop(L);
+  const std::string type = drawingStringField(L, propsIndex, "__type");
+  const int kind = drawingPropKind(type, key);
+  if (kind < 0) {
+    return raise(L, key + " is not a valid property of a " + type + " drawing");
+  }
+  std::string encoded;
+  if (!encodeDrawingValue(L, 3, kind, &encoded)) {
+    return raise(L, key + ": expected a " + drawingKindName(kind) + " value");
+  }
+  g_api->pushlstring(L, key.data(), key.size());
+  g_api->pushvalue(L, 3);
+  g_api->rawset(L, propsIndex);
+  const int id = drawingIdField(L, propsIndex);
+  g_api->settop(L, top);
+  if (id > 0 && g_env && g_env->platform().drawUpdate) {
+    g_env->platform().drawUpdate(id, key, encoded);
+  }
+  return 0;
+}
+
+int u1DrawingDestroy(State* L) {
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 8);
+  if (g_api->type(L, 1) != kTypeTable) return 0;
+  if (!pushDrawingProps(L, 1)) return 0;
+  const int propsIndex = g_api->gettop(L);
+  const int id = drawingIdField(L, propsIndex);
+  g_api->settop(L, top);
+  pushEnvTable(L, kDrawingsKey);
+  if (g_api->type(L, -1) == kTypeTable) {
+    g_api->pushvalue(L, 1);
+    g_api->pushnil(L);
+    g_api->rawset(L, top + 1);
+  }
+  g_api->settop(L, top);
+  if (id > 0 && g_env && g_env->platform().drawDestroy) g_env->platform().drawDestroy(id);
+  return 0;
+}
+
+int u1DrawingNew(State* L) {
+  if (g_api->type(L, 1) != kTypeString) return raise(L, "Drawing.new: expected a type name");
+  size_t length = 0;
+  const char* text = g_api->tostring(L, 1, &length);
+  const std::string type(text ? text : "", length);
+  size_t propCount = 0;
+  const DrawingProp* specs = drawingProps(type, &propCount);
+  if (!specs) return raise(L, "Drawing.new: " + type + " is not a valid drawing type");
+  if (!g_env || !g_env->platform().drawCreate) {
+    return raise(L, "Drawing.new: the renderer is not available");
+  }
+  g_api->checkstack(L, 32);
+  const int id = ++g_nextDrawingId;
+  g_api->createtable(L, 0, 12);
+  const int propsIndex = g_api->gettop(L);
+  g_api->pushnumber(L, static_cast<double>(id));
+  g_api->setfield(L, propsIndex, "__id");
+  g_api->pushlstring(L, type.data(), type.size());
+  g_api->setfield(L, propsIndex, "__type");
+  for (size_t i = 0; i < propCount; ++i) {
+    const std::string name = specs[i].name;
+    g_api->pushlstring(L, name.data(), name.size());
+    switch (specs[i].kind) {
+      case kDrawBoolean:
+        g_api->pushboolean(L, (name == "Visible" || name == "Filled") ? 1 : 0);
+        break;
+      case kDrawNumber: {
+        double value = 0.0;
+        if (name == "ZIndex") value = 1;
+        else if (name == "Thickness") value = 1;
+        else if (name == "Transparency") value = 0;
+        else if (name == "Radius") value = 50;
+        else if (name == "Size") value = 14;
+        else if (name == "Font") value = 0;
+        g_api->pushnumber(L, value);
+        break;
+      }
+      case kDrawColor:
+        if (name == "OutlineColor") {
+          pushColor3(L, 0, 0, 0);
+        } else {
+          pushColor3(L, 1, 1, 1);
+        }
+        break;
+      case kDrawVector2:
+        if (name == "Size") {
+          pushVector2(L, 100, 100);
+        } else if (name == "To") {
+          pushVector2(L, 100, 100);
+        } else if (name == "PointA" || name == "PointB" || name == "PointC" || name == "PointD") {
+          pushVector2(L, 100, 100);
+        } else {
+          pushVector2(L, 0, 0);
+        }
+        break;
+      case kDrawString:
+        g_api->pushlstring(L, "", 0);
+        break;
+      default:
+        g_api->pushnil(L);
+        break;
+    }
+    g_api->rawset(L, propsIndex);
+  }
+  g_api->createtable(L, 0, 2);
+  const int mtIndex = g_api->gettop(L);
+  g_api->pushcclosurek(L, u1DrawingIndex, "__index", 0, nullptr);
+  g_api->setfield(L, mtIndex, "__index");
+  g_api->pushcclosurek(L, u1DrawingNewindex, "__newindex", 0, nullptr);
+  g_api->setfield(L, mtIndex, "__newindex");
+  g_api->createtable(L, 0, 4);
+  const int objIndex = g_api->gettop(L);
+  g_api->pushvalue(L, mtIndex);
+  g_api->setmetatable(L, objIndex);
+  // drawings[obj] = props
+  pushEnvTable(L, kDrawingsKey);
+  if (g_api->type(L, -1) == kTypeTable) {
+    g_api->pushvalue(L, objIndex);
+    g_api->pushvalue(L, propsIndex);
+    g_api->rawset(L, -3);
+  }
+  g_api->settop(L, objIndex);
+  g_env->platform().drawCreate(id, type);
+  if (g_env->platform().drawUpdate) {
+    for (size_t i = 0; i < propCount; ++i) {
+      const std::string name = specs[i].name;
+      g_api->getfield(L, propsIndex, name.c_str());
+      std::string encoded;
+      if (encodeDrawingValue(L, -1, specs[i].kind, &encoded)) {
+        g_env->platform().drawUpdate(id, name, encoded);
+      }
+      g_api->settop(L, objIndex);
+    }
+  }
+  g_api->settop(L, objIndex);
+  return 1;
+}
+
+int u1IsRenderObj(State* L) {
+  const int top = g_api->gettop(L);
+  bool isRender = false;
+  if (g_api->type(L, 1) == kTypeTable) {
+    g_api->checkstack(L, 4);
+    if (pushDrawingProps(L, 1)) isRender = true;
+  }
+  g_api->settop(L, top);
+  g_api->pushboolean(L, isRender ? 1 : 0);
+  return 1;
+}
+
+int u1GetRenderProperty(State* L) {
+  g_api->checkstack(L, 8);
+  if (!pushDrawingProps(L, 1)) return raise(L, "getrenderproperty: expected a render object");
+  const int propsIndex = g_api->gettop(L);
+  size_t length = 0;
+  const char* key = g_api->checklstring(L, 2, &length);
+  g_api->pushlstring(L, key ? key : "", length);
+  g_api->rawget(L, propsIndex);
+  return 1;
+}
+
+int u1SetRenderProperty(State* L) {
+  if (g_api->type(L, 1) != kTypeTable) return raise(L, "setrenderproperty: expected a render object");
+  g_api->checktype(L, 2, kTypeString);
+  return u1DrawingNewindex(L);
+}
+
+int u1ClearDrawCache(State* L) {
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 8);
+  pushEnvTable(L, kDrawingsKey);
+  if (g_api->type(L, -1) == kTypeTable) {
+    const int tableIndex = g_api->gettop(L);
+    std::vector<int> ids;
+    g_api->pushnil(L);
+    while (g_api->next(L, tableIndex) != 0) {
+      if (g_api->type(L, -1) == kTypeTable) {
+        const int id = drawingIdField(L, g_api->gettop(L));
+        if (id > 0) ids.push_back(id);
+      }
+      g_api->pushvalue(L, tableIndex + 1);
+      g_api->pushnil(L);
+      g_api->rawset(L, tableIndex);
+      g_api->settop(L, tableIndex + 1);
+    }
+    g_api->settop(L, tableIndex);
+    for (int id : ids) {
+      if (g_env && g_env->platform().drawDestroy) g_env->platform().drawDestroy(id);
+    }
+  }
+  g_api->settop(L, top);
+  return 0;
+}
+
+int u1WebSocketSend(State* L) {
+  const int top = g_api->gettop(L);
+  const int n = top;
+  int dataIndex = 0;
+  for (int i = 1; i <= n; ++i) {
+    if (g_api->type(L, i) == kTypeString) {
+      dataIndex = i;
+      break;
+    }
+  }
+  if (dataIndex == 0) return raise(L, "WebSocket:Send: expected a string");
+  int id = 0;
+  if (g_api->type(L, kUpvalue1) == kTypeNumber && g_api->tonumberx) {
+    id = static_cast<int>(g_api->tonumberx(L, kUpvalue1, nullptr));
+  }
+  if (id <= 0 || !g_env || !g_env->platform().webSocketSend) {
+    return raise(L, "WebSocket:Send: the socket is closed");
+  }
+  size_t length = 0;
+  const char* data = g_api->tostring(L, dataIndex, &length);
+  const bool ok = g_env->platform().webSocketSend(id, std::string_view(data ? data : "", length));
+  if (!ok) return raise(L, "WebSocket:Send: the message could not be sent");
+  g_api->pushboolean(L, 1);
+  return 1;
+}
+
+int u1WebSocketClose(State* L) {
+  int id = 0;
+  if (g_api->type(L, kUpvalue1) == kTypeNumber && g_api->tonumberx) {
+    id = static_cast<int>(g_api->tonumberx(L, kUpvalue1, nullptr));
+  }
+  if (id > 0 && g_env && g_env->platform().webSocketClose) g_env->platform().webSocketClose(id);
+  return 0;
+}
+
+int u1WebSocketConnect(State* L) {
+  size_t length = 0;
+  const char* text = g_api->checklstring(L, 1, &length);
+  const std::string url(text ? text : "", length);
+  if (!g_env || !g_env->platform().webSocketOpen) {
+    return raise(L, "WebSocket.connect: WebSocket is not available");
+  }
+  std::string error;
+  const int id = g_env->platform().webSocketOpen(url, error);
+  if (id <= 0) {
+    return raise(L, "WebSocket.connect: " + (error.empty() ? std::string("connection failed") : error));
+  }
+  g_api->checkstack(L, 16);
+  g_api->createtable(L, 0, 6);
+  const int wsIndex = g_api->gettop(L);
+  g_api->pushnumber(L, static_cast<double>(id));
+  g_api->pushcclosurek(L, u1WebSocketSend, "Send", 1, nullptr);
+  g_api->setfield(L, wsIndex, "Send");
+  g_api->pushnumber(L, static_cast<double>(id));
+  g_api->pushcclosurek(L, u1WebSocketClose, "Close", 1, nullptr);
+  g_api->setfield(L, wsIndex, "Close");
+  g_api->createtable(L, 0, 0);
+  g_api->setfield(L, wsIndex, "OnMessage");
+  g_api->createtable(L, 0, 0);
+  g_api->setfield(L, wsIndex, "OnClose");
+  pushEnvTable(L, kWebSocketsKey);
+  if (g_api->type(L, -1) == kTypeTable) {
+    g_api->pushnumber(L, static_cast<double>(id));
+    g_api->pushvalue(L, wsIndex);
+    g_api->rawset(L, -3);
+  }
+  g_api->settop(L, wsIndex);
+  return 1;
+}
+
+struct ProtectedCallRequest {
+  int nargs = 0;
+  int nresults = 0;
+};
+
+void protectedCallThunk(State* L, void* ud) {
+  auto* request = static_cast<ProtectedCallRequest*>(ud);
+  g_api->call(L, request->nargs, request->nresults);
+}
+
+// Calls the function at the top of the stack (after its arguments) with error
+// protection; returns false when the call raised.
+bool protectedCall(State* L, int nargs, int nresults) {
+  if (g_api->pcall) return g_api->pcall(L, nargs, nresults, 0) == 0;
+  if (g_api->rawrunprotected) {
+    ProtectedCallRequest request{nargs, nresults};
+    using RawRunProtected = int (*)(State*, void (*)(State*, void*), void*);
+    auto run = reinterpret_cast<RawRunProtected>(g_api->rawrunprotected);
+    return run(L, protectedCallThunk, &request) == 0;
+  }
+  return false;
+}
+
 // ------------------------------------------------------------------ hooks --
 
 // Calls the hook registered as `id` with the arguments currently on the stack.
@@ -3814,6 +4405,44 @@ void createGlobalEnvironment(const LuauVm::Api& api, State* L, bool* ready) {
 
 }  // namespace
 
+// Delivers queued platform events (WebSocket OnMessage/OnClose) into the Lua
+// state on the VM thread. Runs with error protection so a failing callback
+// never unwinds through the engine.
+void LuauEnvironment::pumpEvents(void* thread) {
+  if (!g_api || !thread || !platform_.webSocketPoll) return;
+  State* L = static_cast<State*>(thread);
+  if (!g_api->type || !g_api->gettop || !g_api->settop || !g_api->checkstack) return;
+  int id = 0;
+  int kind = 0;
+  std::string payload;
+  int budget = 64;
+  while (budget-- > 0 && platform_.webSocketPoll(id, kind, payload)) {
+    const int top = g_api->gettop(L);
+    g_api->checkstack(L, 8);
+    pushEnvTable(L, kWebSocketsKey);
+    if (g_api->type(L, -1) != kTypeTable) {
+      g_api->settop(L, top);
+      continue;
+    }
+    g_api->pushnumber(L, static_cast<double>(id));
+    g_api->rawget(L, -2);
+    if (g_api->type(L, -1) != kTypeTable) {
+      g_api->settop(L, top);
+      continue;
+    }
+    g_api->getfield(L, -1, kind == 0 ? "OnMessage" : "OnClose");
+    if (g_api->type(L, -1) == kTypeFunction) {
+      if (kind == 0) {
+        g_api->pushlstring(L, payload.data(), payload.size());
+        protectedCall(L, 1, 0);
+      } else {
+        protectedCall(L, 0, 0);
+      }
+    }
+    g_api->settop(L, top);
+  }
+}
+
 LuauEnvironment::LuauEnvironment(LuauVm::Api api) : api_(api) {}
 
 LuauEnvironment::~LuauEnvironment() {
@@ -3837,6 +4466,32 @@ bool LuauEnvironment::isExecutorClosure(const void* closure) const {
     if (proto && executorProtos_.count(proto) != 0) return true;
   }
   return false;
+}
+
+void registerDrawingTable(State* L) {
+  g_api->createtable(L, 0, 2);
+  g_api->pushcclosurek(L, u1DrawingNew, "new", 0, nullptr);
+  if (g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
+  g_api->setfield(L, -2, "new");
+  g_api->createtable(L, 0, 4);
+  g_api->pushnumber(L, 0);
+  g_api->setfield(L, -2, "UI");
+  g_api->pushnumber(L, 1);
+  g_api->setfield(L, -2, "System");
+  g_api->pushnumber(L, 2);
+  g_api->setfield(L, -2, "Plex");
+  g_api->pushnumber(L, 3);
+  g_api->setfield(L, -2, "Monospace");
+  g_api->setfield(L, -2, "Fonts");
+  g_api->setfield(L, kGlobalsIndex, "Drawing");
+}
+
+void registerWebSocketTable(State* L) {
+  g_api->createtable(L, 0, 1);
+  g_api->pushcclosurek(L, u1WebSocketConnect, "connect", 0, nullptr);
+  if (g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
+  g_api->setfield(L, -2, "connect");
+  g_api->setfield(L, kGlobalsIndex, "WebSocket");
 }
 
 const char* const* LuauEnvironment::globalNames() {
@@ -3863,7 +4518,8 @@ const char* const* LuauEnvironment::globalNames() {
       "cloneref",          "compareinstances",   "cache",           "http",
       "crypt",             "base64",             "base64_encode",   "base64_decode",
       "lz4compress",       "lz4decompress",      "gethui",          "protectgui",
-      "getfflag",          "setfflag",           "setfpscap",       "rconsoleprint",
+      "Drawing",           "isrenderobj",        "getrenderproperty", "setrenderproperty",
+      "cleardrawcache",    "WebSocket",          "getfflag",          "setfflag",           "setfpscap",       "rconsoleprint",
       "rconsoleinfo",      "rconsolewarn",       "rconsoleerr",     "rconsoleclear",
       "rconsolename",      "rconsoleinput",      "consoleclear",    "messagebox",
       "rconsolecreate",    "consolecreate",      "rconsoledestroy", "consoledestroy",
@@ -3975,6 +4631,10 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
       api_.setfield(L, -2, kCallbacksKey);
       api_.createtable(L, 0, 0);
       api_.setfield(L, -2, kConnectionsKey);
+      api_.createtable(L, 0, 0);
+      api_.setfield(L, -2, kDrawingsKey);
+      api_.createtable(L, 0, 0);
+      api_.setfield(L, -2, kWebSocketsKey);
     }
     api_.settop(L, base);
     registerGlobal(L, u1GetGc, "getgc");
@@ -4041,6 +4701,12 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1Lz4Decompress, "lz4decompress");
     registerGlobal(L, u1GetHui, "gethui");
     registerGlobal(L, u1ProtectGui, "protectgui");
+    registerDrawingTable(L);
+    registerGlobal(L, u1IsRenderObj, "isrenderobj");
+    registerGlobal(L, u1GetRenderProperty, "getrenderproperty");
+    registerGlobal(L, u1SetRenderProperty, "setrenderproperty");
+    registerGlobal(L, u1ClearDrawCache, "cleardrawcache");
+    registerWebSocketTable(L);
     installInstanceTracking(L);
     installSignalTracking(L);
   }

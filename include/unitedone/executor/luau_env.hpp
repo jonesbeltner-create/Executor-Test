@@ -34,6 +34,9 @@ class LuauEnvironment {
   // groups (loadstring, introspection, raw metatables, filesystem) are only
   // registered when the build provides the entry points they need.
   bool install(void* globalState, std::string* reason = nullptr);
+  // Delivers queued platform events (WebSocket callbacks) into `thread`; must
+  // run on the VM thread. Called before each script execution.
+  void pumpEvents(void* thread);
   bool installed() const { return installedState_ != nullptr; }
   void* installedState() const { return installedState_; }
 
@@ -71,6 +74,19 @@ class LuauEnvironment {
     // fills *url with the rbxasset:// content URL. Empty handler raises.
     std::function<bool(std::string_view, std::string_view, std::string&, std::string&)>
         customAsset;
+    // Native renderer behind Drawing.new: create(id, type), update a property
+    // (value encoded as text: "1"/"0", decimal, "r,g,b", "x,y", raw string) and
+    // destroy. Empty handlers make Drawing.new raise.
+    std::function<void(int, std::string_view)> drawCreate;
+    std::function<void(int, std::string_view, std::string_view)> drawUpdate;
+    std::function<void(int)> drawDestroy;
+    // WebSocket.connect: open a socket (positive id, or 0 with *error filled),
+    // send text, close, and drain queued events (kind 0 = message with the text
+    // payload, 1 = closed).
+    std::function<int(std::string_view, std::string&)> webSocketOpen;
+    std::function<bool(int, std::string_view)> webSocketSend;
+    std::function<void(int)> webSocketClose;
+    std::function<bool(int&, int&, std::string&)> webSocketPoll;
   };
   void setPlatform(Platform platform) { platform_ = std::move(platform); }
   const Platform& platform() const { return platform_; }

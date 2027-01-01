@@ -99,6 +99,7 @@ echo "== Linking dist/libUnitedOne.dylib"
 "$CC" -target arm64-apple-ios15.0 -isysroot "$SDK" -resource-dir "$RES" -stdlib=libc++ \
   -dynamiclib -fuse-ld=lld -o "$REPO/dist/libUnitedOne.dylib" "$CACHE"/obj/*.o \
   -L"$SDK/usr/lib" -lc++ -lSystem -framework Foundation -framework UIKit \
+  -framework CoreGraphics -framework QuartzCore \
   -install_name @executable_path/libUnitedOne.dylib
 
 file "$REPO/dist/libUnitedOne.dylib"

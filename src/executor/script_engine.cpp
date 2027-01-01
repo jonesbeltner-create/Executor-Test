@@ -21,6 +21,13 @@ void u1_ios_console_name(const char* name);
 void u1_ios_messagebox(const char* text, const char* title);
 int u1_ios_custom_asset(const char* relativePath, const char* data, size_t size, char** outUrl,
                         char** outError);
+void u1_ios_draw_create(int id, const char* type);
+void u1_ios_draw_update(int id, const char* property, const char* value);
+void u1_ios_draw_destroy(int id);
+int u1_ios_ws_open(const char* url, char** outError);
+int u1_ios_ws_send(int id, const char* data, size_t length);
+void u1_ios_ws_close(int id);
+int u1_ios_ws_poll(int* outId, int* outKind, char** outPayload);
 }
 #endif
 
@@ -186,6 +193,39 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
     if (urlText) u1_ios_http_free(urlText);
     return true;
   };
+  platform.drawCreate = [](int id, std::string_view type) {
+    const std::string owned(type);
+    u1_ios_draw_create(id, owned.c_str());
+  };
+  platform.drawUpdate = [](int id, std::string_view property, std::string_view value) {
+    const std::string ownedProperty(property);
+    const std::string ownedValue(value);
+    u1_ios_draw_update(id, ownedProperty.c_str(), ownedValue.c_str());
+  };
+  platform.drawDestroy = [](int id) { u1_ios_draw_destroy(id); };
+  platform.webSocketOpen = [](std::string_view url, std::string& error) -> int {
+    const std::string owned(url);
+    char* errorText = nullptr;
+    const int id = u1_ios_ws_open(owned.c_str(), &errorText);
+    if (id <= 0) {
+      error = errorText ? std::string(errorText) : std::string("connection failed");
+      if (errorText) u1_ios_http_free(errorText);
+      return 0;
+    }
+    return id;
+  };
+  platform.webSocketSend = [](int id, std::string_view data) -> bool {
+    return u1_ios_ws_send(id, data.data(), data.size()) != 0;
+  };
+  platform.webSocketClose = [](int id) { u1_ios_ws_close(id); };
+  platform.webSocketPoll = [](int& id, int& kind, std::string& payload) -> bool {
+    char* text = nullptr;
+    const int rc = u1_ios_ws_poll(&id, &kind, &text);
+    if (rc == 0) return false;
+    payload = text ? std::string(text) : std::string();
+    if (text) u1_ios_http_free(text);
+    return true;
+  };
   environment_->setPlatform(std::move(platform));
 #endif
   if (vm_.valid() && vm_.isInProcess()) {
@@ -297,6 +337,7 @@ int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::stri
       environment_->grantProtoCapabilities(closure);
     }
     environment_->applyGlobalEnvironment(state);
+    environment_->pumpEvents(thread);
   }
   return status;
 }

@@ -124,7 +124,29 @@ attached and executed against the live game:
   20/20 previous suites + 30/30 stress requests in 1.11 s, no new crash
   reports.
 
-Latest build (2027-01-01, Batch E: Lua-side signals, callbacks and teleport
+Latest build (2027-01-01, Batch F: Drawing renderer and WebSocket):
+`LuauEnvironment` installs 124 globals (`Drawing` with `new`/`Fonts`,
+`isrenderobj`, `getrenderproperty`, `setrenderproperty`, `cleardrawcache`,
+`WebSocket.connect`); the iOS offset set is unchanged (176 entries) and the
+dylib now links CoreGraphics/QuartzCore. Drawing objects are tables whose
+`__index`/`__newindex` metatable validates per-type properties and forwards
+them as text to `Platform::drawCreate`/`drawUpdate`/`drawDestroy`; the iOS
+side (`ios/UnitedOne.mm`) attaches a transparent touch-through `U1DrawView`
+overlay to the Roblox key window with a 60 fps `CADisplayLink` and renders
+squares, circles, lines, triangles, quads, text and images with
+CoreGraphics/UIKit. `WebSocket.connect` creates a real
+`NSURLSessionWebSocketTask`, sends text frames, receives messages in a loop
+and queues message/close events that `LuauEnvironment::pumpEvents` delivers
+to `OnMessage`/`OnClose` (under `luaD_rawrunprotected`) before each script
+run. Verified live in place 155615604: Drawing/WebSocket probes pass, a device
+screenshot shows the red square, yellow text and green circle over the game,
+`wss://echo.websocket.org` echoes a message into `OnMessage`, UNC 81 PASS /
+2 FAIL (known `getscriptclosure` content + `debug.getstack` -O1) / MISSING 0,
+sUNC 4 failures left (debug.getstack, getscriptclosure, getnilinstances,
+loadstring URL), no new crash reports after the ws:// URL fix (the earlier
+`http://` normalization made `NSURLSession` throw); host suite 1750 checks.
+
+Previous build (2027-01-01, Batch E: Lua-side signals, callbacks and teleport
 queue): `LuauEnvironment` installs 118 globals (`getconnections`, `firesignal`,
 `fireclickdetector`, `fireproximityprompt`, `getcallbackvalue`,
 `queue_on_teleport` + alias `queueonteleport`); the iOS offset set is
