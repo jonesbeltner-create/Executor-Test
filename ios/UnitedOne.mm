@@ -310,7 +310,7 @@ void appendConsoleLog(NSString *text) {
 
 }  // namespace
 
-extern "C" int u1_ios_clipboard_set(const char *text) {
+extern "C" int u1_platform_clipboard_set(const char *text) {
   if (!text) return 0;
   NSString *value = [NSString stringWithUTF8String:text];
   if (!value) return 0;
@@ -322,7 +322,7 @@ extern "C" int u1_ios_clipboard_set(const char *text) {
   return ok ? 1 : 0;
 }
 
-extern "C" char *u1_ios_clipboard_get(void) {
+extern "C" char *u1_platform_clipboard_get(void) {
   __block NSString *value = nil;
   u1RunOnMain(^{
     value = [UIPasteboard generalPasteboard].string;
@@ -332,11 +332,11 @@ extern "C" char *u1_ios_clipboard_get(void) {
   return utf8 ? strdup(utf8) : nullptr;
 }
 
-extern "C" void u1_ios_clipboard_free(char *text) {
+extern "C" void u1_platform_clipboard_free(char *text) {
   free(text);
 }
 
-extern "C" int u1_ios_is_active(void) {
+extern "C" int u1_platform_is_active(void) {
   __block BOOL active = NO;
   u1RunOnMain(^{
     active = [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
@@ -352,7 +352,7 @@ extern "C" void u1_ios_log_line(const char *text) {
   }
 }
 
-extern "C" void u1_ios_console_write(int kind, const char *text) {
+extern "C" void u1_platform_console_write(int kind, const char *text) {
   @autoreleasepool {
     NSString *body = text ? [NSString stringWithUTF8String:text] : @"";
     if (!body) body = @"";
@@ -375,14 +375,14 @@ extern "C" void u1_ios_console_write(int kind, const char *text) {
   }
 }
 
-extern "C" void u1_ios_console_clear(void) {
+extern "C" void u1_platform_console_clear(void) {
   @autoreleasepool {
     NSString *path = consoleLogPath();
     [[NSFileManager defaultManager] createFileAtPath:path contents:[NSData data] attributes:nil];
   }
 }
 
-extern "C" void u1_ios_console_name(const char *name) {
+extern "C" void u1_platform_console_name(const char *name) {
   @autoreleasepool {
     NSString *title = name ? [NSString stringWithUTF8String:name] : @"";
     if (!title) title = @"";
@@ -394,7 +394,7 @@ extern "C" void u1_ios_console_name(const char *name) {
   }
 }
 
-extern "C" void u1_ios_messagebox(const char *text, const char *title) {
+extern "C" void u1_platform_messagebox(const char *text, const char *title) {
   @autoreleasepool {
     NSString *message = text ? [NSString stringWithUTF8String:text] : @"";
     NSString *alertTitle = title ? [NSString stringWithUTF8String:title] : @"UnitedOne";
@@ -435,7 +435,7 @@ extern "C" void u1_ios_messagebox(const char *text, const char *title) {
   }
 }
 
-extern "C" int u1_ios_http_request(const char *method, const char *url, const char *headers,
+extern "C" int u1_platform_http_request(const char *method, const char *url, const char *headers,
                                    const char *body, size_t bodyLength, int timeoutMs,
                                    int *outStatus, char **outHeaders, char **outBody,
                                    size_t *outBodyLength, char **outError) {
@@ -520,11 +520,11 @@ extern "C" int u1_ios_http_request(const char *method, const char *url, const ch
   }
 }
 
-extern "C" void u1_ios_http_free(char *text) {
+extern "C" void u1_platform_http_free(char *text) {
   free(text);
 }
 
-extern "C" int u1_ios_custom_asset(const char *relativePath, const char *data, size_t size,
+extern "C" int u1_platform_custom_asset(const char *relativePath, const char *data, size_t size,
                                    char **outUrl, char **outError) {
   @autoreleasepool {
     if (!relativePath || !*relativePath) {
@@ -936,7 +936,7 @@ static U1DrawView *u1_ensure_draw_view(void) {
   return gDrawView;
 }
 
-extern "C" void u1_ios_draw_create(int id, const char *type) {
+extern "C" void u1_platform_draw_create(int id, const char *type) {
   @autoreleasepool {
     NSString *typeName = type ? [NSString stringWithUTF8String:type] : @"Square";
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -949,7 +949,7 @@ extern "C" void u1_ios_draw_create(int id, const char *type) {
   }
 }
 
-extern "C" void u1_ios_draw_update(int id, const char *property, const char *value) {
+extern "C" void u1_platform_draw_update(int id, const char *property, const char *value) {
   @autoreleasepool {
     NSString *name = property ? [NSString stringWithUTF8String:property] : @"";
     NSString *text = value ? [NSString stringWithUTF8String:value] : @"";
@@ -962,7 +962,7 @@ extern "C" void u1_ios_draw_update(int id, const char *property, const char *val
   }
 }
 
-extern "C" void u1_ios_draw_destroy(int id) {
+extern "C" void u1_platform_draw_destroy(int id) {
   @autoreleasepool {
     dispatch_async(dispatch_get_main_queue(), ^{
       U1DrawView *view = gDrawView;
@@ -1044,7 +1044,7 @@ static void u1_ws_push_event(int socketId, int kind, NSString *payload) {
 }
 @end
 
-extern "C" int u1_ios_ws_open(const char *url, char **outError) {
+extern "C" int u1_platform_ws_open(const char *url, char **outError) {
   @autoreleasepool {
     NSString *text = url ? [NSString stringWithUTF8String:url] : nil;
     if (text.length == 0) {
@@ -1091,7 +1091,7 @@ extern "C" int u1_ios_ws_open(const char *url, char **outError) {
   }
 }
 
-extern "C" int u1_ios_ws_send(int id, const char *data, size_t length) {
+extern "C" int u1_platform_ws_send(int id, const char *data, size_t length) {
   @autoreleasepool {
     U1Socket *socket = nil;
     @synchronized (gSockets) { socket = gSockets[@(id)]; }
@@ -1112,7 +1112,7 @@ extern "C" int u1_ios_ws_send(int id, const char *data, size_t length) {
   }
 }
 
-extern "C" void u1_ios_ws_close(int id) {
+extern "C" void u1_platform_ws_close(int id) {
   @autoreleasepool {
     U1Socket *socket = nil;
     @synchronized (gSockets) {
@@ -1126,7 +1126,7 @@ extern "C" void u1_ios_ws_close(int id) {
   }
 }
 
-extern "C" int u1_ios_ws_poll(int *outId, int *outKind, char **outPayload) {
+extern "C" int u1_platform_ws_poll(int *outId, int *outKind, char **outPayload) {
   @autoreleasepool {
     NSDictionary *event = nil;
     @synchronized (gSocketEvents) {

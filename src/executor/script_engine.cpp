@@ -5,29 +5,29 @@
 #include "unitedone/game.hpp"
 #include "unitedone/luau_compiler.hpp"
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
 extern "C" {
-int u1_ios_clipboard_set(const char* text);
-char* u1_ios_clipboard_get(void);
-void u1_ios_clipboard_free(char* text);
-int u1_ios_is_active(void);
-int u1_ios_http_request(const char* method, const char* url, const char* headers, const char* body,
+int u1_platform_clipboard_set(const char* text);
+char* u1_platform_clipboard_get(void);
+void u1_platform_clipboard_free(char* text);
+int u1_platform_is_active(void);
+int u1_platform_http_request(const char* method, const char* url, const char* headers, const char* body,
                         size_t bodyLength, int timeoutMs, int* status, char** responseHeaders,
                         char** responseBody, size_t* responseBodyLength, char** error);
-void u1_ios_http_free(char* text);
-void u1_ios_console_write(int kind, const char* text);
-void u1_ios_console_clear(void);
-void u1_ios_console_name(const char* name);
-void u1_ios_messagebox(const char* text, const char* title);
-int u1_ios_custom_asset(const char* relativePath, const char* data, size_t size, char** outUrl,
+void u1_platform_http_free(char* text);
+void u1_platform_console_write(int kind, const char* text);
+void u1_platform_console_clear(void);
+void u1_platform_console_name(const char* name);
+void u1_platform_messagebox(const char* text, const char* title);
+int u1_platform_custom_asset(const char* relativePath, const char* data, size_t size, char** outUrl,
                         char** outError);
-void u1_ios_draw_create(int id, const char* type);
-void u1_ios_draw_update(int id, const char* property, const char* value);
-void u1_ios_draw_destroy(int id);
-int u1_ios_ws_open(const char* url, char** outError);
-int u1_ios_ws_send(int id, const char* data, size_t length);
-void u1_ios_ws_close(int id);
-int u1_ios_ws_poll(int* outId, int* outKind, char** outPayload);
+void u1_platform_draw_create(int id, const char* type);
+void u1_platform_draw_update(int id, const char* property, const char* value);
+void u1_platform_draw_destroy(int id);
+int u1_platform_ws_open(const char* url, char** outError);
+int u1_platform_ws_send(int id, const char* data, size_t length);
+void u1_platform_ws_close(int id);
+int u1_platform_ws_poll(int* outId, int* outKind, char** outPayload);
 }
 #endif
 
@@ -98,20 +98,20 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
   environment_->setOpcodeMap(opcodeMap_);
   environment_->setFilesystem(filesystem_);
   environment_->setLayout(vm_.layout());
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
   LuauEnvironment::Platform platform;
   platform.readClipboard = []() -> std::string {
-    char* text = u1_ios_clipboard_get();
+    char* text = u1_platform_clipboard_get();
     if (!text) return std::string();
     std::string value(text);
-    u1_ios_clipboard_free(text);
+    u1_platform_clipboard_free(text);
     return value;
   };
   platform.writeClipboard = [](std::string_view text) -> bool {
     const std::string owned(text);
-    return u1_ios_clipboard_set(owned.c_str()) != 0;
+    return u1_platform_clipboard_set(owned.c_str()) != 0;
   };
-  platform.isActive = []() -> bool { return u1_ios_is_active() != 0; };
+  platform.isActive = []() -> bool { return u1_platform_is_active() != 0; };
   platform.httpRequest = [](const HttpRequest& request, HttpResponse& response,
                             std::string& error) -> bool {
     std::string headerLines;
@@ -126,13 +126,13 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
     char* responseBody = nullptr;
     size_t responseBodyLength = 0;
     char* errorText = nullptr;
-    const int rc = u1_ios_http_request(
+    const int rc = u1_platform_http_request(
         request.method.c_str(), request.url.c_str(), headerLines.c_str(), request.body.data(),
         request.body.size(), request.timeoutMs, &status, &responseHeaders, &responseBody,
         &responseBodyLength, &errorText);
     if (rc != 0) {
       error = errorText ? std::string(errorText) : std::string("request failed");
-      if (errorText) u1_ios_http_free(errorText);
+      if (errorText) u1_platform_http_free(errorText);
       return false;
     }
     response.status = status;
@@ -158,23 +158,23 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
         start = end + 1;
       }
     }
-    if (responseHeaders) u1_ios_http_free(responseHeaders);
-    if (responseBody) u1_ios_http_free(responseBody);
+    if (responseHeaders) u1_platform_http_free(responseHeaders);
+    if (responseBody) u1_platform_http_free(responseBody);
     return true;
   };
   platform.consoleWrite = [](std::string_view text, int kind) {
     const std::string owned(text);
-    u1_ios_console_write(kind, owned.c_str());
+    u1_platform_console_write(kind, owned.c_str());
   };
-  platform.consoleClear = []() { u1_ios_console_clear(); };
+  platform.consoleClear = []() { u1_platform_console_clear(); };
   platform.consoleName = [](std::string_view name) {
     const std::string owned(name);
-    u1_ios_console_name(owned.c_str());
+    u1_platform_console_name(owned.c_str());
   };
   platform.messageBox = [](std::string_view text, std::string_view title) {
     const std::string ownedText(text);
     const std::string ownedTitle(title);
-    u1_ios_messagebox(ownedText.c_str(), ownedTitle.c_str());
+    u1_platform_messagebox(ownedText.c_str(), ownedTitle.c_str());
   };
   platform.customAsset = [](std::string_view path, std::string_view data, std::string& url,
                             std::string& error) -> bool {
@@ -182,48 +182,48 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
     const std::string ownedData(data);
     char* urlText = nullptr;
     char* errorText = nullptr;
-    const int rc = u1_ios_custom_asset(ownedPath.c_str(), ownedData.data(), ownedData.size(),
+    const int rc = u1_platform_custom_asset(ownedPath.c_str(), ownedData.data(), ownedData.size(),
                                        &urlText, &errorText);
     if (rc == 0) {
       error = errorText ? std::string(errorText) : std::string("failed");
-      if (errorText) u1_ios_http_free(errorText);
+      if (errorText) u1_platform_http_free(errorText);
       return false;
     }
     url = urlText ? std::string(urlText) : std::string();
-    if (urlText) u1_ios_http_free(urlText);
+    if (urlText) u1_platform_http_free(urlText);
     return true;
   };
   platform.drawCreate = [](int id, std::string_view type) {
     const std::string owned(type);
-    u1_ios_draw_create(id, owned.c_str());
+    u1_platform_draw_create(id, owned.c_str());
   };
   platform.drawUpdate = [](int id, std::string_view property, std::string_view value) {
     const std::string ownedProperty(property);
     const std::string ownedValue(value);
-    u1_ios_draw_update(id, ownedProperty.c_str(), ownedValue.c_str());
+    u1_platform_draw_update(id, ownedProperty.c_str(), ownedValue.c_str());
   };
-  platform.drawDestroy = [](int id) { u1_ios_draw_destroy(id); };
+  platform.drawDestroy = [](int id) { u1_platform_draw_destroy(id); };
   platform.webSocketOpen = [](std::string_view url, std::string& error) -> int {
     const std::string owned(url);
     char* errorText = nullptr;
-    const int id = u1_ios_ws_open(owned.c_str(), &errorText);
+    const int id = u1_platform_ws_open(owned.c_str(), &errorText);
     if (id <= 0) {
       error = errorText ? std::string(errorText) : std::string("connection failed");
-      if (errorText) u1_ios_http_free(errorText);
+      if (errorText) u1_platform_http_free(errorText);
       return 0;
     }
     return id;
   };
   platform.webSocketSend = [](int id, std::string_view data) -> bool {
-    return u1_ios_ws_send(id, data.data(), data.size()) != 0;
+    return u1_platform_ws_send(id, data.data(), data.size()) != 0;
   };
-  platform.webSocketClose = [](int id) { u1_ios_ws_close(id); };
+  platform.webSocketClose = [](int id) { u1_platform_ws_close(id); };
   platform.webSocketPoll = [](int& id, int& kind, std::string& payload) -> bool {
     char* text = nullptr;
-    const int rc = u1_ios_ws_poll(&id, &kind, &text);
+    const int rc = u1_platform_ws_poll(&id, &kind, &text);
     if (rc == 0) return false;
     payload = text ? std::string(text) : std::string();
-    if (text) u1_ios_http_free(text);
+    if (text) u1_platform_http_free(text);
     return true;
   };
   environment_->setPlatform(std::move(platform));

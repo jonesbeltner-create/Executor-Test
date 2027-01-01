@@ -178,7 +178,7 @@ u1_destroy(ctx);
 
 - Return convention: `0` success, negative error code on failure (`-U1_ERR_*`), positive required buffer size for string outputs when the buffer is too small. `u1_last_error()` gives the message.
 - iOS: `U1Context` in `ios/UnitedOne.h` wraps the C ABI for Swift/ObjC.
-- Android: `UnitedOneNative` in `android/UnitedOneNative.kt` maps 1:1 to `android/jni_bridge.cpp`.
+- Android: `UnitedOneNative` in `android/UnitedOneNative.kt` maps 1:1 to `android/jni_bridge.cpp`; the overlay/bridge (`android/UnitedOneOverlay.java`, `android/UnitedOneBridge.java`) talks to the native layer through `Java_com_unitedone_UnitedOneBridge_*`.
 
 ## Executor foundation
 
@@ -222,15 +222,22 @@ cmake -B build-ios -G Xcode \
 cmake --build build-ios --config Release
 ```
 
-Android (NDK r26+, arm64-v8a; builds `libunitedone_jni.so`):
+Android (NDK r27, arm64-v8a) — no Android Studio needed, the release pipeline
+builds `libUnitedOne.so` + the overlay dex, then patches and signs a Roblox APK
+(`docs/ANDROID_TESTING.md` has the full steps and status):
 
 ```bash
-cmake -B build-android -G Ninja \
-  -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
-  -DUNITEDONE_BUILD_SHARED=ON -DUNITEDONE_BUILD_TESTS=OFF
-cmake --build build-android
+wsl bash tools/android_cross/build_android_wsl.sh      # dist/libUnitedOne.so
+python tools/android_cross/build_android_java.py       # dist/unitedone-classes.dex
+wsl python3 tools/patch_apk.py --apk .scratch/android/roblox_latest.apk \
+  --lib dist/libUnitedOne.so --dex dist/unitedone-classes.dex \
+  --out dist/UnitedOne-android-unsigned.apk
+python tools/sign_apk.py --apk dist/UnitedOne-android-unsigned.apk --out dist/UnitedOne-android.apk
 ```
+
+Android still needs its offset set (`data/offsets_android_2_751_1608.json`,
+derived from the arm64 `libroblox.so` 2.751.1608) and an on-device test run —
+see `docs/ANDROID_TESTING.md`.
 
 Regenerate offsets after updating the reference dump:
 
@@ -245,7 +252,7 @@ node tools/check_offsets.mjs data/offsets_ios_reference.json
 1. **iOS offset set + on-device validation** — capture/verify iOS `RobloxLib` offsets for the sideloaded build (DataModel/Instance/TaskScheduler/FFlags + `Luau.lua_newthread`, `Luau.lua_pcall`, `ScriptContext.GlobalState`), then run the tester flow in `docs/IOS_TESTING.md`. Next after that: the iOS bytecode pipeline (vendored Luau compiler → Roblox opcode re-encoder via `OpcodeLookupTable` → `luau_load` capture hook → VM-thread dispatch), see `docs/IOS_REVERSING_NOTES.md`.
 2. **Luau environment library** — the Lua-side bindings that register the UNC/sUNC global functions (`getgenv`, `loadstring`, `hookfunction`, `newcclosure`, `getconnections`, `firesignal`, `request`, `readfile`, …) into the executor environment table, backed by the C++ registries here.
 3. **Signals / instance registry** — implement `firesignal`, `fireclickdetector`, `firetouchinterest`, `fireproximityprompt`, `getinstances`, `getnilinstances`, `getloadedmodules` on top of `SignalInspector`, the `Signals.*` / `Instance` offsets, and the app-side call ABI.
-4. **Android** — same validation flow with `libroblox.so` offsets.
+4. **Android** — the APK pipeline (native lib, overlay dex, DT_NEEDED patch, signing) is built; what remains is the arm64 `libroblox.so` 2.751.1608 offset set (`data/offsets_android_2_751_1608.json`) and an on-device run — see `docs/ANDROID_TESTING.md`.
 5. **UnitedOne UI** — the mobile frontend comes after the backend, as requested.
 
 See `docs/UNC_FOUNDATION.md` for the UNC/sUNC function-family coverage map.

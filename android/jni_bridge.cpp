@@ -52,7 +52,7 @@ JNIEXPORT jstring JNICALL Java_com_unitedone_core_UnitedOneNative_nativeLoadOffs
 }
 
 JNIEXPORT jstring JNICALL Java_com_unitedone_core_UnitedOneNative_nativeOffsetsJson(
-    JNIEnv*, jclass, jlong handle) {
+    JNIEnv* env, jclass, jlong handle) {
   const char* json = u1_offsets_json(contextFrom(handle));
   return json ? toJstring(env, json) : nullptr;
 }
