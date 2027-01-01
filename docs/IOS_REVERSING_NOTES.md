@@ -493,7 +493,7 @@ Live verification on the installed build (pid 1024, iPhone19,3, iOS 27.2.1 24B15
 
 Host suite: 1172 checks, 0 failures.
 
-### Debug proto + stack helpers — Closure/Proto/CallInfo layout in 2.751.1608 (host-tested, live verification pending)
+### Debug proto + stack helpers — Closure/Proto/CallInfo layout in 2.751.1608 (verified live 2026-12-31)
 
 The offset set now carries 109 entries. New RVAs (from `RobloxLib` 0x20cd2a8 / 0x20cd448 / 0x20cd52c / 0x20ce8ac):
 
@@ -523,7 +523,18 @@ Layout offsets (all overridable via `"Luau.<Name>"` entries, defaults in `LuauVm
 - **`debug.setstack(level, index, value)`**: copies the raw 16-byte TValue of argument 3 (from `L->base + 2*16`) into `ci->base + (index-1)*16`; raises `debug.setstack: index out of range` when the slot is outside the live window. Used by UNC (`return "fail", debug.setstack(1, 1, "success")` → returns `success`) and sUNC (`debug.setstack(2, 1, 100)` rewrites the parent frame's local).
 - C closures raise `debug.get*: C closures are not supported` (isC byte at Closure+5). Both `getproto` and `getprotos` return callable closures (UNC calls the non-activated result; sUNC notes inactive protos "should not be callable" — here they are real closures whose upvalues read as `nil`, not the live captured cells, since no GC scan of active closures is done).
 
-Host suite: 1285 checks, 0 failures (fake Closure/Proto/TString/CallInfo memory in `tests/test_main.cpp`).
+Optional arguments (`debug.getproto(f, i)` without `activated`, `debug.getstack(level)` without `index`) arrive on the C stack as `LUA_TNONE` (-1) rather than `nil`; both closures treat `type == -1` as absent (`kTypeNone`), otherwise `luaL_checktype` raised `missing argument #3 (boolean expected)`. Note Luau compiles with `-O1`, which inlines immutable constant locals (`local v = 10` disappears from the frame) — probes for `getstack`/`setstack` use parameters or runtime-computed locals.
+
+Live verification on the installed build (pid 1149, iPhone19,3, iOS 27.2.1 24B156, place `123974602339071`), 20/20 v5 checks + regressions 25/25 (v1) + 35/35 (v2) + 15/15 (v3) + 8/8 (v4 HTTP), 30/30 mixed stress requests in 1.24 s (41.5 ms/req), `listfiles()` empty, no new crash reports (latest `/Roblox-2026-12-31-154330.ips`):
+
+- `debug.getconstants(f)` for `print("Hello, world!")` → table, `constants[3] == "Hello, world!"`, `constants[1] == print` (the GETIMPORT constant resolved to the global's value by the loader, pushed as a raw TValue); `debug.getconstant(f, 3)` → `Hello, world!`, index 999 → `nil`, `getconstant(f, 1) == constants[1]` → true; number constants (`50000`, `60000`) found; `loadstring("return 50000")` constants → table with `50000`.
+- `debug.setconstant(f, idx, "success")` on `return "fail"` → `f()` returns `success`, `getconstant(f, idx)` → `success`; number constant `50000` → `42`; index 999 raises `out of range`.
+- C closures (`print`) rejected by all four proto helpers with `C closures are not supported`.
+- `debug.getprotos(test)` → table, `# == 2`, both entries callable (`11`, `22`); `debug.getproto(test, 1)` → function returning `true`; `debug.getproto(test, 1, true)` → table `{ [1] = function }`, `# == 1`, callable; bad index raises `out of range`; nested proto of a proto (`outer → mid → leaf`) → `leaf()` returns 77; `debug.info` on a fresh proto closure reports arity 0 and a string source.
+- `debug.getstack(1, 1)` in `probe(x)` → `ab` (parameter), `debug.getstack(1)` → table with `all[1] == "ab"`; `debug.setstack(1, 1, "success")` in `return "fail", debug.setstack(1, 1, "success")` → `success`; `debug.setstack(2, 1, 100)` rewrites the parent's parameter (`outer(seed)` returning `v + seed` → `110`); `debug.getstack(2)` from a nested closure reads the parent's registers (`function,Hello,6,Hello,6`).
+- Error paths: `debug.getstack(0, 1)` → `C closures are not supported`; level 99 → `level out of range`; `debug.setstack(1, 99, 1)` → `index out of range`.
+
+Host suite: 1292 checks, 0 failures (fake Closure/Proto/TString/CallInfo memory in `tests/test_main.cpp`).
 
 ### lua_State layout in 2.751.1608
 

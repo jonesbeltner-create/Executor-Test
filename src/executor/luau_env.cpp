@@ -19,6 +19,7 @@ constexpr int kGlobalsIndex = -10002;
 constexpr int kUpvalue1 = kGlobalsIndex - 1;  // lua_upvalueindex(1)
 
 // Lua type tags (lua.h).
+constexpr int kTypeNone = -1;  // LUA_TNONE: argument not present
 constexpr int kTypeNil = 0;
 constexpr int kTypeBoolean = 1;
 constexpr int kTypeString = 5;
@@ -758,7 +759,8 @@ int u1GetProto(State* L) {
   g_api->checktype(L, 1, kTypeFunction);
   const int index = g_api->checkinteger(L, 2);
   bool activated = false;
-  if (g_api->type(L, 3) != kTypeNil) {
+  const int activatedType = g_api->type(L, 3);
+  if (activatedType != kTypeNil && activatedType != kTypeNone) {
     g_api->checktype(L, 3, kTypeBoolean);
     activated = g_api->toboolean(L, 3) != 0;
   }
@@ -890,7 +892,8 @@ bool resolveFrame(State* L, int level, const char* name, char** baseOut, char** 
 
 int u1GetStack(State* L) {
   const int level = g_api->checkinteger(L, 1);
-  const bool hasIndex = g_api->type(L, 2) != kTypeNil;
+  const int indexType = g_api->type(L, 2);
+  const bool hasIndex = indexType != kTypeNil && indexType != kTypeNone;
   int index = 0;
   if (hasIndex) index = g_api->checkinteger(L, 2);
   char* base = nullptr;

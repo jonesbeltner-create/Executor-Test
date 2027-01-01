@@ -2777,6 +2777,11 @@ void testLuauEnvironment() {
     g_fakeLuau.newClosureCalls = 0;
     CHECK_EQ(fn("getproto")(state), 1);
     CHECK_EQ(g_fakeLuau.newClosureCalls, 1);
+    // Missing optional argument arrives as LUA_TNONE (-1), not nil.
+    g_fakeLuau.argTypes = {7, 0, -1};
+    g_fakeLuau.newClosureCalls = 0;
+    CHECK_EQ(fn("getproto")(state), 1);
+    CHECK_EQ(g_fakeLuau.newClosureCalls, 1);
     g_fakeLuau.argTypes = {7, 0, 1};
     g_fakeLuau.argBooleans = {0, 0, 1};
     g_fakeLuau.newClosureCalls = 0;
@@ -2885,7 +2890,7 @@ void testLuauEnvironment() {
     g_fakeLuau.pushNilCount = 0;
     CHECK_EQ(fn("getstack")(state), 1);
     CHECK_EQ(g_fakeLuau.pushNilCount, 1);
-    // getstack(1) -> table of the four live registers.
+    // getstack(1) -> table of the four live registers (nil or LUA_TNONE).
     g_fakeLuau.argTypes = {0, 0};
     g_fakeLuau.modelTables = true;
     g_fakeLuau.stack.clear();
@@ -2901,6 +2906,14 @@ void testLuauEnvironment() {
         CHECK_EQ(table[3], std::string("true"));
       }
     }
+    g_fakeLuau.modelTables = false;
+    g_fakeLuau.argTypes = {0, -1};
+    g_fakeLuau.stack.clear();
+    g_fakeLuau.tables.clear();
+    g_fakeLuau.modelTables = true;
+    CHECK_EQ(fn("getstack")(state), 1);
+    CHECK_EQ(g_fakeLuau.tables.size(), size_t(1));
+    if (!g_fakeLuau.tables.empty()) CHECK_EQ(g_fakeLuau.tables[0].size(), size_t(4));
     g_fakeLuau.modelTables = false;
     // level 0 is the C closure itself -> rejected; out-of-range levels raise.
     g_fakeLuau.argTypes = {0, 3};

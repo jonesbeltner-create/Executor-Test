@@ -94,6 +94,16 @@ attached and executed against the live game:
   `https://example.com` → 200 with `Example Domain`, POST echo with body and
   custom header, `/status/404` → `Success=false, StatusCode=404`, transport
   error raises `request: ...`.
+- Latest install (2026-12-31, debug proto + stack helpers): offsets set has 109
+  entries (adds `Luau.luaF_newLclosure`, `luaF_findupval`, `luaF_close`,
+  `luaC_barrier` and the `Luau.Closure*`/`Proto*`/`TValue*`/`TString*`/
+  `State*`/`CallInfo*` layout offsets). The wrapped `debug` table now also has
+  `debug.getconstants`, `debug.getconstant`, `debug.setconstant`,
+  `debug.getprotos`, `debug.getproto` (with `activated=true` → `{ [1] = func }`)
+  and `debug.getstack`/`debug.setstack`. Verified live in-game (place
+  `123974602339071`): 20/20 new checks + 25/25 + 35/35 + 15/15 + 8/8 previous
+  suites + 30/30 stress requests in 1.24 s, workspace clean, no new crash
+  reports.
 
 Note for free-account testers: iOS blocks **OTA** (`itms-services://`) installs
 of apps signed with a free-account profile (`LocalProvision = true`) — the
