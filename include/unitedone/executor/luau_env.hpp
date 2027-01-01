@@ -85,6 +85,28 @@ class LuauEnvironment {
   void setLayout(const LuauVm::Layout& layout) { layout_ = layout; }
   const LuauVm::Layout& layout() const { return layout_; }
 
+  // Thread identity (getthreadidentity/setthreadidentity). The identity lives
+  // in the Roblox thread data object (L + Luau.StateThreadData): int identity
+  // at Luau.ThreadDataIdentity and the capability mask at
+  // Luau.ThreadDataCapabilities. initializeThreadIdentity gives a freshly
+  // created executor thread its starting identity and the unsandboxed script
+  // capabilities Roblox grants that identity.
+  bool initializeThreadIdentity(void* thread, int identity) const;
+  // Applies the thread's identity/capabilities to the calling OS thread's
+  // security context (the same context Roblox's script scheduler pushes
+  // around lua_resume) so Roblox's capability checks observe them.
+  // `snapshot` must hold 0x38 bytes (16-byte aligned); restore it with
+  // leaveThreadContext.
+  bool enterThreadContext(void* thread, void* snapshot) const;
+  void leaveThreadContext(void* snapshot) const;
+  // Roblox's capability check for a Lua frame ANDs the thread capabilities
+  // with the mask referenced by the frame's prototype userdata
+  // (Proto + Luau.ProtoUserdata). luau_load leaves it null, which selects the
+  // engine default object (zero capabilities); grantProtoCapabilities points
+  // the prototype tree loaded from `closure` at an unrestricted mask so the
+  // thread identity alone decides what the script may do.
+  void grantProtoCapabilities(void* closure) const;
+
   // Globals registered by install(), in registration order.
   static const char* const* globalNames();
 
@@ -93,6 +115,7 @@ class LuauEnvironment {
   std::optional<OpcodeMap> opcodeMap_;
   LuauVm::Layout layout_;
   void* installedState_ = nullptr;
+  void applyProtoCapabilities(void* proto) const;
   SandboxFilesystem* filesystem_ = nullptr;
   Platform platform_;
   bool globalEnvReady_ = false;

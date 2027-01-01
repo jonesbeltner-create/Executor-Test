@@ -89,7 +89,7 @@ class Environment {
   std::string clipboard_;
   HttpHandler httpHandler_;
   std::unordered_map<void*, void*> globalEnvironments_;
-  int identity_ = 2;
+  int identity_ = 8;
 };
 
 }  // namespace unitedone::executor

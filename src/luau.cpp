@@ -60,6 +60,10 @@ LuauVm LuauVm::fromGame(const Game& game) {
   bind(vm.api_.findupval, "luaF_findupval");
   bind(vm.api_.closeupvals, "luaF_close");
   bind(vm.api_.barrier, "luaC_barrier");
+  bind(vm.api_.identityCapabilities, "IdentityCapabilities");
+  bind(vm.api_.currentThreadContext, "CurrentThreadContext");
+  bind(vm.api_.enterThreadContext, "EnterThreadContext");
+  bind(vm.api_.leaveThreadContext, "LeaveThreadContext");
   bind(vm.api_.pushnil, "lua_pushnil");
   bind(vm.api_.pushnumber, "lua_pushnumber");
   bind(vm.api_.pushinteger, "lua_pushinteger");
@@ -117,6 +121,7 @@ LuauVm LuauVm::fromGame(const Game& game) {
   layoutField(vm.layout_.protoProtos, "ProtoProtos");
   layoutField(vm.layout_.protoProtoCount, "ProtoProtoCount");
   layoutField(vm.layout_.protoNups, "ProtoNups");
+  layoutField(vm.layout_.protoUserdata, "ProtoUserdata");
   layoutField(vm.layout_.tvalueTag, "TValueTag");
   layoutField(vm.layout_.tvalueSize, "TValueSize");
   layoutField(vm.layout_.tstringData, "TStringData");
@@ -127,6 +132,10 @@ LuauVm LuauVm::fromGame(const Game& game) {
   layoutField(vm.layout_.stateBaseCi, "StateBaseCi");
   layoutField(vm.layout_.callInfoSize, "CallInfoSize");
   layoutField(vm.layout_.callInfoFunc, "CallInfoFunc");
+  layoutField(vm.layout_.stateThreadData, "StateThreadData");
+  layoutField(vm.layout_.threadDataIdentity, "ThreadDataIdentity");
+  layoutField(vm.layout_.threadDataCapabilities, "ThreadDataCapabilities");
+  layoutField(vm.layout_.threadContextState, "ThreadContextState");
 
   return vm;
 }
@@ -177,6 +186,10 @@ std::vector<std::string> LuauVm::invalidEntryPoints() const {
   check("luaF_findupval", api_.findupval);
   check("luaF_close", api_.closeupvals);
   check("luaC_barrier", api_.barrier);
+  check("IdentityCapabilities", api_.identityCapabilities);
+  check("CurrentThreadContext", api_.currentThreadContext);
+  check("EnterThreadContext", api_.enterThreadContext);
+  check("LeaveThreadContext", api_.leaveThreadContext);
   check("lua_pushnil", api_.pushnil);
   check("lua_pushnumber", api_.pushnumber);
   check("lua_pushinteger", api_.pushinteger);

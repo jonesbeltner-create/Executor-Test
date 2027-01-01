@@ -905,9 +905,10 @@ void testEnvironment() {
   CHECK(!hooks.find(hook.id)->active);
 
   executor::Environment env;
+  CHECK_EQ(env.identity(), 8);
+  env.setIdentity(2);
   CHECK_EQ(env.identity(), 2);
   env.setIdentity(8);
-  CHECK_EQ(env.identity(), 8);
 
   bool clipboardCalled = false;
   std::string clipboardSeen;
@@ -1115,6 +1116,8 @@ void testCApiReal() {
                         sizeof(buffer)) < 0);
   CHECK(std::string(u1_last_error(ctx)).find("HTTP handler") != std::string::npos);
 
+  CHECK_EQ(u1_get_identity(ctx), 8);
+  CHECK_EQ(u1_set_identity(ctx, 2), 0);
   CHECK_EQ(u1_get_identity(ctx), 2);
   CHECK_EQ(u1_set_identity(ctx, 8), 0);
   CHECK_EQ(u1_get_identity(ctx), 8);
@@ -1562,6 +1565,13 @@ struct FakeLuauVm {
   int newClosureCalls = 0;
   int findUpvalCalls = 0;
   int closeUpvalCalls = 0;
+  std::vector<int> capabilityIdentities;
+  unsigned char* threadContext = nullptr;
+  int enterContextCalls = 0;
+  int leaveContextCalls = 0;
+  std::vector<void*> contextSnapshots;
+  std::vector<void*> contextThreads;
+  void* toThreadResult = nullptr;
   const void* lastPushedPointer = nullptr;
   std::vector<const void*> argPointers;
   std::vector<LuauVm::CFunc> argCFunctions;
@@ -1591,7 +1601,10 @@ struct FakeLuauVm {
 } g_fakeLuau;
 
 char g_fakeClosureObjects[512];
-char g_fakeLoadedChunkObject;
+alignas(8) unsigned char g_fakeLoadedChunkObject[0x40];
+alignas(8) unsigned char g_fakeLoadedProto[0x100];
+alignas(8) unsigned char g_fakeLoadedChildProto[0x100];
+void* g_fakeLoadedChildProtos[1] = {g_fakeLoadedChildProto};
 char g_fakeClonedClosureObject;
 char g_fakeNewClosureObject[0x1200];
 char g_fakeUpvalueObject[0x40];
@@ -1687,6 +1700,45 @@ void fakeBarrier(LuauVm::State*, void* parent, void* child) {
   g_fakeLuau.barriers.emplace_back(parent, child);
   g_fakeLuau.ops.push_back("barrier");
 }
+int64_t fakeIdentityCapabilities(const void* context) {
+  int identity = 0;
+  if (context) std::memcpy(&identity, context, sizeof(identity));
+  g_fakeLuau.capabilityIdentities.push_back(identity);
+  g_fakeLuau.ops.push_back("identitycaps:" + std::to_string(identity));
+  static const uint64_t table[13] = {
+      0x2000000000000003ULL, 0x0000000000000000ULL, 0x300000000000000bULL,
+      0x2000000000000003ULL, 0x2000000000000001ULL, 0x700000000000000bULL,
+      0x200000000000003fULL, 0x200000000000003fULL, 0x000000000000000cULL,
+      0x6000000000000003ULL, 0x2000000000000000ULL, 0x1000000000000000ULL,
+      0x000000000000000cULL,
+  };
+  if (identity >= 1 && identity <= 13) return static_cast<int64_t>(table[identity - 1]);
+  return 0;
+}
+void* fakeCurrentThreadContext() {
+  g_fakeLuau.ops.push_back("currentcontext");
+  return g_fakeLuau.threadContext;
+}
+void fakeEnterThreadContext(void* snapshot, LuauVm::State* thread) {
+  ++g_fakeLuau.enterContextCalls;
+  g_fakeLuau.contextSnapshots.push_back(snapshot);
+  g_fakeLuau.contextThreads.push_back(thread);
+  g_fakeLuau.ops.push_back("entercontext");
+  if (snapshot) std::memset(snapshot, 0x5a, 0x38);
+}
+void fakeLeaveThreadContext(void* snapshot) {
+  ++g_fakeLuau.leaveContextCalls;
+  g_fakeLuau.contextSnapshots.push_back(snapshot);
+  g_fakeLuau.ops.push_back("leavecontext");
+}
+LuauVm::State* fakeToThread(LuauVm::State*, int index) {
+  g_fakeLuau.ops.push_back("tothread:" + std::to_string(index));
+  return static_cast<LuauVm::State*>(g_fakeLuau.toThreadResult);
+}
+void fakeWhere(LuauVm::State*, int level) {
+  g_fakeLuau.ops.push_back("where:" + std::to_string(level));
+  g_fakeLuau.stack.push_back({0, "test:1: ", -1});
+}
 void fakePushValue(LuauVm::State*, int index) {
   g_fakeLuau.values.push_back(index);
   g_fakeLuau.ops.push_back("pushvalue:" + std::to_string(index));
@@ -1739,7 +1791,19 @@ int fakeLoad(LuauVm::State*, const char* name, const char* data, size_t size, in
   g_fakeLuau.loadedName = name ? name : "";
   g_fakeLuau.loadedBytecode.assign(data ? data : "", size);
   g_fakeLuau.ops.push_back("load:" + g_fakeLuau.loadedName);
-  if (g_fakeLuau.loadStatus == 0) g_fakeLuau.lastPushedPointer = &g_fakeLoadedChunkObject;
+  if (g_fakeLuau.loadStatus == 0) {
+    const LuauVm::Layout layout{};
+    auto put = [](void* base, uint64_t offset, const auto& value) {
+      std::memcpy(static_cast<char*>(base) + offset, &value, sizeof(value));
+    };
+    std::memset(g_fakeLoadedChunkObject, 0, sizeof(g_fakeLoadedChunkObject));
+    std::memset(g_fakeLoadedProto, 0, sizeof(g_fakeLoadedProto));
+    std::memset(g_fakeLoadedChildProto, 0, sizeof(g_fakeLoadedChildProto));
+    put(g_fakeLoadedChunkObject, layout.closureProto, static_cast<void*>(g_fakeLoadedProto));
+    put(g_fakeLoadedProto, layout.protoProtos, static_cast<void*>(g_fakeLoadedChildProtos));
+    put(g_fakeLoadedProto, layout.protoProtoCount, int32_t(1));
+    g_fakeLuau.lastPushedPointer = g_fakeLoadedChunkObject;
+  }
   return g_fakeLuau.loadStatus;
 }
 const char* fakeTolstring(LuauVm::State*, int index, size_t* length) {
@@ -1944,6 +2008,12 @@ void testLuauEnvironment() {
   api.findupval = fakeFindUpval;
   api.closeupvals = fakeCloseUpvals;
   api.barrier = fakeBarrier;
+  api.identityCapabilities = fakeIdentityCapabilities;
+  api.currentThreadContext = fakeCurrentThreadContext;
+  api.enterThreadContext = fakeEnterThreadContext;
+  api.leaveThreadContext = fakeLeaveThreadContext;
+  api.tothread = fakeToThread;
+  api.where = fakeWhere;
 
   int fakeState = 0;
   executor::LuauEnvironment env(api);
@@ -1957,7 +2027,7 @@ void testLuauEnvironment() {
   const char* const* names = executor::LuauEnvironment::globalNames();
   size_t nameCount = 0;
   while (names[nameCount]) ++nameCount;
-  CHECK_EQ(nameCount, size_t(42));
+  CHECK_EQ(nameCount, size_t(50));
   CHECK_EQ(g_fakeLuau.globals.size(), nameCount);
   for (size_t i = 0; i < g_fakeLuau.globals.size() && i < nameCount; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
@@ -1973,10 +2043,14 @@ void testLuauEnvironment() {
   // is built.
   for (size_t i = 0; i < nameCount; ++i) {
     const std::string name = names[i];
-    if (name == "toclipboard" || name == "http_request") continue;
+    if (name == "toclipboard" || name == "http_request" || name == "getidentity" ||
+        name == "getthreadcontext" || name == "get_thread_identity" || name == "setidentity" ||
+        name == "setthreadcontext" || name == "set_thread_identity") {
+      continue;
+    }
     CHECK(registeredIndex(names[i]) != static_cast<size_t>(-1));
   }
-  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 13);
+  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 8);
   CHECK_EQ(g_fakeLuau.registered.size(), g_fakeLuau.functions.size());
   CHECK_EQ(g_fakeLuau.closurePointers.size(), g_fakeLuau.functions.size());
   // getgenv table: __index wired to the game globals, anchored in the globals;
@@ -2019,6 +2093,16 @@ void testLuauEnvironment() {
   CHECK_EQ(indexMetatableCount, 4);
   CHECK_EQ(g_fakeLuau.setMetatableCalls, 4);
   CHECK_EQ(g_fakeLuau.setTopValue, 0);
+  // The coroutine table wraps create/resume/wrap; wrap is a two-upvalue
+  // closure over the wrapped create/resume so it switches thread context.
+  int coroutineFields = 0;
+  for (const auto& field : g_fakeLuau.fieldSets) {
+    if (field.first == -2 &&
+        (field.second == "create" || field.second == "resume" || field.second == "wrap")) {
+      ++coroutineFields;
+    }
+  }
+  CHECK_EQ(coroutineFields, 3);
 
   auto fnIndex = [&](const char* name) -> size_t { return registeredIndex(name); };
   auto fn = [&](const char* name) -> LuauVm::CFunc {
@@ -2073,7 +2157,19 @@ void testLuauEnvironment() {
   CHECK(!g_fakeLuau.loadedBytecode.empty());
   CHECK(looksLikeLuauBytecode(g_fakeLuau.loadedBytecode));
   // The loaded chunk is an executor closure and runs in the executor env.
-  CHECK(env.isExecutorClosure(&g_fakeLoadedChunkObject));
+  CHECK(env.isExecutorClosure(g_fakeLoadedChunkObject));
+  // The prototype tree is granted the unrestricted capability mask through
+  // Proto.userdata (Roblox's Lua-frame capability check ANDs it in).
+  {
+    const LuauVm::Layout layout{};
+    void* protoMask = nullptr;
+    std::memcpy(&protoMask, g_fakeLoadedProto + layout.protoUserdata, sizeof(void*));
+    CHECK(protoMask != nullptr);
+    if (protoMask) CHECK_EQ(*static_cast<uint64_t*>(protoMask), ~uint64_t{0});
+    void* childMask = nullptr;
+    std::memcpy(&childMask, g_fakeLoadedChildProto + layout.protoUserdata, sizeof(void*));
+    CHECK(childMask == protoMask);
+  }
   CHECK_EQ(g_fakeLuau.setFenvCalls, 1);
   CHECK_EQ(g_fakeLuau.setFenvIndex, -2);
   // With an opcode map set, loadstring encodes the chunk for the build.
@@ -2161,7 +2257,7 @@ void testLuauEnvironment() {
   g_fakeLuau.argPointers = {g_fakeLuau.closurePointers[fnIndex("getgenv")]};
   CHECK_EQ(fn("isexecutorclosure")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.booleans.back(), 1);
-  g_fakeLuau.argPointers = {&g_fakeLoadedChunkObject};
+  g_fakeLuau.argPointers = {g_fakeLoadedChunkObject};
   CHECK_EQ(fn("isexecutorclosure")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.booleans.back(), 1);
   int foreignFunction = 0;
@@ -2409,7 +2505,7 @@ void testLuauEnvironment() {
   CHECK_EQ(g_fakeLuau.loadedName, std::string("@script.luau"));
   CHECK(looksLikeLuauBytecode(g_fakeLuau.loadedBytecode));
   CHECK_EQ(g_fakeLuau.setFenvCalls, 1);
-  CHECK(env.isExecutorClosure(&g_fakeLoadedChunkObject));
+  CHECK(env.isExecutorClosure(g_fakeLoadedChunkObject));
   // Missing files return nil, message and never call lua_load.
   g_fakeLuau.argStrings = {"missing.luau"};
   g_fakeLuau.pushNilCount = 0;
@@ -2950,6 +3046,237 @@ void testLuauEnvironment() {
     g_fakeLuau.checkInts[1] = 4;
   }
 
+  // getthreadidentity / setthreadidentity read/write the Roblox thread data
+  // (L + StateThreadData -> int identity at +ThreadDataIdentity, capability
+  // mask at +ThreadDataCapabilities) and re-apply the OS thread's security
+  // context when it currently belongs to the thread.
+  {
+    const LuauVm::Layout layout{};
+    alignas(16) unsigned char fakeStateBytes[0x80] = {};
+    auto* state = reinterpret_cast<LuauVm::State*>(fakeStateBytes);
+    alignas(16) unsigned char fakeThreadData[0xb8] = {};
+    alignas(16) unsigned char fakeContext[0x40] = {};
+    auto put = [](void* base, uint64_t offset, const auto& value) {
+      std::memcpy(static_cast<char*>(base) + offset, &value, sizeof(value));
+    };
+    auto get = [](const void* base, uint64_t offset, auto& out) {
+      std::memcpy(&out, static_cast<const char*>(base) + offset, sizeof(out));
+    };
+    put(fakeStateBytes, layout.stateThreadData, static_cast<void*>(fakeThreadData));
+    put(fakeThreadData, layout.threadDataIdentity, int32_t(8));
+    put(fakeThreadData, layout.threadDataCapabilities, uint64_t(0x203fffffffffff3fULL));
+    g_fakeLuau.threadContext = fakeContext;
+
+    // getthreadidentity -> the identity stored in the thread data (8).
+    g_fakeLuau.integers.clear();
+    CHECK_EQ(fn("getthreadidentity")(state), 1);
+    CHECK_EQ(g_fakeLuau.integers.back(), 8);
+    // Aliases are bound to the same closure (no separate registration) and
+    // appear in the globals right after their primary name.
+    CHECK_EQ(fnIndex("getidentity"), static_cast<size_t>(-1));
+    CHECK_EQ(fnIndex("getthreadcontext"), static_cast<size_t>(-1));
+    CHECK_EQ(fnIndex("get_thread_identity"), static_cast<size_t>(-1));
+    CHECK_EQ(fnIndex("setidentity"), static_cast<size_t>(-1));
+    CHECK_EQ(fnIndex("setthreadcontext"), static_cast<size_t>(-1));
+    CHECK_EQ(fnIndex("set_thread_identity"), static_cast<size_t>(-1));
+    {
+      const std::vector<std::string> expected = {
+          "getthreadidentity", "getidentity", "getthreadcontext", "get_thread_identity",
+          "setthreadidentity", "setidentity", "setthreadcontext", "set_thread_identity"};
+      size_t start = g_fakeLuau.globals.size();
+      for (size_t i = 0; i < g_fakeLuau.globals.size(); ++i) {
+        if (g_fakeLuau.globals[i] == "getthreadidentity") {
+          start = i;
+          break;
+        }
+      }
+      CHECK(start + expected.size() <= g_fakeLuau.globals.size());
+      for (size_t i = 0; i < expected.size() && start + i < g_fakeLuau.globals.size(); ++i) {
+        CHECK_EQ(g_fakeLuau.globals[start + i], expected[i]);
+      }
+    }
+
+    // Without thread data the identity reads as 0.
+    put(fakeStateBytes, layout.stateThreadData, static_cast<void*>(nullptr));
+    g_fakeLuau.integers.clear();
+    CHECK_EQ(fn("getthreadidentity")(state), 1);
+    CHECK_EQ(g_fakeLuau.integers.back(), 0);
+    put(fakeStateBytes, layout.stateThreadData, static_cast<void*>(fakeThreadData));
+
+    // setthreadidentity(2): identity + capability mask from the identity table.
+    g_fakeLuau.checkInts[0] = 2;
+    g_fakeLuau.capabilityIdentities.clear();
+    g_fakeLuau.enterContextCalls = 0;
+    put(fakeContext, layout.threadContextState, static_cast<void*>(&fakeContext));
+    CHECK_EQ(fn("setthreadidentity")(state), 0);
+    int32_t identity = 0;
+    uint64_t caps = 0;
+    get(fakeThreadData, layout.threadDataIdentity, identity);
+    get(fakeThreadData, layout.threadDataCapabilities, caps);
+    CHECK_EQ(identity, 2);
+    CHECK_EQ(caps, uint64_t(0x003fffffffffff00ULL));
+    CHECK_EQ(g_fakeLuau.capabilityIdentities.size(), size_t(1));
+    CHECK_EQ(g_fakeLuau.capabilityIdentities[0], 2);
+    // The security context belongs to another thread -> not re-applied.
+    CHECK_EQ(g_fakeLuau.enterContextCalls, 0);
+    // setthreadidentity(8) with the context owned by this thread -> re-applied.
+    g_fakeLuau.checkInts[0] = 8;
+    put(fakeContext, layout.threadContextState, static_cast<void*>(state));
+    CHECK_EQ(fn("setthreadidentity")(state), 0);
+    get(fakeThreadData, layout.threadDataIdentity, identity);
+    get(fakeThreadData, layout.threadDataCapabilities, caps);
+    CHECK_EQ(identity, 8);
+    CHECK_EQ(caps, uint64_t(0x203fffffffffff3fULL));
+    CHECK_EQ(g_fakeLuau.enterContextCalls, 1);
+    CHECK_EQ(g_fakeLuau.contextThreads.back(), state);
+    // Arbitrary identities are accepted (sUNC sets 999999): the identity bits
+    // are dropped while the sandbox capabilities stay.
+    g_fakeLuau.checkInts[0] = 999999;
+    CHECK_EQ(fn("setthreadidentity")(state), 0);
+    get(fakeThreadData, layout.threadDataIdentity, identity);
+    get(fakeThreadData, layout.threadDataCapabilities, caps);
+    CHECK_EQ(identity, 999999);
+    CHECK_EQ(caps, uint64_t(0x003fffffffffff00ULL));
+    // Identity 3 grants RobloxPlace (0xb) plus the high identity bits.
+    g_fakeLuau.checkInts[0] = 3;
+    CHECK_EQ(fn("setthreadidentity")(state), 0);
+    get(fakeThreadData, layout.threadDataCapabilities, caps);
+    CHECK_EQ(caps, uint64_t(0x303fffffffffff0bULL));
+    // Without thread data setthreadidentity is a no-op.
+    put(fakeStateBytes, layout.stateThreadData, static_cast<void*>(nullptr));
+    g_fakeLuau.enterContextCalls = 0;
+    g_fakeLuau.checkInts[0] = 5;
+    CHECK_EQ(fn("setthreadidentity")(state), 0);
+    CHECK_EQ(g_fakeLuau.enterContextCalls, 0);
+
+    // initializeThreadIdentity gives a new executor thread the default
+    // identity and the unsandboxed script capabilities plus its table entry.
+    alignas(16) unsigned char newStateBytes[0x80] = {};
+    auto* newState = reinterpret_cast<LuauVm::State*>(newStateBytes);
+    alignas(16) unsigned char newThreadData[0xb8] = {};
+    put(newStateBytes, layout.stateThreadData, static_cast<void*>(newThreadData));
+    CHECK(env.initializeThreadIdentity(newState, 8));
+    get(newThreadData, layout.threadDataIdentity, identity);
+    get(newThreadData, layout.threadDataCapabilities, caps);
+    CHECK_EQ(identity, 8);
+    CHECK_EQ(caps, uint64_t(0x203fffffffffff3fULL));
+    CHECK(env.initializeThreadIdentity(newState, 2));
+    get(newThreadData, layout.threadDataCapabilities, caps);
+    CHECK_EQ(caps, uint64_t(0x003fffffffffff00ULL));
+    alignas(16) unsigned char bareStateBytes[0x80] = {};
+    CHECK(!env.initializeThreadIdentity(bareStateBytes, 8));
+
+    // enterThreadContext / leaveThreadContext push and pop the thread's
+    // security context (no thread data -> nothing applied).
+    alignas(16) unsigned char snapshot[0x40] = {};
+    g_fakeLuau.enterContextCalls = 0;
+    g_fakeLuau.leaveContextCalls = 0;
+    CHECK(env.enterThreadContext(newState, snapshot));
+    CHECK_EQ(g_fakeLuau.enterContextCalls, 1);
+    CHECK_EQ(g_fakeLuau.contextThreads.back(), newState);
+    CHECK_EQ(g_fakeLuau.contextSnapshots.back(), static_cast<void*>(snapshot));
+    env.leaveThreadContext(snapshot);
+    CHECK_EQ(g_fakeLuau.leaveContextCalls, 1);
+    CHECK_EQ(g_fakeLuau.contextSnapshots.back(), static_cast<void*>(snapshot));
+    CHECK(!env.enterThreadContext(bareStateBytes, snapshot));
+    CHECK_EQ(g_fakeLuau.enterContextCalls, 1);
+    g_fakeLuau.threadContext = nullptr;
+
+    // coroutine.resume switches into the resumed coroutine's thread context
+    // and restores the caller's context afterwards.
+    alignas(16) unsigned char coStateBytes[0x80] = {};
+    auto* coState = reinterpret_cast<LuauVm::State*>(coStateBytes);
+    alignas(16) unsigned char coThreadData[0xb8] = {};
+    put(coStateBytes, layout.stateThreadData, static_cast<void*>(coThreadData));
+    g_fakeLuau.argTypes = {9};
+    g_fakeLuau.toThreadResult = coState;
+    g_fakeLuau.getTopValue = 2;
+    g_fakeLuau.enterContextCalls = 0;
+    g_fakeLuau.leaveContextCalls = 0;
+    g_fakeLuau.ops.clear();
+    CHECK_EQ(fn("resume")(&fakeState), 2);
+    CHECK_EQ(g_fakeLuau.enterContextCalls, 1);
+    CHECK_EQ(g_fakeLuau.contextThreads.back(), coState);
+    CHECK_EQ(g_fakeLuau.leaveContextCalls, 1);
+    {
+      int enterIndex = -1;
+      int callIndex = -1;
+      int leaveIndex = -1;
+      for (size_t i = 0; i < g_fakeLuau.ops.size(); ++i) {
+        if (g_fakeLuau.ops[i] == "entercontext") enterIndex = static_cast<int>(i);
+        if (g_fakeLuau.ops[i] == "call:2:-1") callIndex = static_cast<int>(i);
+        if (g_fakeLuau.ops[i] == "leavecontext") leaveIndex = static_cast<int>(i);
+      }
+      CHECK(enterIndex >= 0 && callIndex > enterIndex && leaveIndex > callIndex);
+    }
+    // Not a coroutine thread -> forwarded without a context switch.
+    g_fakeLuau.toThreadResult = nullptr;
+    g_fakeLuau.enterContextCalls = 0;
+    g_fakeLuau.leaveContextCalls = 0;
+    CHECK_EQ(fn("resume")(&fakeState), 2);
+    CHECK_EQ(g_fakeLuau.enterContextCalls, 0);
+    CHECK_EQ(g_fakeLuau.leaveContextCalls, 0);
+
+    // coroutine.wrap creates the coroutine through the wrapped create and
+    // returns a two-upvalue invoker over the wrapped resume.
+    g_fakeLuau.argTypes = {7};
+    g_fakeLuau.getTopValue = 1;
+    g_fakeLuau.values.clear();
+    g_fakeLuau.ops.clear();
+    CHECK_EQ(fn("wrap")(&fakeState), 1);
+    const size_t invokeIndex = g_fakeLuau.registered.size() - 1;
+    CHECK_EQ(g_fakeLuau.registered[invokeIndex], std::string("wrap"));
+    CHECK_EQ(g_fakeLuau.nupvalues[invokeIndex], 2);
+    CHECK_EQ(g_fakeLuau.values.size(), size_t(3));
+    if (g_fakeLuau.values.size() == 3) {
+      CHECK_EQ(g_fakeLuau.values[0], -10003);  // wrapped coroutine.create
+      CHECK_EQ(g_fakeLuau.values[1], -1);      // coroutine thread
+      CHECK_EQ(g_fakeLuau.values[2], -10004);  // wrapped coroutine.resume
+    }
+    {
+      int insertIndex = -1;
+      int callIndex = -1;
+      int setTopIndex = -1;
+      for (size_t i = 0; i < g_fakeLuau.ops.size(); ++i) {
+        if (g_fakeLuau.ops[i] == "insert:1") insertIndex = static_cast<int>(i);
+        if (g_fakeLuau.ops[i] == "call:1:1") callIndex = static_cast<int>(i);
+        if (g_fakeLuau.ops[i] == "settop:1") setTopIndex = static_cast<int>(i);
+      }
+      CHECK(insertIndex >= 0 && callIndex > insertIndex && setTopIndex > callIndex);
+    }
+    auto invoke = g_fakeLuau.functions[invokeIndex];
+    // Success path: resume returned true, "ok", 42 -> the results are returned.
+    g_fakeLuau.modelTables = true;
+    g_fakeLuau.stack.clear();
+    g_fakeLuau.stack.push_back({0, "true", -1});
+    g_fakeLuau.stack.push_back({0, "ok", -1});
+    g_fakeLuau.stack.push_back({0, "42", -1});
+    g_fakeLuau.argTypes = {1, 5, 3};
+    g_fakeLuau.argBooleans = {1};
+    g_fakeLuau.getTopValue = 3;
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(invoke(&fakeState), 3);
+    CHECK_EQ(g_fakeLuau.errorCount, 0);
+    // Error path: resume returned false, "boom" -> raised with the caller's
+    // position prefix, like Roblox's coroutine.wrap.
+    g_fakeLuau.stack.clear();
+    g_fakeLuau.stack.push_back({0, "false", -1});
+    g_fakeLuau.stack.push_back({0, "boom", -1});
+    g_fakeLuau.argTypes = {1, 5};
+    g_fakeLuau.argBooleans = {0};
+    g_fakeLuau.errorCount = 0;
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(invoke(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    CHECK_EQ(g_fakeLuau.errorMessage, std::string("test:1: boom"));
+    g_fakeLuau.modelTables = false;
+    g_fakeLuau.argTypes.clear();
+    g_fakeLuau.argBooleans.clear();
+    g_fakeLuau.getTopValue = 0;
+    g_fakeLuau.checkInts[0] = 3;
+    g_fakeLuau.checkInts[1] = 4;
+  }
+
   // request through the injected platform HTTP handler (http_request aliases it).
   executor::HttpRequest capturedRequest;
   executor::HttpResponse cannedResponse;
@@ -3130,12 +3457,18 @@ void testLuauEnvironment() {
     g_fakeLuau.getTopValue = 2;
     CHECK_EQ(shimCont(&fakeState, 0), 2);
     CHECK_EQ(shimCont(&fakeState, -1), 2);
-    // coroutine.wrap(f) shares the same shim path.
+    // coroutine.wrap(f): creates the coroutine through the wrapped create and
+    // returns a two-upvalue invoker over the wrapped resume.
+    CHECK_EQ(g_fakeLuau.nupvalues[wrapIndex], 2);
     g_fakeLuau.ops.clear();
     g_fakeLuau.callyieldableResult = 0;
+    g_fakeLuau.argTypes = {7};
     CHECK_EQ(g_fakeLuau.functions[wrapIndex](&fakeState), 1);
-    CHECK_EQ(g_fakeLuau.ops.size(), size_t(6));
-    CHECK_EQ(g_fakeLuau.ops[5], std::string("call:1:1"));
+    CHECK_EQ(g_fakeLuau.ops.size() >= 4, true);
+    CHECK_EQ(g_fakeLuau.ops[0], std::string("pushvalue:-10003"));
+    CHECK_EQ(g_fakeLuau.ops[1], std::string("insert:1"));
+    CHECK_EQ(g_fakeLuau.ops[2], std::string("call:1:1"));
+    CHECK_EQ(g_fakeLuau.ops[3], std::string("settop:1"));
     // task.spawn(f, ...): shims arg 1 and yields through lua_callyieldable.
     LuauVm::CFunc taskSpawn = g_fakeLuau.functions[spawnIndex];
     g_fakeLuau.ops.clear();

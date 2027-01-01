@@ -405,6 +405,42 @@
     "Luau.CallInfoFunc": {
       "kind": "offset",
       "value": 8
+    },
+    "Luau.IdentityCapabilities": {
+      "kind": "rva",
+      "value": 21557780
+    },
+    "Luau.CurrentThreadContext": {
+      "kind": "rva",
+      "value": 21557820
+    },
+    "Luau.EnterThreadContext": {
+      "kind": "rva",
+      "value": 38624116
+    },
+    "Luau.LeaveThreadContext": {
+      "kind": "rva",
+      "value": 21558128
+    },
+    "Luau.StateThreadData": {
+      "kind": "offset",
+      "value": 16
+    },
+    "Luau.ThreadDataIdentity": {
+      "kind": "offset",
+      "value": 88
+    },
+    "Luau.ThreadDataCapabilities": {
+      "kind": "offset",
+      "value": 128
+    },
+    "Luau.ThreadContextState": {
+      "kind": "offset",
+      "value": 24
+    },
+    "Luau.ProtoUserdata": {
+      "kind": "offset",
+      "value": 112
     }
   }
 }

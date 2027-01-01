@@ -536,6 +536,39 @@ Live verification on the installed build (pid 1149, iPhone19,3, iOS 27.2.1 24B15
 
 Host suite: 1292 checks, 0 failures (fake Closure/Proto/TString/CallInfo memory in `tests/test_main.cpp`).
 
+### Thread identity and capabilities — 2.751.1608 (verified live 2026-12-31)
+
+The offset set now carries 118 entries. New RVAs (from `RobloxLib` 2.751.1608):
+
+- `Luau.IdentityCapabilities` = 0x148f214 (21557780) — `int64_t table(const int32_t* identity)`: reads the int identity and returns the capability mask from the 13-entry table at 0x4fdbd80 indexed `id-1` (0 outside 1..13): 1: 0x2000000000000003, 2: 0, 3: 0x300000000000000b, 4: 0x2000000000000003, 5: 0x2000000000000001, 6: 0x700000000000000b, 7: 0x200000000000003f, 8: 0x200000000000003f, 9: 0xc, 10: 0x6000000000000003, 11: 0x2000000000000000, 12: 0x1000000000000000, 13: 0xc. Bits 0..5 are Plugin, LocalUser, WritePlayer, RobloxScript, RobloxEngine, NotAccessible (decoded in 0x148df60); bits 60/61 are the PluginOrOpenCloud-class bits.
+- `Luau.CurrentThreadContext` = 0x148f23c (21557820) — getter of the calling OS thread's 0x38-byte security context (TSS slot descriptor at 0x68701f8): +0x00 int identity, +0x08 int64 assetId, +0x10 int64 field, +0x18 lua_State* L, +0x20 flags byte, +0x28 int64 capabilities, +0x30 lazy recompute callback.
+- `Luau.EnterThreadContext` = 0x24d5b74 (38624116) — `void enter(uint8_t snapshot[0x40], lua_State* L)`: 0x2546c28 copies the 24-byte context at threaddata+0x58 into a stack temp, 0x248ef0 (`lua_getthreaddata`) reads threaddata+0x80 (capabilities), then 0x148f2d4(snapshot, ctx24, caps, L) saves the current context into `snapshot` and applies the thread's: ctx[0..0x17] → +0x00..+0x17, L → +0x18, flags preserved at +0x20, capabilities = identity_table[id-1] | (caps & ~0xff) → +0x28, callback cleared at +0x30.
+- `Luau.LeaveThreadContext` = 0x148f370 (21558128) — restores the context from `snapshot`.
+
+Layout offsets: `Luau.StateThreadData` = 0x10 (16), `Luau.ThreadDataIdentity` = 0x58 (88), `Luau.ThreadDataCapabilities` = 0x80 (128), `Luau.ThreadContextState` = 0x18 (24), `Luau.ProtoUserdata` = 0x70 (112).
+
+How Roblox decides capabilities (all disassembled from 2.751.1608):
+
+- `lua_getthreaddata` 0x248ef0 = `ldr x0,[x0,#0x10]; ret`; the thread data object (0xb8 bytes) is created by the userthread callback `gs+0x6c8` (0x253bf78, called from `lua_newthread` 0x20bcbb8 at 0x20bcc4c) and copied from the parent thread by the copy ctor 0x24d7df8 / 0x24d7f88. Layout: +0x58 24-byte context `{int32 identity, pad, int64 assetId, int64 field}`, +0x80 int64 capability mask. Roblox's thread setup 0x25134fc copies the context into +0x58 and computes +0x80 = identity_table[id-1] | 0x3fffffffffff00 (the sandbox bits 8..53; `orr x8, x0, #0x3fffffffffff00` at 0x2513648) or | ctx caps.
+- Capability checks: 0x24d3d6c(L) computes the effective mask `threaddata[0x80] & (TLS[0x28] | ~0xff) & sandbox` and caches it in TLS[0x28] (clearing TLS[0x30], storing L in TLS[0x18]); the read/create/call checks (e.g. 0x24782a8 → 0x2482df8 → 0x33c254 for property reads) pass the context returned by 0x24d3cf4(L) (the TLS, with the lazy callback 0x24d3d24 = `threaddata[0x80] & (cached | ~0xff)` installed at +0x30) and raise `The current thread cannot <action> '<member>' (lacking capability <name>)` via 0x148e974 when `required & ~caps != 0`.
+- The `sandbox` term is the per-prototype capability mask: 0x24d3be8 walks the CallInfo chain from L->ci down to L->base_ci and takes the first function frame with `Closure.isC == 0` (a Lua closure), reading `Proto+0x70` (Proto.userdata); when null it falls back to the static default object at 0x68916b8, whose first qword is 0 in a running client. `luau_load` leaves Proto+0x70 = 0 for every loaded proto, so without granting it every capability check fails (effective mask 0) even when threaddata+0x80 and the TLS mask are correct — observed live before the fix (`eff=0`, `sb_val=0`).
+- `printidentity` (0x24a4cfc, registered in the game globals) calls 0x24d3cf4(L) and reads TLS[0] identity and TLS[8] assetId.
+
+Executor implementation (`LuauEnvironment`, `InProcessVmBackend`):
+
+- Executor threads default to identity 8 (WebService): `newThread` calls `initializeThreadIdentity(thread, 8)` → threaddata+0x58 = 8, +0x80 = 0x200000000000003f | 0x3fffffffffff00 = 0x203fffffffffff3f.
+- `getthreadidentity` reads threaddata+0x58; `setthreadidentity(n)` (checkinteger, non-numbers raise) writes the identity and recomputes +0x80 = identity_table[n-1] | (old & 0x3fffffffffff00), then re-applies the OS-thread context when `CurrentThreadContext()->L == L`. Aliases: `getidentity`, `getthreadcontext`, `get_thread_identity`, `setidentity`, `setthreadcontext`, `set_thread_identity` (same closures).
+- After every `luau_load` (execute, `loadstring`, `loadfile`) `grantProtoCapabilities(closure)` points the loaded prototype tree's `Proto+0x70` (root and nested protos, via `Proto.p`/`sizep`) at a static `~0ULL` mask in the dylib so the identity alone decides the capabilities.
+- `resume()` enters the thread context before `lua_pcall` and restores it afterwards (the same push/pop Roblox's scheduler does around `lua_resume`); `coroutine.resume` and `coroutine.wrap` are wrapped to enter the coroutine's context and restore the caller's, so `setthreadidentity` inside a coroutine stays there. `coroutine.resume` on a non-thread raises `invalid argument #1 to 'resume' (thread expected, got number)` like the real one; `coroutine.wrap` re-raises errors with the caller position prefix.
+- Host suite: fake Proto/Closure memory asserts the loaded proto tree gets the mask (`~0ULL`); 1394 checks, 0 failures.
+
+Live verification on the installed build (pid 1189, iPhone19,3, iOS 27.2.1 24B156, place `123974602339071`): 19/19 v6 checks + regressions 25/25 (v1) + 35/35 (v2) + 15/15 (v3) + 8/8 (v4 HTTP) + 20/20 (v5), 30/30 mixed stress requests in 1.11 s, 200-chunk GC stress, no new crash reports (latest `/Roblox-2026-12-31-154330.ips`):
+
+- default identity 8 (number); `setthreadidentity(3)` → 3; `setthreadidentity(999999)` → 999999; non-number and missing arguments raise; all six aliases share the closures.
+- identity 8: `game:GetService("CoreGui")` non-nil, `game.DataCost` → 219005, `Instance.new("Player")` → Player; identity 2: CoreGui nil, DataCost `lacking capability LocalUser`, Player `lacking capability WritePlayer`; identity 3: CoreGui + CorePackages non-nil, DataCost ok, Player still lacking WritePlayer; identity 5: CoreGui non-nil, DataCost fails; identity 999999: CoreGui nil, DataCost fails; back to 8 → DataCost ok.
+- coroutines inherit the creator's identity (3 → resume returns 3; fresh coroutine at 8 returns 8); `setthreadidentity(2)` inside a coroutine leaves the parent at 8 with capabilities intact; `coroutine.wrap` runs in its own context (sets 8 inside, caller at 2 keeps failing DataCost); wrap still yields (`1`, `42`) and re-raises (`wrap-boom`); resume forwards results (`y1`, `42`, `done`) and reports dead coroutines.
+- `task.defer` captures identity 3 at creation, setting 2 inside the deferred thread stays there (DataCost fails) while the main thread remains 8; `printidentity` and `printidentity("probe")` run; a fresh request starts at 8 again.
+
 ### lua_State layout in 2.751.1608
 
 `sizeof(lua_State) = 0x88`; `+0x00` tt (9 = thread), `+0x18` top, `+0x20`

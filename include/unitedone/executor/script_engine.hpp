@@ -87,7 +87,7 @@ class InProcessVmBackend : public VmBackend {
   std::optional<OpcodeMap> opcodeMap_;
   SandboxFilesystem* filesystem_ = nullptr;
   void* globalStateOverride_ = nullptr;
-  int identity_ = 2;
+  int identity_ = 8;
   std::string lastError_;
 };
 

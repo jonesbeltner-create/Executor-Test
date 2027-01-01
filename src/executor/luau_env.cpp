@@ -17,6 +17,7 @@ using State = LuauVm::State;
 // Luau pseudo-indices (luaconf.h: LUAI_MAXCSTACK = 8000).
 constexpr int kGlobalsIndex = -10002;
 constexpr int kUpvalue1 = kGlobalsIndex - 1;  // lua_upvalueindex(1)
+constexpr int kUpvalue2 = kGlobalsIndex - 2;  // lua_upvalueindex(2)
 
 // Lua type tags (lua.h).
 constexpr int kTypeNone = -1;  // LUA_TNONE: argument not present
@@ -36,6 +37,16 @@ constexpr uint32_t kTagUpvalue = 0xf;
 
 // Key holding the executor environment table (getgenv) in the game globals.
 constexpr const char* kGenvKey = "__unitedone_genv";
+
+// Roblox grants unsandboxed script threads every capability bit except the
+// identity bits (2.751.1608 thread setup: `orr x8, x0, #0x3fffffffffff00`).
+// The identity contributes its capability table entry (low byte and high
+// bits) through lua_getidentitycapabilities.
+constexpr uint64_t kScriptCapabilities = 0x3fffffffffff00ULL;
+
+// Capability mask referenced by Proto.userdata: all ones keeps every
+// capability the thread identity grants.
+uint64_t g_unrestrictedCapabilities = ~uint64_t{0};
 
 const LuauVm::Api* g_api = nullptr;
 LuauEnvironment* g_env = nullptr;
@@ -127,7 +138,11 @@ int u1LoadString(State* L) {
   const int status = g_api->load(L, chunkName.c_str(), chunk.data(), chunk.size(), 0);
   if (status == 0) {
     if (g_env) {
-      if (g_api->topointer) g_env->registerClosure(g_api->topointer(L, -1));
+      if (g_api->topointer) {
+        void* closure = const_cast<void*>(g_api->topointer(L, -1));
+        g_env->registerClosure(closure);
+        g_env->grantProtoCapabilities(closure);
+      }
       g_env->applyGlobalEnvironment(L);
     }
     return 1;
@@ -366,6 +381,72 @@ int u1CoroutineWrapper(State* L) {
   return 1;
 }
 
+// coroutine.resume: switches to the resumed coroutine's thread context so it
+// runs with its own identity/capabilities (setthreadidentity inside it takes
+// effect) and restores the caller's context afterwards.
+int u1CoroutineResume(State* L) {
+  const int nargs = g_api->gettop(L);
+  State* co = nullptr;
+  if (nargs >= 1 && g_api->tothread) co = static_cast<State*>(g_api->tothread(L, 1));
+  alignas(16) unsigned char snapshot[0x40] = {};
+  bool entered = false;
+  if (co && g_env) entered = g_env->enterThreadContext(co, snapshot);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->insert(L, 1);
+  g_api->call(L, nargs, -1);
+  if (entered) g_env->leaveThreadContext(snapshot);
+  return g_api->gettop(L);
+}
+
+// The function returned by coroutine.wrap: resumes the coroutine through the
+// wrapped coroutine.resume (context switch included) and re-raises errors the
+// way Roblox's wrap does (caller position prefix for string errors).
+int u1CoroutineWrapInvoke(State* L) {
+  const int nargs = g_api->gettop(L);
+  g_api->pushvalue(L, kUpvalue2);  // wrapped coroutine.resume
+  g_api->insert(L, 1);
+  g_api->pushvalue(L, kUpvalue1);  // coroutine thread
+  g_api->insert(L, 2);
+  g_api->call(L, nargs + 1, -1);
+  if (g_api->type(L, 1) == kTypeBoolean && g_api->toboolean(L, 1) == 0) {
+    if (g_api->type(L, 2) == kTypeString) {
+      std::string message;
+      if (g_api->where) {
+        g_api->where(L, 1);
+        size_t length = 0;
+        const char* text = g_api->tostring(L, -1, &length);
+        if (text) message.assign(text, length);
+        g_api->remove(L, -1);
+      }
+      size_t length = 0;
+      const char* text = g_api->tostring(L, 2, &length);
+      if (text) message.append(text, length);
+      g_api->pushlstring(L, message.data(), message.size());
+      return g_api->error(L);
+    }
+    g_api->pushvalue(L, 2);
+    return g_api->error(L);
+  }
+  g_api->remove(L, 1);
+  return g_api->gettop(L);
+}
+
+// coroutine.wrap: upvalue 1 is the wrapped coroutine.create and upvalue 2 the
+// wrapped coroutine.resume; creates the coroutine and returns the invoker.
+int u1CoroutineWrap(State* L) {
+  g_api->checktype(L, 1, kTypeFunction);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->insert(L, 1);
+  g_api->call(L, 1, 1);
+  g_api->settop(L, 1);
+  g_api->pushvalue(L, -1);
+  g_api->pushvalue(L, kUpvalue2);
+  g_api->pushcclosurek(L, u1CoroutineWrapInvoke, "wrap", 2, nullptr);
+  if (g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
+  g_api->remove(L, -2);
+  return 1;
+}
+
 int wrapTaskFunction(State* L, int argumentIndex) {
   if (g_api->type(L, argumentIndex) == kTypeFunction) {
     g_api->pushvalue(L, argumentIndex);
@@ -440,7 +521,11 @@ int loadFileChunk(State* L, const std::string& path, std::string* errorOut) {
     g_api->settop(L, -3);
     return 1;
   }
-  if (g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
+  if (g_api->topointer && g_env) {
+    void* closure = const_cast<void*>(g_api->topointer(L, -1));
+    g_env->registerClosure(closure);
+    g_env->grantProtoCapabilities(closure);
+  }
   g_env->applyGlobalEnvironment(L);
   return 0;
 }
@@ -564,6 +649,54 @@ void writeField(void* base, uint64_t offset, const T& value) {
 const LuauVm::Layout& layout() {
   static const LuauVm::Layout fallback{};
   return g_env ? g_env->layout() : fallback;
+}
+
+// Reads the identity stored in the thread data object of L (0 when the thread
+// has no thread data, e.g. the main state before Roblox's userthread hook).
+int readThreadIdentity(State* L) {
+  const LuauVm::Layout& l = layout();
+  void* data = readField<void*>(L, l.stateThreadData);
+  if (!data) return 0;
+  return readField<int32_t>(data, l.threadDataIdentity);
+}
+
+// Writes `identity` into the thread data of L and recomputes the capability
+// mask the way Roblox does for an unsandboxed script thread: the identity's
+// capability table entry (low byte and high identity bits) plus the sandbox
+// capability bits. When the calling OS thread's security context currently
+// belongs to L, the context is re-applied so Roblox's capability checks see
+// the change at once.
+bool writeThreadIdentity(State* L, int identity) {
+  const LuauVm::Layout& l = layout();
+  void* data = readField<void*>(L, l.stateThreadData);
+  if (!data) return false;
+  uint64_t capabilities = readField<uint64_t>(data, l.threadDataCapabilities);
+  if (g_api->identityCapabilities) {
+    int32_t value = identity;
+    capabilities = static_cast<uint64_t>(g_api->identityCapabilities(&value)) |
+                   (capabilities & kScriptCapabilities);
+  }
+  writeField<int32_t>(data, l.threadDataIdentity, identity);
+  writeField<uint64_t>(data, l.threadDataCapabilities, capabilities);
+  if (g_api->currentThreadContext && g_api->enterThreadContext) {
+    void* context = g_api->currentThreadContext();
+    if (context && readField<void*>(context, l.threadContextState) == L) {
+      alignas(16) unsigned char snapshot[0x40] = {};
+      g_api->enterThreadContext(snapshot, L);
+    }
+  }
+  return true;
+}
+
+int u1GetThreadIdentity(State* L) {
+  g_api->pushinteger(L, readThreadIdentity(L));
+  return 1;
+}
+
+int u1SetThreadIdentity(State* L) {
+  const int identity = g_api->checkinteger(L, 1);
+  writeThreadIdentity(L, identity);
+  return 0;
 }
 
 // Resolves the Proto* backing the Luau closure at stack index `index`.
@@ -1024,9 +1157,35 @@ bool hasRequestApi(const LuauVm::Api& api) {
          api.setfield && api.error;
 }
 
-// Wraps coroutine.create/wrap and task.spawn/defer/delay in the executor
-// environment so the functions they run are registered as executor threads
-// (checkcaller) and yield through the wrapper cleanly.
+// Replaces the wrapped coroutine.wrap with a closure that resumes through the
+// wrapped coroutine.resume (which switches to the coroutine's thread context).
+// Stack: [env, real, wrapped].
+bool installCoroutineWrap(const LuauVm::Api& api, State* L) {
+  if (!api.settop || !api.tostring || !api.toboolean || !api.error || !api.where ||
+      !api.pushlstring || !api.remove || !api.checktype || !api.tothread) {
+    return false;
+  }
+  api.getfield(L, -1, "create");
+  if (api.type(L, -1) != kTypeFunction) {
+    api.remove(L, -1);
+    return false;
+  }
+  api.getfield(L, -2, "resume");
+  if (api.type(L, -1) != kTypeFunction) {
+    api.remove(L, -1);
+    api.remove(L, -1);
+    return false;
+  }
+  api.pushcclosurek(L, u1CoroutineWrap, "wrap", 2, nullptr);
+  if (api.topointer && g_env) g_env->registerClosure(api.topointer(L, -1));
+  api.setfield(L, -2, "wrap");
+  return true;
+}
+
+// Wraps coroutine.create/resume/wrap and task.spawn/defer/delay in the
+// executor environment so the functions they run are registered as executor
+// threads (checkcaller), run in their own thread context, and yield through
+// the wrapper cleanly.
 bool installLibraryWrappers(const LuauVm::Api& api, State* L) {
   if (!api.createtable || !api.getfield || !api.setfield || !api.pushcclosurek || !api.type ||
       !api.remove || !api.callyieldable || !api.insert || !api.call || !api.gettop ||
@@ -1041,7 +1200,7 @@ bool installLibraryWrappers(const LuauVm::Api& api, State* L) {
     LuauVm::Continuation continuation;
   } functions[] = {
       {"coroutine", "create", u1CoroutineWrapper, nullptr},
-      {"coroutine", "wrap", u1CoroutineWrapper, nullptr},
+      {"coroutine", "resume", u1CoroutineResume, nullptr},
       {"task", "spawn", u1TaskSpawn, u1ForwardCont},
       {"task", "defer", u1TaskSpawn, u1ForwardCont},
       {"task", "delay", u1TaskDelay, u1ForwardCont},
@@ -1068,6 +1227,18 @@ bool installLibraryWrappers(const LuauVm::Api& api, State* L) {
       api.pushcclosurek(L, entry.wrapper, entry.function, 1, entry.continuation);
       if (api.topointer && g_env) g_env->registerClosure(api.topointer(L, -1));
       api.setfield(L, -2, entry.function);
+    }
+    if (std::strcmp(tableName, "coroutine") == 0 && !installCoroutineWrap(api, L)) {
+      // Fallback when the context helpers are unavailable: forward to the real
+      // coroutine.wrap.
+      api.getfield(L, -2, "wrap");  // [env, real, wrapped, original]
+      if (api.type(L, -1) == kTypeFunction) {
+        api.pushcclosurek(L, u1CoroutineWrapper, "wrap", 1, nullptr);
+        if (api.topointer && g_env) g_env->registerClosure(api.topointer(L, -1));
+        api.setfield(L, -2, "wrap");
+      } else {
+        api.remove(L, -1);
+      }
     }
     api.setfield(L, -3, tableName);  // env[tableName] = wrapped
     api.remove(L, -1);               // pop real table
@@ -1181,7 +1352,9 @@ const char* const* LuauEnvironment::globalNames() {
       "newcclosure",       "clonefunction",     "setclipboard",    "getclipboard",
       "toclipboard",       "isrbxactive",       "isgameactive",    "identifyexecutor",
       "getexecutorname",   "getupvalue",        "setupvalue",      "getupvalues",
-      "request",           "http_request",      nullptr,
+      "request",           "http_request",      "getthreadidentity", "getidentity",
+      "getthreadcontext",  "get_thread_identity", "setthreadidentity", "setidentity",
+      "setthreadcontext",  "set_thread_identity", nullptr,
   };
   return names;
 }
@@ -1260,6 +1433,14 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1Request, "request");
     aliasGlobal(L, "request", "http_request");
   }
+  registerGlobal(L, u1GetThreadIdentity, "getthreadidentity");
+  aliasGlobal(L, "getthreadidentity", "getidentity");
+  aliasGlobal(L, "getthreadidentity", "getthreadcontext");
+  aliasGlobal(L, "getthreadidentity", "get_thread_identity");
+  registerGlobal(L, u1SetThreadIdentity, "setthreadidentity");
+  aliasGlobal(L, "setthreadidentity", "setidentity");
+  aliasGlobal(L, "setthreadidentity", "setthreadcontext");
+  aliasGlobal(L, "setthreadidentity", "set_thread_identity");
   installedState_ = globalState;
   return true;
 }
@@ -1269,6 +1450,47 @@ bool LuauEnvironment::applyGlobalEnvironment(void* thread) {
   State* L = static_cast<State*>(thread);
   api_.getfield(L, kGlobalsIndex, kGenvKey);
   return api_.setfenv(L, -2) != 0;
+}
+
+bool LuauEnvironment::initializeThreadIdentity(void* thread, int identity) const {
+  if (!thread) return false;
+  State* L = static_cast<State*>(thread);
+  void* data = readField<void*>(L, layout_.stateThreadData);
+  if (!data) return false;
+  uint64_t capabilities = kScriptCapabilities;
+  if (api_.identityCapabilities) {
+    int32_t value = identity;
+    capabilities |= static_cast<uint64_t>(api_.identityCapabilities(&value));
+  }
+  writeField<int32_t>(data, layout_.threadDataIdentity, identity);
+  writeField<uint64_t>(data, layout_.threadDataCapabilities, capabilities);
+  return true;
+}
+
+void LuauEnvironment::applyProtoCapabilities(void* proto) const {
+  if (!proto) return;
+  writeField<void*>(proto, layout_.protoUserdata, &g_unrestrictedCapabilities);
+  void** children = readField<void**>(proto, layout_.protoProtos);
+  const int count = readField<int32_t>(proto, layout_.protoProtoCount);
+  if (!children || count <= 0 || count > 4096) return;
+  for (int i = 0; i < count; ++i) applyProtoCapabilities(children[i]);
+}
+
+void LuauEnvironment::grantProtoCapabilities(void* closure) const {
+  if (!closure) return;
+  applyProtoCapabilities(readField<void*>(closure, layout_.closureProto));
+}
+
+bool LuauEnvironment::enterThreadContext(void* thread, void* snapshot) const {
+  if (!thread || !snapshot || !api_.enterThreadContext) return false;
+  State* L = static_cast<State*>(thread);
+  if (!readField<void*>(L, layout_.stateThreadData)) return false;
+  api_.enterThreadContext(snapshot, L);
+  return true;
+}
+
+void LuauEnvironment::leaveThreadContext(void* snapshot) const {
+  if (snapshot && api_.leaveThreadContext) api_.leaveThreadContext(snapshot);
 }
 
 }  // namespace unitedone::executor

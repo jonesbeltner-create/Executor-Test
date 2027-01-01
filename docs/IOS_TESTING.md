@@ -104,6 +104,25 @@ attached and executed against the live game:
   `123974602339071`): 20/20 new checks + 25/25 + 35/35 + 15/15 + 8/8 previous
   suites + 30/30 stress requests in 1.24 s, workspace clean, no new crash
   reports.
+- Latest install (2026-12-31, thread identity): offsets set has 118
+  entries (adds `Luau.IdentityCapabilities`, `Luau.CurrentThreadContext`,
+  `Luau.EnterThreadContext`, `Luau.LeaveThreadContext` and the
+  `Luau.StateThreadData`/`ThreadDataIdentity`/`ThreadDataCapabilities`/
+  `ThreadContextState`/`ProtoUserdata` layout offsets). `LuauEnvironment` now
+  installs 58 closures: `getthreadidentity` + aliases `getidentity`,
+  `getthreadcontext`, `get_thread_identity`, and `setthreadidentity` + aliases
+  `setidentity`, `setthreadcontext`, `set_thread_identity`. Executor threads
+  default to identity 8 (WebService capabilities); `setthreadidentity` writes
+  the identity and capability mask into the Roblox thread data object and
+  re-applies the OS-thread security context, every loaded prototype tree is
+  granted an unrestricted `Proto.userdata` capability mask, and
+  `resume()`/`coroutine.resume`/`coroutine.wrap` push and restore the thread
+  context. Verified live in-game (place `123974602339071`): 19/19 new checks
+  (identities 2/3/5/8/999999 capability flips on `CoreGui`, `game.DataCost`,
+  `Instance.new("Player")`, `CorePackages`; coroutine/task inheritance and
+  isolation; alias closures; `printidentity`) + 25/25 + 35/35 + 15/15 + 8/8 +
+  20/20 previous suites + 30/30 stress requests in 1.11 s, no new crash
+  reports.
 
 Note for free-account testers: iOS blocks **OTA** (`itms-services://`) installs
 of apps signed with a free-account profile (`LocalProvision = true`) — the

@@ -69,7 +69,13 @@ void* InProcessVmBackend::globalState() {
 void* InProcessVmBackend::newThread(void* globalState) {
   if (!globalState || !vm_.api().newthread) return nullptr;
   void* thread = vm_.api().newthread(static_cast<LuauVm::State*>(globalState));
-  if (thread && environment_) environment_->registerThread(thread);
+  if (thread && environment_) {
+    environment_->registerThread(thread);
+    // Roblox's userthread hook copies the parent's thread data, which carries
+    // identity 0 (the main state is not a script); give the executor thread
+    // the configured identity and its matching capabilities.
+    environment_->initializeThreadIdentity(thread, identity_);
+  }
   return thread;
 }
 
@@ -191,7 +197,11 @@ int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::stri
                                     encoded->data(), encoded->size(), 0);
   if (status == 0 && environment_) {
     auto* state = static_cast<LuauVm::State*>(thread);
-    if (vm_.api().topointer) environment_->registerClosure(vm_.api().topointer(state, -1));
+    if (vm_.api().topointer) {
+      void* closure = const_cast<void*>(vm_.api().topointer(state, -1));
+      environment_->registerClosure(closure);
+      environment_->grantProtoCapabilities(closure);
+    }
     environment_->applyGlobalEnvironment(state);
   }
   return status;
@@ -199,14 +209,22 @@ int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::stri
 
 int InProcessVmBackend::resume(void* thread, void* from, int argCount) {
   if (!thread) return 2;
+  // Run the thread in its own security context (identity + capabilities), the
+  // same way Roblox's script scheduler pushes the thread context around
+  // lua_resume; the caller's context is restored when the call returns.
+  alignas(16) unsigned char snapshot[0x40] = {};
+  const bool entered = environment_ && environment_->enterThreadContext(thread, snapshot);
+  int status = 2;
   // Prefer lua_pcall (the loaded closure sits on top of the thread stack);
   // fall back to lua_resume when a build only provides that entry point.
   if (vm_.api().pcall) {
-    return vm_.api().pcall(static_cast<LuauVm::State*>(thread), argCount, 0, 0);
+    status = vm_.api().pcall(static_cast<LuauVm::State*>(thread), argCount, 0, 0);
+  } else if (vm_.api().resume) {
+    status = vm_.api().resume(static_cast<LuauVm::State*>(thread),
+                              static_cast<LuauVm::State*>(from), argCount);
   }
-  if (!vm_.api().resume) return 2;
-  return vm_.api().resume(static_cast<LuauVm::State*>(thread),
-                          static_cast<LuauVm::State*>(from), argCount);
+  if (entered) environment_->leaveThreadContext(snapshot);
+  return status;
 }
 
 std::string InProcessVmBackend::lastError(void* thread) {

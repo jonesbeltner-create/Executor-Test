@@ -40,6 +40,7 @@ class LuauVm {
     uint64_t protoProtos = 0x18;         // Proto.p (Proto**)
     uint64_t protoProtoCount = 0xb4;     // Proto.sizep (int)
     uint64_t protoNups = 5;              // Proto.nups
+    uint64_t protoUserdata = 0x70;       // Proto.userdata (capability mask*)
     uint64_t tvalueTag = 0xc;            // TValue.tt (int)
     uint64_t tvalueSize = 16;            // sizeof(TValue)
     uint64_t tstringData = 0x18;         // TString.data
@@ -51,6 +52,16 @@ class LuauVm {
     uint64_t callInfoSize = 0x30;        // sizeof(CallInfo)
     uint64_t callInfoBase = 0;           // CallInfo.base (StkId)
     uint64_t callInfoFunc = 8;           // CallInfo.func (StkId)
+    // Thread identity: lua_State.threaddata (L+0x10, lua_getthreaddata) holds
+    // the 0xb8-byte Roblox thread object: a 24-byte context at +0x58 (int
+    // identity, int pad, int64 asset id, int64 field) and the 64-bit
+    // capability mask at +0x80. The OS thread's security context (per-thread
+    // storage returned by lua_getthreadcontext) mirrors them: identity at +0,
+    // capabilities at +0x28 and the running lua_State* at +0x18.
+    uint64_t stateThreadData = 0x10;         // lua_State.threaddata (void*)
+    uint64_t threadDataIdentity = 0x58;      // thread data identity (int)
+    uint64_t threadDataCapabilities = 0x80;  // thread data capabilities (uint64)
+    uint64_t threadContextState = 0x18;      // security context lua_State* field
   };
 
   struct Api {
@@ -91,6 +102,18 @@ class LuauVm {
     void* (*findupval)(State*, void*) = nullptr;                // luaF_findupval
     void (*closeupvals)(State*, void*) = nullptr;               // luaF_close
     void (*barrier)(State*, void*, void*) = nullptr;            // luaC_barrier
+    // Thread identity / security context helpers (Roblox Luau fork).
+    // identityCapabilities reads the int identity at [context] and returns the
+    // capability mask Roblox grants that identity (0 outside 1..13).
+    int64_t (*identityCapabilities)(const void* context) = nullptr;
+    // currentThreadContext returns the calling OS thread's security context
+    // object (identity +0, capabilities +0x28, running lua_State* +0x18).
+    void* (*currentThreadContext)() = nullptr;
+    // enterThreadContext snapshots the OS thread's security context into
+    // `snapshot` (0x38 bytes) and applies the thread data context of `thread`;
+    // leaveThreadContext restores the snapshot.
+    void (*enterThreadContext)(void* snapshot, State* thread) = nullptr;
+    void (*leaveThreadContext)(void* snapshot) = nullptr;
     void (*pushnil)(State*) = nullptr;
     void (*pushnumber)(State*, double) = nullptr;
     void (*pushinteger)(State*, int) = nullptr;
