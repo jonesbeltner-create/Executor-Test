@@ -1,7 +1,24 @@
-<!doctype html><html><head><meta charset="utf-8"><title>UnitedOne OTA</title></head>
-<body style="font-family:sans-serif;max-width:640px;margin:2rem auto">
-<h2>UnitedOne OTA install</h2>
-<p><b>UnitedOne Device Test</b> (com.unitedone.devicetest.33X46SHF55 1.0)</p>
-<p><a href="itms-services://?action=download-manifest&amp;url=https%3A%2F%2Fjonesbeltner-create.github.io%2FExecutor-Test%2Fmanifest.xml">Install on iPhone</a></p>
-<ul><li><a href="manifest.xml">manifest.xml</a></li><li><a href="manifest.plist">manifest.plist</a></li><li><a href="patched.ipa">patched.ipa</a></li></ul>
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UnitedOne — install</title>
+<style>
+body{font-family:-apple-system,system-ui,sans-serif;max-width:34rem;margin:2rem auto;padding:0 1.25rem;color:#111;line-height:1.5}
+a.install{display:block;text-align:center;background:#111;color:#fff;text-decoration:none;font-size:1.35rem;font-weight:600;padding:1rem;border-radius:14px;margin:1.5rem 0}
+ol{padding-left:1.25rem} code{background:#f1f1f1;padding:.1rem .3rem;border-radius:4px}
+small{color:#555}
+</style></head>
+<body>
+<h1>UnitedOne for iPhone</h1>
+<p>Roblox 2.751.1608 with UnitedOne built in. Works on any iPhone — no computer, no Apple ID.</p>
+<a class="install" href="itms-services://?action=download-manifest&url=https%3A%2F%2Fjonesbeltner-create.github.io%2FExecutor-Test%2Fmanifest.plist">Install UnitedOne</a>
+<p><small>Open this page in <b>Safari</b> (not Chrome) on the iPhone. If the button does nothing, copy this link into Safari:</small></p>
+<p><code style="word-break:break-all">itms-services://?action=download-manifest&url=https%3A%2F%2Fjonesbeltner-create.github.io%2FExecutor-Test%2Fmanifest.plist</code></p>
+<ol>
+<li>Tap <b>Install UnitedOne</b>, then <b>Install</b> in the popup.</li>
+<li>When it finishes, go to <b>Settings → General → VPN &amp; Device Management</b>.</li>
+<li>Tap <b>HANSSEM</b> (the enterprise developer) and choose <b>Trust</b>.</li>
+<li>Open Roblox — the UnitedOne button appears in-game.</li>
+</ol>
+<p><small>Already have Roblox from the App Store? This replaces it (same app). Don't delete it afterwards or your scripts/settings are lost.</small></p>
+<p><small>Certificate: in-house distribution (HANSSEM), valid until 26 June 2027. If Apple revokes it, installs stop working — the certificate is shared, so that can happen at any time.</small></p>
 </body></html>

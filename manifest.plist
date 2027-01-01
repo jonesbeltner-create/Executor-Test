@@ -11,7 +11,7 @@
 					<key>kind</key>
 					<string>software-package</string>
 					<key>url</key>
-					<string>https://jonesbeltner-create.github.io/Executor-Test/patched.ipa</string>
+					<string>https://github.com/jonesbeltner-create/Executor-Test/releases/download/ios-v1.0/UnitedOne-signed.ipa</string>
 				</dict>
 				<dict>
 					<key>kind</key>
@@ -33,13 +33,13 @@
 			<key>metadata</key>
 			<dict>
 				<key>bundle-identifier</key>
-				<string>com.unitedone.devicetest.33X46SHF55</string>
+				<string>com.roblox.robloxmobile</string>
 				<key>bundle-version</key>
-				<string>1</string>
+				<string>2.751.1608</string>
 				<key>kind</key>
 				<string>software</string>
 				<key>title</key>
-				<string>UnitedOne Device Test</string>
+				<string>Roblox</string>
 			</dict>
 		</dict>
 	</array>
