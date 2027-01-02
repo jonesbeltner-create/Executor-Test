@@ -5111,8 +5111,14 @@ void LuauEnvironment::tickDeferredRunner() {
   State* L = static_cast<State*>(deferredThread_);
   deferredThread_ = nullptr;
   consumeRunner();
-  if (!api_.pcall) return;
-  const int status = api_.pcall(L, 0, 0, 0);
+  int status = -1;
+  if (api_.pcall) {
+    status = api_.pcall(L, 0, 0, 0);
+  } else if (api_.resume) {
+    status = api_.resume(L, nullptr, 0);
+  } else {
+    return;
+  }
   if (!platform_.consoleWrite) return;
   std::string message = "[unitedone] queued script had not started; ran it inline";
   if (status != 0) {

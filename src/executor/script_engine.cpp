@@ -44,14 +44,14 @@ namespace {
 // hand it to more than one scheduler entry point; a failure to reach the claim
 // helper is reported to the console instead of ending silently.
 constexpr const char* kRunnerSource =
-    "return function(fn, ...)\n"
-    "  local okc, claimed = pcall(__unitedone_runner_begin)\n"
-    "  if not okc then rconsoleerr('[unitedone] runner begin failed: ' .. tostring(claimed)) return end\n"
-    "  if not claimed then return end\n"
-    "  local ok, err = pcall(fn, ...)\n"
-    "  pcall(__unitedone_runner_end)\n"
-    "  if not ok then rconsoleerr(tostring(err)) end\n"
-    "end\n";
+    "local fn = ...\n"
+    "if fn == nil then return end\n"
+    "local okc, claimed = pcall(__unitedone_runner_begin)\n"
+    "if not okc then rconsoleerr('[unitedone] runner begin failed: ' .. tostring(claimed)) return end\n"
+    "if not claimed then return end\n"
+    "local ok, err = pcall(fn)\n"
+    "pcall(__unitedone_runner_end)\n"
+    "if not ok then rconsoleerr(tostring(err)) end\n";
 
 // Loads kRunnerSource into the global state once and stores it in the
 // executor environment table as "__unitedone_runner".
@@ -457,6 +457,9 @@ std::string InProcessVmBackend::resumeNote() const {
 
 namespace {
 
+constexpr int kGlobalsIndexProbe = -10002;
+constexpr const char* kGenvKeyProbe = "__unitedone_genv";
+
 std::atomic<int> g_probeMarks{0};
 
 int u1ProbeMark(LuauVm::State* L) {
@@ -488,7 +491,9 @@ std::string InProcessVmBackend::probe(void* from) {
   if (!environment_ || !vm_.valid()) return "probe: no environment";
   const LuauVm::Api& api = vm_.api();
   void* global = globalState();
-  if (!global || !api.pcall || !api.pushcclosurek || !api.settop) return "probe: missing api";
+  if (!global || (!api.pcall && !api.resume) || !api.pushcclosurek || !api.settop) {
+    return "probe: missing api";
+  }
   void* thread = newThread(global, from);
   if (!thread) return "probe: newThread failed";
   auto* L = static_cast<LuauVm::State*>(thread);
@@ -522,9 +527,23 @@ std::string InProcessVmBackend::probe(void* from) {
       {"identity",
        "return 'id=' .. tostring(getthreadidentity()) .. ' caller=' .. tostring(checkcaller()) .. "
        "' spawn_type=' .. tostring(type(getrenv().task.spawn))"},
+      {"runner_direct",
+       "local mark = ...; local r = getgenv().__unitedone_runner; "
+       "return 'type=' .. tostring(type(r)) .. ' begin=' .. tostring(type(__unitedone_runner_begin)) "
+       ".. ' ok=' .. tostring(pcall(r, mark))"},
+      {"spawn_runner",
+       "local mark = ...; local r = getgenv().__unitedone_runner; "
+       "local ok, err = pcall(function() task.spawn(r, mark) end); "
+       "return 'ok=' .. tostring(ok) .. ' err=' .. tostring(err)"},
+      {"spawn_runner_real",
+       "local mark = ...; local r = getgenv().__unitedone_runner; local t = getrenv().task.spawn; "
+       "local ok, err = pcall(function() t(r, mark) end); "
+       "return 'ok=' .. tostring(ok) .. ' err=' .. tostring(err)"},
   };
   for (const auto& test : tests) {
     const int before = g_probeMarks.load();
+    const bool runnerTest = std::strstr(test.name, "runner") != nullptr;
+    if (runnerTest) environment_->armRunner();
     const int loadStatus = load(thread, "=probe", test.source);
     if (loadStatus != 0) {
       out += std::string(test.name) + ": load=" + std::to_string(loadStatus) + " " +
@@ -532,9 +551,14 @@ std::string InProcessVmBackend::probe(void* from) {
       continue;
     }
     api.pushcclosurek(L, u1ProbeMark, "mark", 0, nullptr);
-    const int status = api.pcall(L, 1, 1, 0);
+    int status = -1;
+    if (api.pcall) {
+      status = api.pcall(L, 1, 1, 0);
+    } else if (api.resume) {
+      status = api.resume(L, nullptr, 1);
+    }
     std::string value;
-    if (status == 0 && api.tolstring) {
+    if (status == 0 && api.tolstring && api.gettop && api.gettop(L) > 0) {
       size_t length = 0;
       const char* text = api.tolstring(L, -1, &length);
       if (text) value.assign(text, length);
@@ -544,6 +568,38 @@ std::string InProcessVmBackend::probe(void* from) {
     out += std::string(test.name) + ": " + value + " marks+" +
            std::to_string(g_probeMarks.load() - before) + "\n";
     api.settop(L, 0);
+  }
+  // Calling task.spawn from C++ (the way spawnChunk hands off the runner).
+  {
+    const int before = g_probeMarks.load();
+    api.getfield(L, kGlobalsIndexProbe, kGenvKeyProbe);
+    api.getfield(L, -1, "task");
+    api.getfield(L, -1, "spawn");
+    api.pushcclosurek(L, u1ProbeMark, "mark", 0, nullptr);
+    api.call(L, 1, 0);
+    api.settop(L, 0);
+    out += "c_call_wrapped_spawn_C: marks+" + std::to_string(g_probeMarks.load() - before) + "\n";
+  }
+  {
+    const int before = g_probeMarks.load();
+    api.getfield(L, kGlobalsIndexProbe, "task");
+    api.getfield(L, -1, "spawn");
+    api.pushcclosurek(L, u1ProbeMark, "mark", 0, nullptr);
+    api.call(L, 1, 0);
+    api.settop(L, 0);
+    out += "c_call_real_spawn_C: marks+" + std::to_string(g_probeMarks.load() - before) + "\n";
+  }
+  {
+    const int before = g_probeMarks.load();
+    api.getfield(L, kGlobalsIndexProbe, kGenvKeyProbe);
+    api.getfield(L, -1, "__unitedone_runner");
+    api.pushcclosurek(L, u1ProbeMark, "mark", 0, nullptr);
+    environment_->armRunner();
+    api.call(L, 1, 0);
+    api.settop(L, 0);
+    out += "c_call_runner_C: marks+" + std::to_string(g_probeMarks.load() - before) + " runner=" +
+           (environment_->runnerStarted() ? "started" : "not-started") + " path=" +
+           environment_->runnerPath() + "\n";
   }
   // Thread data of the executor thread vs the resuming game thread.
   const LuauVm::Layout& layout = environment_->layout();
