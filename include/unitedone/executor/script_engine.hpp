@@ -39,7 +39,10 @@ class VmBackend {
     return true;
   }
   virtual void* globalState() = 0;
-  virtual void* newThread(void* globalState) = 0;
+  // `from` is the game thread whose resumption triggered this execution (null when
+  // running without dispatch); the in-process backend creates the executor
+  // thread from it so the thread inherits the game thread's script context.
+  virtual void* newThread(void* globalState, void* from) = 0;
   virtual int load(void* thread, std::string_view chunkName, std::string_view source) = 0;
   virtual int resume(void* thread, void* from, int argCount) = 0;
   virtual std::string lastError(void* thread) = 0;
@@ -69,7 +72,7 @@ class InProcessVmBackend : public VmBackend {
   bool available(std::string& reason) const override;
   bool prepare(void* globalState, std::string* reason) override;
   void* globalState() override;
-  void* newThread(void* globalState) override;
+  void* newThread(void* globalState, void* from) override;
   int load(void* thread, std::string_view chunkName, std::string_view source) override;
   int resume(void* thread, void* from, int argCount) override;
   std::string lastError(void* thread) override;

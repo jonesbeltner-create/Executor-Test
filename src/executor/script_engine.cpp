@@ -133,9 +133,16 @@ void* InProcessVmBackend::globalState() {
   return state ? *state : nullptr;
 }
 
-void* InProcessVmBackend::newThread(void* globalState) {
+void* InProcessVmBackend::newThread(void* globalState, void* from) {
   if (!globalState || !vm_.api().newthread) return nullptr;
-  void* thread = vm_.api().newthread(static_cast<LuauVm::State*>(globalState));
+  // A thread created from the global state carries the main state's thread
+  // data, which has no script context: threads spawned from it (task.spawn)
+  // are never resumed by the game's scheduler. Creating the executor thread
+  // from the game thread whose resumption triggered this run gives it that
+  // thread's script context.
+  LuauVm::State* parent =
+      static_cast<LuauVm::State*>(from ? from : globalState);
+  void* thread = vm_.api().newthread(parent);
   if (thread && environment_) {
     environment_->registerThread(thread);
     // Roblox's userthread hook copies the parent's thread data, which carries
@@ -554,7 +561,7 @@ Result<ExecutionResult> ScriptEngine::executeOnThread(const DispatchRequest& req
         kExecutionError,
         prepareReason.empty() ? "failed to install the executor environment" : prepareReason);
   }
-  void* thread = backend_->newThread(global);
+  void* thread = backend_->newThread(global, fromThread);
   if (!thread) {
     return Result<ExecutionResult>::failure(kExecutionError, "lua_newthread failed");
   }

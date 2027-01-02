@@ -982,6 +982,7 @@ void u1HubFetch(NSString *provider, NSString *query, NSInteger page,
 - (void)attachTapped {
   NSString *error = nil;
   if (u1AttachNow(&error)) {
+    [self appendLocalLine:[NSString stringWithFormat:@"build %s", U1_BUILD_ID]];
     [self appendLocalLine:@"attached"];
   } else {
     [self appendLocalLine:[NSString stringWithFormat:@"attach failed: %@", error ?: @"unknown"]];
@@ -1839,6 +1840,7 @@ void u1HubFetch(NSString *provider, NSString *query, NSInteger page,
     dispatch_async(dispatch_get_main_queue(), ^{
       self.attaching = NO;
       if (ok) {
+        u1Log([NSString stringWithFormat:@"build %s", U1_BUILD_ID]);
         u1Log(@"auto-attached");
         [self.panel appendLocalLine:@"attached automatically"];
         [self.panel refreshStatus];

@@ -1170,7 +1170,7 @@ class CaptureBackend : public executor::VmBackend {
   std::string chunk;
   bool available(std::string&) const override { return true; }
   void* globalState() override { return this; }
-  void* newThread(void*) override { return this; }
+  void* newThread(void*, void*) override { return this; }
   int load(void*, std::string_view name, std::string_view source) override {
     chunk = std::string(name);
     loaded = std::string(source);
@@ -4273,7 +4273,7 @@ class DispatchBackend : public executor::VmBackend {
   std::optional<uintptr_t> dispatchSlot(void*) override {
     return reinterpret_cast<uintptr_t>(&slot);
   }
-  void* newThread(void*) override { return this; }
+  void* newThread(void*, void*) override { return this; }
   int load(void*, std::string_view name, std::string_view source) override {
     loadThread = std::this_thread::get_id();
     chunk = std::string(name);
