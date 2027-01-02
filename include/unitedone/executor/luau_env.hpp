@@ -204,6 +204,7 @@ class LuauEnvironment {
     std::mutex mutex;
     void* thread = nullptr;
     int kind = 0;  // 0 = request() result table, 1 = game:HttpGet body string
+    int anchor = 0;
     bool done = false;
     bool ok = false;
     int status = 0;
@@ -212,7 +213,8 @@ class LuauEnvironment {
     std::vector<std::pair<std::string, std::string>> headers;
   };
   bool startHttpRequest(LuauVm::State* L, const HttpRequest& request, int kind);
-  std::shared_ptr<PendingHttp> findHttp(void* thread);
+  void tickHttp();
+  std::shared_ptr<PendingHttp> takeCompletedHttp(void* thread);
   void finishHttp(void* thread);
 
   // Globals registered by install(), in registration order.
@@ -239,6 +241,9 @@ class LuauEnvironment {
   bool canYieldHttp(LuauVm::State* L) const;
   std::mutex httpMutex_;
   std::vector<std::shared_ptr<PendingHttp>> pendingHttp_;
+  std::unordered_map<void*, std::shared_ptr<PendingHttp>> completedHttp_;
+  int httpAnchorCounter_ = 0;
+  bool httpTicking_ = false;
 };
 
 }  // namespace unitedone::executor

@@ -2649,24 +2649,25 @@ int u1QueueOnTeleport(State* L) {
   return 0;
 }
 
-// Yields the calling thread through the game's scheduler for one tick. The
-// pending request is polled by u1HttpContinuation on every scheduler resume.
+// Suspends the calling thread until tickHttp() resumes it with the HTTP
+// response. Plain coroutine.yield (not task.wait, which refuses to be called
+// again from the resume continuation of the same thread); tickHttp runs on the
+// game's script thread on the next script resumption.
 bool yieldForHttp(State* L) {
   if (!g_api->callyieldable) return false;
   g_api->checkstack(L, 8);
-  g_api->getfield(L, kGlobalsIndex, "task");
+  g_api->getfield(L, kGlobalsIndex, "coroutine");
   if (g_api->type(L, -1) != kTypeTable) {
     g_api->settop(L, g_api->gettop(L) - 1);
     return false;
   }
-  g_api->getfield(L, -1, "wait");
+  g_api->getfield(L, -1, "yield");
   g_api->remove(L, -2);
   if (g_api->type(L, -1) != kTypeFunction) {
     g_api->settop(L, g_api->gettop(L) - 1);
     return false;
   }
-  g_api->pushnumber(L, 0.03);
-  g_api->callyieldable(L, 1, 0);
+  g_api->callyieldable(L, 0, 0);
   g_api->settop(L, g_api->gettop(L) - 1);
   return true;
 }
@@ -2674,21 +2675,8 @@ bool yieldForHttp(State* L) {
 int u1HttpContinuation(State* L, int status) {
   (void)status;
   if (!g_env) return 0;
-  std::shared_ptr<LuauEnvironment::PendingHttp> pending = g_env->findHttp(L);
+  std::shared_ptr<LuauEnvironment::PendingHttp> pending = g_env->takeCompletedHttp(L);
   if (!pending) return raise(L, "request: HTTP response was lost");
-  bool done = false;
-  {
-    std::lock_guard<std::mutex> guard(pending->mutex);
-    done = pending->done;
-  }
-  if (!done) {
-    if (!yieldForHttp(L)) {
-      g_env->finishHttp(L);
-      return raise(L, "request: could not wait for the HTTP response");
-    }
-    return 0;
-  }
-  g_env->finishHttp(L);
   const bool game = pending->kind == 1;
   if (!pending->ok) {
     const std::string error = pending->error.empty() ? std::string("request failed") : pending->error;
@@ -2702,7 +2690,7 @@ int u1HttpContinuation(State* L, int status) {
     return 1;
   }
   g_api->checkstack(L, 16);
-  g_api->createtable(L, 0,4);
+  g_api->createtable(L, 0, 4);
   g_api->pushboolean(L, pending->status >= 200 && pending->status < 300 ? 1 : 0);
   g_api->setfield(L, -2, "Success");
   g_api->pushinteger(L, pending->status);
@@ -5286,14 +5274,17 @@ void LuauEnvironment::tickDeferredRunner() {
 }
 
 bool LuauEnvironment::canYieldHttp(State* L) const {
-  if (!L || !api_.callyieldable || !api_.getfield || !api_.type || !api_.pushnumber) return false;
+  if (!L || !api_.callyieldable || !api_.getfield || !api_.type || !api_.resume ||
+      !api_.pushthread || !api_.rawseti) {
+    return false;
+  }
   if (!isExecutorThread(L)) return false;
   const int top = api_.gettop(L);
   api_.checkstack(L, 4);
-  api_.getfield(L, kGlobalsIndex, "task");
+  api_.getfield(L, kGlobalsIndex, "coroutine");
   bool ok = false;
   if (api_.type(L, -1) == kTypeTable) {
-    api_.getfield(L, -1, "wait");
+    api_.getfield(L, -1, "yield");
     ok = api_.type(L, -1) == kTypeFunction;
   }
   api_.settop(L, top);
@@ -5303,9 +5294,22 @@ bool LuauEnvironment::canYieldHttp(State* L) const {
 bool LuauEnvironment::startHttpRequest(State* L, const HttpRequest& request, int kind) {
   if (!platform_.httpRequest) return false;
   if (!canYieldHttp(L)) return false;
+  const int top = api_.gettop(L);
+  api_.checkstack(L, 12);
+  // Keep the suspended thread alive: the GC only knows Lua-side references.
+  pushOrCreateEnvTable(L, kHttpThreadsKey, 8);
+  const int tableIndex = api_.gettop(L);
+  if (api_.type(L, tableIndex) != kTypeTable) {
+    api_.settop(L, top);
+    return false;
+  }
   auto pending = std::make_shared<PendingHttp>();
   pending->thread = L;
   pending->kind = kind;
+  pending->anchor = ++httpAnchorCounter_;
+  api_.pushthread(L);
+  api_.rawseti(L, tableIndex, pending->anchor);
+  api_.settop(L, top);
   {
     std::lock_guard<std::mutex> lock(httpMutex_);
     pendingHttp_.push_back(pending);
@@ -5327,14 +5331,6 @@ bool LuauEnvironment::startHttpRequest(State* L, const HttpRequest& request, int
   return true;
 }
 
-std::shared_ptr<LuauEnvironment::PendingHttp> LuauEnvironment::findHttp(void* thread) {
-  std::lock_guard<std::mutex> lock(httpMutex_);
-  for (const auto& pending : pendingHttp_) {
-    if (pending->thread == thread) return pending;
-  }
-  return nullptr;
-}
-
 void LuauEnvironment::finishHttp(void* thread) {
   std::lock_guard<std::mutex> lock(httpMutex_);
   for (auto it = pendingHttp_.begin(); it != pendingHttp_.end(); ++it) {
@@ -5343,6 +5339,65 @@ void LuauEnvironment::finishHttp(void* thread) {
       break;
     }
   }
+}
+
+std::shared_ptr<LuauEnvironment::PendingHttp> LuauEnvironment::takeCompletedHttp(void* thread) {
+  std::lock_guard<std::mutex> lock(httpMutex_);
+  auto it = completedHttp_.find(thread);
+  if (it == completedHttp_.end()) return nullptr;
+  auto pending = it->second;
+  completedHttp_.erase(it);
+  return pending;
+}
+
+void LuauEnvironment::tickHttp() {
+  if (httpTicking_ || !api_.resume) return;
+  std::vector<std::shared_ptr<PendingHttp>> ready;
+  {
+    std::lock_guard<std::mutex> lock(httpMutex_);
+    for (auto it = pendingHttp_.begin(); it != pendingHttp_.end();) {
+      bool done = false;
+      {
+        std::lock_guard<std::mutex> guard((*it)->mutex);
+        done = (*it)->done;
+      }
+      if (done) {
+        ready.push_back(*it);
+        it = pendingHttp_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (const auto& pending : ready) completedHttp_[pending->thread] = pending;
+  }
+  if (ready.empty()) return;
+  httpTicking_ = true;
+  for (const auto& pending : ready) {
+    State* L = static_cast<State*>(pending->thread);
+    if (!L) continue;
+    const int top = api_.gettop(L);
+    api_.checkstack(L, 8);
+    pushEnvTable(L, kHttpThreadsKey);
+    if (api_.type(L, -1) == kTypeTable) {
+      api_.pushnil(L);
+      api_.rawseti(L, -2, pending->anchor);
+    }
+    api_.settop(L, top);
+    const int status = api_.resume(L, nullptr, 0);
+    if (status != 0 && status != 1) {
+      const char* text = api_.tolstring ? api_.tolstring(L, -1, nullptr) : nullptr;
+      if (platform_.consoleWrite) {
+        platform_.consoleWrite(
+            std::string("[unitedone] ") + (text && *text ? text : "script error"), 3);
+      }
+      api_.settop(L, 0);
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(httpMutex_);
+    for (const auto& pending : ready) completedHttp_.erase(pending->thread);
+  }
+  httpTicking_ = false;
 }
 
 bool LuauEnvironment::initializeThreadIdentity(void* thread, int identity) const {

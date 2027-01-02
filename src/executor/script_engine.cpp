@@ -646,7 +646,9 @@ std::string InProcessVmBackend::probe(void* from) {
 }
 
 void InProcessVmBackend::tick() {
-  if (environment_) environment_->tickDeferredRunner();
+  if (!environment_) return;
+  environment_->tickHttp();
+  environment_->tickDeferredRunner();
 }
 
 std::string InProcessVmBackend::lastError(void* thread) {
