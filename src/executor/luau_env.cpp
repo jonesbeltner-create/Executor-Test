@@ -2580,27 +2580,45 @@ int u1QueueOnTeleport(State* L) {
 // on DataModel, so scripts written for executors that expose it (the sUNC
 // loadstring URL tests among them) get a real GET through the executor's HTTP
 // layer. Returns the response body, raising on transport errors or non-2xx.
-int u1GameHttpGet(State* L) {
-  // Called as game:HttpGet(url) (self at 1) or game.HttpGet(url) (url at 1).
+int gameHttpRequest(State* L, const char* method) {
+  // Called as game:Method(url[, body]) (self at 1) or game.Method(url[, body]).
   const int urlIndex = g_api->type(L, 1) == kTypeString ? 1 : 2;
   size_t length = 0;
   const char* text = g_api->checklstring(L, urlIndex, &length);
   if (!g_env || !g_env->platform().httpRequest) {
-    return raise(L, "HttpGet: HTTP is not available");
+    return raise(L, std::string(method) + ": HTTP is not available");
   }
   HttpRequest request;
-  request.method = "GET";
+  request.method = method;
   request.url.assign(text ? text : "", length);
+  if (std::strcmp(method, "POST") == 0) {
+    const int bodyIndex = urlIndex + 1;
+    if (g_api->type(L, bodyIndex) == kTypeString && g_api->tolstring) {
+      size_t bodyLength = 0;
+      const char* body = g_api->tolstring(L, bodyIndex, &bodyLength);
+      if (body) request.body.assign(body, bodyLength);
+    }
+  }
   HttpResponse response;
   std::string error;
   if (!g_env->platform().httpRequest(request, response, error)) {
-    return raise(L, "HttpGet: " + error);
+    return raise(L, std::string(method) + ": " + error);
   }
   if (response.status < 200 || response.status >= 300) {
-    return raise(L, "HttpGet: HTTP " + std::to_string(response.status));
+    return raise(L, std::string(method) + ": HTTP " + std::to_string(response.status));
   }
   g_api->pushlstring(L, response.body.data(), response.body.size());
   return 1;
+}
+
+int u1GameHttpGet(State* L) { return gameHttpRequest(L, "GET"); }
+
+int u1GameHttpPost(State* L) { return gameHttpRequest(L, "POST"); }
+
+bool namecallIs(const void* namecall, const LuauVm::Layout& l, const char* name, size_t length) {
+  const char* data = static_cast<const char*>(namecall) + l.tstringData;
+  return readField<uint32_t>(namecall, l.tstringLength) == length &&
+         std::memcmp(data, name, length) == 0;
 }
 
 bool isGameUserdata(State* L, int index) {
@@ -2628,10 +2646,13 @@ int u1InstanceNamecall(State* L) {
   const LuauVm::Layout& l = layout();
   void* namecall = readField<void*>(L, l.stateNamecall);
   if (namecall && g_api->type(L, 1) == kTypeUserdata) {
-    const char* data = static_cast<const char*>(namecall) + l.tstringData;
-    const uint32_t length = readField<uint32_t>(namecall, l.tstringLength);
-    if (length == 7 && std::memcmp(data, "HttpGet", 7) == 0 && isGameUserdata(L, 1)) {
-      return u1GameHttpGet(L);
+    if (isGameUserdata(L, 1)) {
+      if (namecallIs(namecall, l, "HttpGet", 7) || namecallIs(namecall, l, "HttpGetAsync", 12)) {
+        return u1GameHttpGet(L);
+      }
+      if (namecallIs(namecall, l, "HttpPost", 8) || namecallIs(namecall, l, "HttpPostAsync", 13)) {
+        return u1GameHttpPost(L);
+      }
     }
   }
   if (!g_instanceNamecallOriginalValid) return raise(L, "namecall unavailable");
@@ -2651,9 +2672,17 @@ int u1InstanceIndex(State* L) {
   if (n >= 2 && g_api->type(L, 2) == kTypeString) {
     size_t length = 0;
     const char* key = g_api->tostring(L, 2, &length);
-    if (key && length == 7 && std::memcmp(key, "HttpGet", 7) == 0 && isGameUserdata(L, 1)) {
-      g_api->pushcclosurek(L, u1GameHttpGet, "HttpGet", 0, nullptr);
-      return 1;
+    if (key && isGameUserdata(L, 1)) {
+      if ((length == 7 && std::memcmp(key, "HttpGet", 7) == 0) ||
+          (length == 12 && std::memcmp(key, "HttpGetAsync", 12) == 0)) {
+        g_api->pushcclosurek(L, u1GameHttpGet, "HttpGet", 0, nullptr);
+        return 1;
+      }
+      if ((length == 8 && std::memcmp(key, "HttpPost", 8) == 0) ||
+          (length == 13 && std::memcmp(key, "HttpPostAsync", 13) == 0)) {
+        g_api->pushcclosurek(L, u1GameHttpPost, "HttpPost", 0, nullptr);
+        return 1;
+      }
     }
   }
   if (!g_instanceIndexOriginalValid) return raise(L, "index unavailable");
