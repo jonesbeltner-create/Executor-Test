@@ -387,6 +387,22 @@ LocalHttpResponse handleServerRequest(u1_context* ctx, const LocalHttpRequest& r
     document.set("message", Json(std::string(message)));
     return jsonReply(200, document);
   }
+  if (request.method == "POST" && request.path == "/probe") {
+    if (!authorized(ctx, request)) return errorReply(401, "missing or invalid X-UnitedOne-Token");
+    char message[4096] = {0};
+    const int rc = u1_probe(ctx, message, static_cast<int>(sizeof(message)));
+    if (rc != 0) {
+      Json document = Json::object();
+      document.set("ok", Json(false));
+      document.set("error",
+                   Json(message[0] ? std::string(message) : std::string(u1_last_error(ctx))));
+      return jsonReply(422, document);
+    }
+    Json document = Json::object();
+    document.set("ok", Json(true));
+    document.set("message", Json(std::string(message)));
+    return jsonReply(200, document);
+  }
   if (request.method == "POST" && request.path == "/execute") {
     if (!authorized(ctx, request)) return errorReply(401, "missing or invalid X-UnitedOne-Token");
     // Compiled Luau chunks (luau-compile --binary) posted to /execute are routed
@@ -680,6 +696,12 @@ int u1_execute(u1_context* ctx, const char* source, const char* chunk_name, char
   ensureBackend(ctx);
   const std::string chunk = chunk_name && *chunk_name ? chunk_name : "=unitedone";
   return finishExecution(ctx, ctx->engine->execute(source, chunk), out_message, out_size);
+}
+
+int u1_probe(u1_context* ctx, char* out_message, int out_size) {
+  if (!ctx || !ctx->game) return fail(ctx, kNotAttached, "not attached");
+  ensureBackend(ctx);
+  return finishExecution(ctx, ctx->engine->probe(), out_message, out_size);
 }
 
 int u1_execute_bytecode(u1_context* ctx, const void* bytecode, int size, const char* chunk_name,

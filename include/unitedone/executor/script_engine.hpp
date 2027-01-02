@@ -53,6 +53,12 @@ class VmBackend {
   // Runs on the VM thread on every script resumption; the in-process backend
   // uses it as the watchdog for chunks queued through task.defer.
   virtual void tick() {}
+  // Runs the task.spawn / coroutine diagnostics on the VM thread and returns a
+  // text report (POST /probe).
+  virtual std::string probe(void* from) {
+    (void)from;
+    return {};
+  }
   virtual int identity() const = 0;
   virtual void setIdentity(int identity) = 0;
   // Address of the global state's lua_Callbacks::postresume slot when the
@@ -78,6 +84,7 @@ class InProcessVmBackend : public VmBackend {
   std::string lastError(void* thread) override;
   std::string resumeNote() const override;
   void tick() override;
+  std::string probe(void* from) override;
   std::optional<uintptr_t> dispatchSlot(void* globalState) override;
   int identity() const override { return identity_; }
   void setIdentity(int identity) override { identity_ = identity; }
@@ -116,6 +123,9 @@ class ScriptEngine {
                                   std::string_view chunkName = "=unitedone");
   Result<ExecutionResult> executeBytecode(std::string_view bytecode,
                                           std::string_view chunkName = "=unitedone");
+  // Diagnostic probe (POST /probe): why a spawned executor thread does or
+  // does not run its function.
+  Result<ExecutionResult> probe();
 
   // How long execute() waits for the game's VM thread when dispatch is active
   // (the backend exposes a dispatch slot for the current global state).

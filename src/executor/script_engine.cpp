@@ -1,5 +1,8 @@
 #include "unitedone/executor/script_engine.hpp"
 
+#include <atomic>
+#include <cstring>
+
 #include "unitedone/bytecode.hpp"
 #include "unitedone/executor/vm_dispatch.hpp"
 #include "unitedone/game.hpp"
@@ -452,6 +455,116 @@ std::string InProcessVmBackend::resumeNote() const {
   return "task library unavailable; ran the script inline";
 }
 
+namespace {
+
+std::atomic<int> g_probeMarks{0};
+
+int u1ProbeMark(LuauVm::State* L) {
+  (void)L;
+  g_probeMarks.fetch_add(1);
+  return 0;
+}
+
+std::string hexBytes(const void* data, size_t count) {
+  static const char* kHex = "0123456789abcdef";
+  std::string out;
+  const unsigned char* bytes = static_cast<const unsigned char*>(data);
+  for (size_t i = 0; i < count; ++i) {
+    out.push_back(kHex[bytes[i] >> 4]);
+    out.push_back(kHex[bytes[i] & 0xF]);
+  }
+  return out;
+}
+
+void* readPointer(void* base, size_t offset) {
+  void* value = nullptr;
+  std::memcpy(&value, static_cast<char*>(base) + offset, sizeof(value));
+  return value;
+}
+
+}  // namespace
+
+std::string InProcessVmBackend::probe(void* from) {
+  if (!environment_ || !vm_.valid()) return "probe: no environment";
+  const LuauVm::Api& api = vm_.api();
+  void* global = globalState();
+  if (!global || !api.pcall || !api.pushcclosurek || !api.settop) return "probe: missing api";
+  void* thread = newThread(global, from);
+  if (!thread) return "probe: newThread failed";
+  auto* L = static_cast<LuauVm::State*>(thread);
+  std::string out;
+  const struct {
+    const char* name;
+    const char* source;
+  } tests[] = {
+      {"wrapped_spawn_C",
+       "local mark = ...; local ok, err = pcall(function() task.spawn(mark) end); "
+       "return 'ok=' .. tostring(ok) .. ' err=' .. tostring(err)"},
+      {"real_spawn_C",
+       "local mark = ...; local t = getrenv().task.spawn; local ok, err = pcall(function() t(mark) "
+       "end); return 'ok=' .. tostring(ok) .. ' err=' .. tostring(err)"},
+      {"wrapped_spawn_Lua",
+       "local mark = ...; local ok, err = pcall(function() task.spawn(function() mark() end) end); "
+       "return 'ok=' .. tostring(ok) .. ' err=' .. tostring(err)"},
+      {"real_spawn_Lua",
+       "local mark = ...; local t = getrenv().task.spawn; local ok, err = "
+       "pcall(function() t(function() mark() end) end); return 'ok=' .. tostring(ok) .. ' err=' .. "
+       "tostring(err)"},
+      {"wrapped_defer_C",
+       "local mark = ...; local ok, err = pcall(function() task.defer(mark) end); "
+       "return 'ok=' .. tostring(ok) .. ' err=' .. tostring(err)"},
+      {"real_defer_C",
+       "local mark = ...; local t = getrenv().task.defer; local ok, err = pcall(function() t(mark) "
+       "end); return 'ok=' .. tostring(ok) .. ' err=' .. tostring(err)"},
+      {"coroutine_resume",
+       "local mark = ...; local co = coroutine.create(mark); local a, b = coroutine.resume(co); "
+       "return 'a=' .. tostring(a) .. ' b=' .. tostring(b)"},
+      {"identity",
+       "return 'id=' .. tostring(getthreadidentity()) .. ' caller=' .. tostring(checkcaller()) .. "
+       "' spawn_type=' .. tostring(type(getrenv().task.spawn))"},
+  };
+  for (const auto& test : tests) {
+    const int before = g_probeMarks.load();
+    const int loadStatus = load(thread, "=probe", test.source);
+    if (loadStatus != 0) {
+      out += std::string(test.name) + ": load=" + std::to_string(loadStatus) + " " +
+             lastError(thread) + "\n";
+      continue;
+    }
+    api.pushcclosurek(L, u1ProbeMark, "mark", 0, nullptr);
+    const int status = api.pcall(L, 1, 1, 0);
+    std::string value;
+    if (status == 0 && api.tolstring) {
+      size_t length = 0;
+      const char* text = api.tolstring(L, -1, &length);
+      if (text) value.assign(text, length);
+    } else {
+      value = "ERR " + lastError(thread);
+    }
+    out += std::string(test.name) + ": " + value + " marks+" +
+           std::to_string(g_probeMarks.load() - before) + "\n";
+    api.settop(L, 0);
+  }
+  // Thread data of the executor thread vs the resuming game thread.
+  const LuauVm::Layout& layout = environment_->layout();
+  auto dumpThreadData = [&](const char* label, void* state) -> void {
+    if (!state) {
+      out += std::string(label) + "=null\n";
+      return;
+    }
+    void* data = readPointer(state, layout.stateThreadData);
+    if (!data) {
+      out += std::string(label) + "=no-thread-data\n";
+      return;
+    }
+    out += std::string(label) + "=" + hexBytes(data, 0x90) + "\n";
+  };
+  dumpThreadData("td_exec", thread);
+  dumpThreadData("td_from", from);
+  dumpThreadData("td_global", global);
+  return out;
+}
+
 void InProcessVmBackend::tick() {
   if (environment_) environment_->tickDeferredRunner();
 }
@@ -544,6 +657,29 @@ Result<ExecutionResult> ScriptEngine::run(std::string_view payload, std::string_
   return executeOnThread(request, nullptr);
 }
 
+Result<ExecutionResult> ScriptEngine::probe() {
+  if (!backend_) return Result<ExecutionResult>::failure(kUnsupported, "no VM backend configured");
+  std::string reason;
+  if (!backend_->available(reason)) {
+    return Result<ExecutionResult>::failure(kUnsupported, reason.empty() ? "VM backend unavailable"
+                                                                         : reason);
+  }
+  void* global = backend_->globalState();
+  if (!global) return Result<ExecutionResult>::failure(kExecutionError, "no global Lua state");
+  DispatchRequest request{"=__u1probe", std::string()};
+  if (auto slot = backend_->dispatchSlot(global)) {
+    if (ensureDispatcher() && dispatcher_->install(*slot)) {
+      ExecutionResult dispatched;
+      if (dispatcher_->submit(request, dispatched, dispatchTimeoutMs_)) {
+        return Result<ExecutionResult>(dispatched);
+      }
+      return Result<ExecutionResult>::failure(
+          kExecutionError, "timed out waiting for the game's script thread");
+    }
+  }
+  return executeOnThread(request, nullptr);
+}
+
 Result<ExecutionResult> ScriptEngine::executeOnThread(const DispatchRequest& request,
                                                       void* fromThread) {
   ExecutionResult result;
@@ -560,6 +696,14 @@ Result<ExecutionResult> ScriptEngine::executeOnThread(const DispatchRequest& req
     return Result<ExecutionResult>::failure(
         kExecutionError,
         prepareReason.empty() ? "failed to install the executor environment" : prepareReason);
+  }
+  if (request.chunkName == "=__u1probe") {
+    ExecutionResult probeResult;
+    probeResult.chunkName = request.chunkName;
+    probeResult.success = true;
+    probeResult.status = 0;
+    probeResult.message = backend_->probe(fromThread);
+    return Result<ExecutionResult>(probeResult);
   }
   void* thread = backend_->newThread(global, fromThread);
   if (!thread) {
