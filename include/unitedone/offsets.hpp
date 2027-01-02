@@ -18,9 +18,12 @@ namespace unitedone {
 // Kind of a value stored in an offset table.
 //   Offset       - literal number (struct field offset, enum value, bit shift, ...)
 //   Rva          - relative virtual address inside the main Roblox module (REBASE)
+//   ObjectRva    - relative virtual address of a global object itself, not of a
+//                  pointer slot holding it (Android dumps: FakeDataModel,
+//                  VisualEngine and TaskScheduler are static singletons in .bss)
 //   HyperionRva  - relative virtual address inside the Hyperion module (HREBASE)
 //   String       - informational string (channel, hash, job name, ...)
-enum class OffsetKind : uint8_t { Offset, Rva, HyperionRva, String };
+enum class OffsetKind : uint8_t { Offset, Rva, ObjectRva, HyperionRva, String };
 
 U1_API std::string_view offsetKindName(OffsetKind kind);
 U1_API std::optional<OffsetKind> parseOffsetKind(std::string_view name);

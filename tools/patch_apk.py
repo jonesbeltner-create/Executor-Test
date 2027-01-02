@@ -142,10 +142,13 @@ def main():
                 for name in sorted(files):
                     full = os.path.join(root, name)
                     rel = os.path.relpath(full, work).replace(os.sep, "/")
-                    if rel.startswith("lib/") and rel.endswith(".so"):
-                        # Native libraries must stay uncompressed and page-aligned.
+                    if (rel.startswith("lib/") and rel.endswith(".so")) or rel == "resources.arsc":
+                        # Native libraries must stay uncompressed and page-aligned;
+                        # resources.arsc must be stored uncompressed and 4-byte
+                        # aligned or Android 11+ refuses to install the APK
+                        # (targetSdk 30+ "Failed parse during installPackageLI").
                         info = zipfile.ZipInfo(rel)
-                        info.external_attr = 0o755 << 16
+                        info.external_attr = (0o755 if rel.endswith(".so") else 0o644) << 16
                         info.compress_type = zipfile.ZIP_STORED
                         with open(full, "rb") as fh:
                             z.writestr(info, fh.read())

@@ -146,6 +146,36 @@ openssl ocsp -issuer tools/ota/wwdrg3.pem -cert cert.pem \
   -url http://ocsp.apple.com/ocsp03-wwdrg3 -resp_text -noverify | grep -i "cert status\|revocation"
 ```
 
+## Publishing to every download at once (2027-01-02)
+
+`tools/ios_sign/publish_all.py` pushes one build to every place users download
+it, so people who already installed an older build update from the same links:
+
+1. GitHub Pages OTA (`gh-pages`): `UnitedOne.ipa` (SAB in-house signed),
+   `manifest.plist`, `index.html` (rendered from `tools/ios_sign/install_page.html`,
+   which keeps the troubleshooting FAQ and the "Already have UnitedOne? Updating"
+   section — running `publish_ota.py` directly overwrote the page with the plain
+   template, which is why the template now lives in the repo).
+2. GitHub release `ios-v1.0` assets: `UnitedOne.ipa` (unsigned patched IPA for
+   Sideloadly / ESign / Feather) and `UnitedOne-iOS.zip` (IPA +
+   READ-ME-FIRST.txt, rebuilt by `tools/make_ios_install_bundle.py`).
+   Existing assets are deleted and re-uploaded; the script checks the
+   `sha256:` digest GitHub reports for each new asset.
+
+```bash
+python tools/ios_sign/publish_all.py \
+  --unsigned dist/roblox_patched.ipa --signed dist/UnitedOne-signed.ipa \
+  --pages-dir .scratch/ghpages --release-tag ios-v1.0 \
+  --commit-message "Publish <what changed>"
+```
+
+Current live build (2027-01-02): signed `UnitedOne.ipa` 101,257,500 bytes,
+sha256 `635497c700a0f9125f6486848d10b81cf3d3f0c93a873aec02314da1bf483831`
+(dylib sha256 `a26f902296b978c6…`); release `UnitedOne.ipa` 99,532,667 bytes
+sha256 `1cd72ef346e0ead7…`, `UnitedOne-iOS.zip` 99,537,358 bytes sha256
+`a8929ddf0759022e…`; the served gh-pages copy was downloaded back and hashed
+identical to the signed IPA.
+
 ## Script execution model (2027-01-01)
 
 `InProcessVmBackend::resume` hands the loaded chunk to the game's scheduler
@@ -158,4 +188,6 @@ chunk blocking the VM thread for its whole run — the earlier behaviour showed
 "finished: script yielded" after the first yield and froze the game on heavy
 scripts. When the task library or the runner is unavailable the backend falls
 back to the old `lua_pcall`/`lua_resume` path (the host suite exercises that
-path).
+path). The runner closure gets the same treatment as every loaded chunk
+(`registerClosure` + `grantProtoCapabilities`), so its own frame is not left
+with the zero-capability default `Proto.userdata`.

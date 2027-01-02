@@ -60,6 +60,15 @@ bool installRunner(LuauVm& vm, LuauEnvironment& environment, const std::optional
     api.settop(L, top);
     return false;
   }
+  // Same treatment as every other executor chunk: the runner is an executor
+  // closure and its prototype tree carries the unrestricted capability mask
+  // (luau_load leaves Proto.userdata null, which selects zero capabilities for
+  // the runner's own frame).
+  if (api.topointer) {
+    void* closure = const_cast<void*>(api.topointer(L, -1));
+    environment.registerClosure(closure);
+    environment.grantProtoCapabilities(closure);
+  }
   environment.applyGlobalEnvironment(L);
   if (!environment.storeEnvValue(L, "__unitedone_runner")) {
     api.settop(L, top);

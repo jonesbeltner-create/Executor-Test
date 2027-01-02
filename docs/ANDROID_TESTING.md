@@ -127,11 +127,14 @@ one misses `FakeDataModel.Pointer`, `TaskScheduler.Pointer`,
 
 Notes on the public dump:
 
-- `FakeDataModel.Pointer` (x86_64 0x7893a28) is the address of the
-  FakeDataModel object (its static initializer writes the vtable there), not
-  the address of a pointer slot holding it — the engine dereferences the slot
-  once, so even an x86_64 build needs the engine to treat that entry as a
-  direct address.
+- `FakeDataModel.Pointer` (x86_64 0x7893a28), `VisualEngine.Pointer`
+  (0x7ba2aa8) and `TaskScheduler.Pointer` (0x7be43f8) are the addresses of the
+  global objects themselves, not of pointer slots holding them (verified in the
+  Play Store x86_64 `libroblox.so`: the static initializer stores a
+  `.data.rel.ro` vtable pointer at 0x7893a28). They are therefore stored with
+  the new `"kind": "object_rva"` in the x86_64 offset set: `Game::resolvePointer`
+  returns `mainBase + rva` directly for that kind and still dereferences a
+  pointer slot once for `"kind": "rva"` (iOS, Windows).
 - `Instance.ChildrenStart` = 112 on Android (iOS uses 152) and `Bytecode.Pointer`
   = 40 (iOS 24); `DataModel.Children` is not in the dump and is set to the same
   112 as `Instance.Children` (DataModel is an Instance; the iOS set also uses
@@ -161,3 +164,32 @@ Notes on the public dump:
    `luaL_checkinteger`, `luaL_checkany`, `luaL_checkstack`, `luaL_where`).
 3. **Run it on an arm64 device/emulator** (`adb logcat -s UnitedOne`) before
    bundling `--offsets` into the APK.
+
+
+## Native library loading on the emulator (2027-01-01)
+
+`libUnitedOne.so` is loaded as a `DT_NEEDED` dependency of the patched
+`libroblox.so`. Two problems showed up on the BlueStacks "polar" instance
+(Android 16, x86_64, ADB port 6610):
+
+1. `dlopen failed: cannot locate symbol "JNI_GetCreatedJavaVMs" referenced by
+   libUnitedOne.so` — the symbol lives in the ART runtime
+   (`libnativehelper.so`, listed in `/system/etc/public.libraries.txt`), which
+   is not part of the NDK link set. `android/UnitedOneJniVm.h` now resolves it
+   lazily with `dlopen("libnativehelper.so")` + `dlsym` (fallbacks
+   `libart.so`, `libnativebridge.so`, `RTLD_DEFAULT`); both
+   `android/UnitedOneBootstrap.cpp` and `android/UnitedOneAndroid.cpp` use that
+   helper, and `llvm-nm -D -u dist/libUnitedOne*.so` shows no non-libc
+   undefined symbols any more.
+2. `resources.arsc` must be stored uncompressed and 4-byte aligned for
+   Android 11+ (`Failure [-124: Failed parse during installPackageLI ...]`);
+   `tools/patch_apk.py` now stores it like `lib/**/*.so`.
+
+`tools/android_cross/build_android_wsl.sh --abi arm64|x86_64` builds
+`dist/libUnitedOne.so` (arm64-v8a, phones) or `dist/libUnitedOne-x86_64.so`
+(emulator), both with the JNI resolver.
+
+The x86_64 APK installs on the emulator (`adb install -r` → Success); the
+emulator currently carries the Play Store Roblox (signature `c74253e9`, version
+2.751.1608), which has a different signer than our test keystore, so testing
+our APK there needs the Play Store app uninstalled first.

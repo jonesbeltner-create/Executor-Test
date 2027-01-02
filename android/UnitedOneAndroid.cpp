@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "UnitedOneJniVm.h"
 #include "unitedone/c_api.h"
 
 extern "C" u1_context* u1_android_context(void);
@@ -43,9 +44,10 @@ void ensureVm() {
   if (g_vm) return;
   pthread_mutex_lock(&g_vmMutex);
   if (!g_vm) {
+    U1GetCreatedJavaVMsFn getVMs = u1_created_java_vms();
     JavaVM* vm = nullptr;
     jsize count = 0;
-    if (JNI_GetCreatedJavaVMs(&vm, 1, &count) == JNI_OK && count >= 1) g_vm = vm;
+    if (getVMs && getVMs(&vm, 1, &count) == JNI_OK && count >= 1) g_vm = vm;
   }
   pthread_mutex_unlock(&g_vmMutex);
 }

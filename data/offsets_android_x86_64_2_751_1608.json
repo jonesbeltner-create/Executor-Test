@@ -5,7 +5,7 @@
   "hyperion_module": "libroblox.so",
   "channel": "0.751.0.7511608",
   "hash": "android-x86_64-upio-2.751.1608",
-  "note": "x86_64 Android offsets from the public offsets.upio.dev dump (Roblox 2.751.1608, dumped by upio/mstudio45, 551 entries). Struct offsets are ABI independent; the rva entries are x86_64 addresses and are wrong for arm64. The dump has no Luau function RVAs, opcode tables, GlobalState(Xor) or FFlags.Registry, so this set is attach-only: it cannot execute scripts. offsets.upio.dev names FakeDataModel.Pointer as the address of the FakeDataModel object, not the address of a pointer slot holding it.",
+  "note": "x86_64 Android offsets from the public offsets.upio.dev dump (Roblox 2.751.1608, dumped by upio/mstudio45, 551 entries). Struct offsets are ABI independent; the rva/object_rva entries are x86_64 addresses and are wrong for arm64. The dump has no Luau function RVAs, opcode tables, GlobalState(Xor) or FFlags.Registry, so this set is attach-only: it cannot execute scripts. offsets.upio.dev names the three *Pointer values as the address of the global object itself, not of a pointer slot holding it; verified in the Play Store x86_64 libroblox.so (2.751.1608), where FakeDataModel.Pointer 0x7893a28 is a .bss static that receives a vtable pointer from .data.rel.ro, so they are marked object_rva.",
   "source": "https://offsets.upio.dev/",
   "dumped_by": "upio, mstudio45",
   "dumped_at": "16:07 01/01/2027",
@@ -107,15 +107,15 @@
       "value": 112
     },
     "FakeDataModel.Pointer": {
-      "kind": "rva",
+      "kind": "object_rva",
       "value": 126439848
     },
     "TaskScheduler.Pointer": {
-      "kind": "rva",
+      "kind": "object_rva",
       "value": 129934840
     },
     "VisualEngine.Pointer": {
-      "kind": "rva",
+      "kind": "object_rva",
       "value": 129640616
     }
   }

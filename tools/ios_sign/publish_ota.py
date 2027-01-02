@@ -19,9 +19,11 @@ A revoked certificate or a free-account profile (LocalProvision) installs
 nothing over the air.
 """
 import argparse
+import hashlib
 import os
 import plistlib
 import shutil
+import time
 import urllib.parse
 import zipfile
 
@@ -43,12 +45,20 @@ def main():
     parser.add_argument("--title", default="Roblox")
     parser.add_argument("--bundle-id", default=None)
     parser.add_argument("--bundle-version", default=None)
+    parser.add_argument("--template", default=None,
+                        help="HTML page template (default: install_page.html next to this script)")
+    parser.add_argument("--build", default=None, help="build label shown on the page")
+    parser.add_argument("--date", default=None, help="publish date shown on the page")
     args = parser.parse_args()
 
     info, _ = read_ipa(args.ipa)
     bundle_id = args.bundle_id or info["CFBundleIdentifier"]
     version = args.bundle_version or info.get("CFBundleShortVersionString", "1.0")
     base = args.base_url.rstrip("/")
+    if not args.build or not args.date:
+        digest = hashlib.sha256(open(args.ipa, "rb").read()).hexdigest()[:10]
+        args.build = args.build or f"sha256 {digest}"
+        args.date = args.date or time.strftime("%Y-%m-%d")
 
     shutil.copyfile(args.ipa, os.path.join(args.pages_dir, args.name))
     manifest = {
@@ -70,7 +80,18 @@ def main():
         fh.write(plistlib.dumps(manifest, fmt=plistlib.FMT_XML))
 
     install = "itms-services://?action=download-manifest&url=" + urllib.parse.quote(base + "/manifest.plist", safe="")
-    html = f"""<!doctype html>
+    template_path = args.template or os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                  "install_page.html")
+    if os.path.exists(template_path):
+        with open(template_path, encoding="utf-8") as fh:
+            html = fh.read()
+        html = (html.replace("{version}", version)
+                    .replace("{build}", args.build)
+                    .replace("{date}", args.date)
+                    .replace("{install}", install)
+                    .replace("{title}", args.title))
+    else:
+        html = f"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>UnitedOne - install</title>
 <style>body{{font-family:-apple-system,system-ui,sans-serif;max-width:34rem;margin:2rem auto;padding:0 1.25rem;line-height:1.5}}

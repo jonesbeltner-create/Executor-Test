@@ -11,6 +11,7 @@ std::string_view offsetKindName(OffsetKind kind) {
   switch (kind) {
     case OffsetKind::Offset: return "offset";
     case OffsetKind::Rva: return "rva";
+    case OffsetKind::ObjectRva: return "object_rva";
     case OffsetKind::HyperionRva: return "hyperion_rva";
     case OffsetKind::String: return "string";
   }
@@ -20,6 +21,7 @@ std::string_view offsetKindName(OffsetKind kind) {
 std::optional<OffsetKind> parseOffsetKind(std::string_view name) {
   if (name == "offset") return OffsetKind::Offset;
   if (name == "rva") return OffsetKind::Rva;
+  if (name == "object_rva") return OffsetKind::ObjectRva;
   if (name == "hyperion_rva") return OffsetKind::HyperionRva;
   if (name == "string") return OffsetKind::String;
   return std::nullopt;
@@ -255,6 +257,7 @@ std::optional<uintptr_t> OffsetTable::resolve(std::string_view path, uintptr_t m
     case OffsetKind::Offset:
       return static_cast<uintptr_t>(found->value);
     case OffsetKind::Rva:
+    case OffsetKind::ObjectRva:
       return mainBase + static_cast<uintptr_t>(found->value);
     case OffsetKind::HyperionRva:
       return hyperionBase + static_cast<uintptr_t>(found->value);
@@ -293,7 +296,8 @@ std::vector<std::string> OffsetTable::validateRanges(uint64_t mainModuleSize,
   std::vector<std::string> issues;
   for (const std::string& path : order_) {
     const OffsetEntry& entry = entries_.at(path);
-    if (entry.kind == OffsetKind::Rva && entry.value >= mainModuleSize) {
+    if ((entry.kind == OffsetKind::Rva || entry.kind == OffsetKind::ObjectRva) &&
+        entry.value >= mainModuleSize) {
       issues.push_back(path + " (" + hexValue(entry.value) + ") is outside module '" + module_ +
                        "' (size " + hexValue(mainModuleSize) + ")");
     }
@@ -321,6 +325,7 @@ Json OffsetTable::toJsonValue() const {
         entries.set(path, Json(entry.value));
         break;
       case OffsetKind::Rva:
+      case OffsetKind::ObjectRva:
       case OffsetKind::HyperionRva: {
         Json object = Json::object();
         object.set("kind", Json(offsetKindName(entry.kind)));

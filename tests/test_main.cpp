@@ -552,6 +552,196 @@ void testOffsetRangeValidation() {
   CHECK(large.empty());
 }
 
+class FakeMemoryProcess : public Process {
+ public:
+  FakeMemoryProcess(Platform platform, std::string moduleName, uintptr_t base, size_t size)
+      : platform_(platform), moduleName_(std::move(moduleName)), base_(base), size_(size) {}
+
+  Platform platform() const override { return platform_; }
+  bool isAlive() const override { return true; }
+
+  bool readMemory(uintptr_t address, void* out, size_t size) const override {
+    for (const Chunk& chunk : chunks_) {
+      if (address >= chunk.address && address - chunk.address <= chunk.bytes.size() &&
+          size <= chunk.bytes.size() - (address - chunk.address)) {
+        std::memcpy(out, chunk.bytes.data() + (address - chunk.address), size);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool writeMemory(uintptr_t address, const void* in, size_t size) override {
+    for (Chunk& chunk : chunks_) {
+      if (address >= chunk.address && address - chunk.address <= chunk.bytes.size() &&
+          size <= chunk.bytes.size() - (address - chunk.address)) {
+        std::memcpy(chunk.bytes.data() + (address - chunk.address), in, size);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  std::vector<MemoryRegion> memoryRegions() const override {
+    std::vector<MemoryRegion> regions;
+    regions.reserve(chunks_.size());
+    for (const Chunk& chunk : chunks_) {
+      regions.push_back(
+          MemoryRegion{chunk.address, chunk.address + chunk.bytes.size(), kProtRead | kProtWrite});
+    }
+    return regions;
+  }
+
+  std::vector<ModuleInfo> modules() const override {
+    return {ModuleInfo{moduleName_, moduleName_, base_, size_}};
+  }
+
+  void map(uintptr_t address, size_t size) {
+    chunks_.push_back(Chunk{address, std::vector<uint8_t>(size, 0)});
+  }
+
+  template <typename T>
+  void put(uintptr_t address, const T& value) {
+    writeMemory(address, &value, sizeof(T));
+  }
+
+ private:
+  struct Chunk {
+    uintptr_t address = 0;
+    std::vector<uint8_t> bytes;
+  };
+
+  Platform platform_;
+  std::string moduleName_;
+  uintptr_t base_;
+  size_t size_;
+  std::vector<Chunk> chunks_;
+};
+
+void testOffsetsObjectRva() {
+  CHECK(offsetKindName(OffsetKind::ObjectRva) == std::string_view("object_rva"));
+  auto parsedKind = parseOffsetKind("object_rva");
+  CHECK(parsedKind.has_value());
+  if (parsedKind) {
+    CHECK_EQ(static_cast<int>(*parsedKind), static_cast<int>(OffsetKind::ObjectRva));
+  }
+
+  const char* androidSet = R"({
+    "schema": "unitedone.offsets/1",
+    "platform": "android",
+    "module": "libroblox.so",
+    "hyperion_module": "libroblox.so",
+    "channel": "0.751.0.7511608",
+    "hash": "android-object-rva-test",
+    "entries": {
+      "FakeDataModel.Pointer": {"kind": "object_rva", "value": 126439848},
+      "VisualEngine.Pointer": {"kind": "object_rva", "value": 129640616},
+      "TaskScheduler.Pointer": {"kind": "object_rva", "value": 129934840},
+      "FakeDataModel.RealDataModel": 504,
+      "DataModel.PlaceId": 400
+    }
+  })";
+  auto parsed = OffsetTable::fromJson(androidSet);
+  CHECK(parsed.ok());
+  if (!parsed.ok()) return;
+  const OffsetTable& table = parsed.value();
+  CHECK_EQ(static_cast<int>(table.entry("FakeDataModel.Pointer")->kind),
+           static_cast<int>(OffsetKind::ObjectRva));
+  CHECK_EQ(table.resolve("FakeDataModel.Pointer", 0x10000000, 0x10000000).value_or(0),
+           static_cast<uintptr_t>(0x10000000 + 126439848));
+  // object_rva entries are range checked against the module like any other RVA.
+  CHECK(table.validateRanges(0x1000000, 0x1000000).size() >= 3u);
+  CHECK(table.validateRanges(0x9000000, 0x9000000).empty());
+  // The JSON round trip keeps the object_rva kind.
+  auto roundTrip = OffsetTable::fromJson(table.toJson());
+  CHECK(roundTrip.ok());
+  if (roundTrip.ok()) {
+    CHECK_EQ(static_cast<int>(roundTrip.value().entry("FakeDataModel.Pointer")->kind),
+             static_cast<int>(OffsetKind::ObjectRva));
+    CHECK_EQ(roundTrip.value().resolve("FakeDataModel.Pointer", 0x1000, 0x1000).value_or(0),
+             static_cast<uintptr_t>(0x1000 + 126439848));
+  }
+}
+
+void testGameAndroidObjectRva() {
+  const uintptr_t base = 0x10000000;
+  const size_t moduleSize = 0x9000000;
+  FakeMemoryProcess process(Platform::Android, "libroblox.so", base, moduleSize);
+
+  const uintptr_t fakeObject = base + 126439848;
+  const uintptr_t dataModel = 0x20000000;
+  process.map(fakeObject, 520);
+  process.put<uintptr_t>(fakeObject + 504, dataModel);
+  process.map(dataModel, 1200);
+  process.put<int64_t>(dataModel + 400, 1234567);
+
+  OffsetTable objectTable = OffsetTable::builtinPc();
+  CHECK(objectTable
+            .applyJson(R"({
+    "platform": "android",
+    "module": "libroblox.so",
+    "hyperion_module": "libroblox.so",
+    "entries": {
+      "FakeDataModel.Pointer": {"kind": "object_rva", "value": 126439848},
+      "FakeDataModel.RealDataModel": 504,
+      "DataModel.PlaceId": 400
+    }
+  })")
+            .ok());
+  auto attached = Game::attach(process, objectTable);
+  CHECK(attached.ok());
+  if (attached.ok()) {
+    const Game& game = attached.value();
+    CHECK_EQ(game.fakeDataModel().value_or(0), fakeObject);
+    CHECK_EQ(game.dataModel().value_or(0), dataModel);
+    CHECK_EQ(game.placeId().value_or(0), 1234567ull);
+  }
+
+  // A classic pointer slot (kind rva) is still dereferenced once.
+  OffsetTable slotTable = OffsetTable::builtinPc();
+  CHECK(slotTable
+            .applyJson(R"({
+    "platform": "android",
+    "module": "libroblox.so",
+    "hyperion_module": "libroblox.so",
+    "entries": {
+      "FakeDataModel.Pointer": {"kind": "rva", "value": 4096},
+      "FakeDataModel.RealDataModel": 504,
+      "DataModel.PlaceId": 400
+    }
+  })")
+            .ok());
+  const uintptr_t slot = base + 4096;
+  process.map(slot, 8);
+  process.put<uintptr_t>(slot, fakeObject);
+  auto slotAttached = Game::attach(process, slotTable);
+  CHECK(slotAttached.ok());
+  if (slotAttached.ok()) {
+    CHECK_EQ(slotAttached.value().fakeDataModel().value_or(0), fakeObject);
+    CHECK_EQ(slotAttached.value().dataModel().value_or(0), dataModel);
+  }
+
+  // An object_rva that points at unmapped memory resolves to nothing.
+  OffsetTable unmappedTable = OffsetTable::builtinPc();
+  CHECK(unmappedTable
+            .applyJson(R"({
+    "platform": "android",
+    "module": "libroblox.so",
+    "hyperion_module": "libroblox.so",
+    "entries": {
+      "FakeDataModel.Pointer": {"kind": "object_rva", "value": 1048576},
+      "FakeDataModel.RealDataModel": 504
+    }
+  })")
+            .ok());
+  auto unmappedAttached = Game::attach(process, unmappedTable);
+  CHECK(unmappedAttached.ok());
+  if (unmappedAttached.ok()) {
+    CHECK(!unmappedAttached.value().fakeDataModel().has_value());
+    CHECK(!unmappedAttached.value().dataModel().has_value());
+  }
+}
+
 void testSelfTestReportJson() {
   SelfTestReport report;
   report.checks.push_back(SelfTestCheck{"module.main", true, "base 0x10000000"});
@@ -4471,6 +4661,8 @@ int main() {
       {"roblox string", testReadRobloxString},
       {"game attach real failure", testGameAttachRealFailure},
       {"offset range validation", testOffsetRangeValidation},
+      {"offsets object rva", testOffsetsObjectRva},
+      {"game android object rva", testGameAndroidObjectRva},
       {"self test report json", testSelfTestReportJson},
       {"pointer auth helpers", testPointerAuthHelpers},
       {"opcode map tables", testOpcodeMapTables},

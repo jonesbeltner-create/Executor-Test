@@ -61,7 +61,7 @@ const globalStateKeys = [
   "DataModel.GlobalState",
   "ScriptContext.GlobalStateXor",
 ];
-const validKinds = new Set(["offset", "rva", "hyperion_rva", "string"]);
+const validKinds = new Set(["offset", "rva", "object_rva", "hyperion_rva", "string"]);
 const requiredPaths = new Set([...attachRequired, ...executeRequired]);
 
 function isPlaceholder(path, kind, value) {
@@ -75,7 +75,7 @@ function isPlaceholder(path, kind, value) {
   // 0 is valid for the libc++ alternate string layout where the long-string
   // data pointer sits at +0 (short strings keep their chars inline at +0).
   if (path === "Instance.NameString") return false;
-  if (kind === "rva" || kind === "hyperion_rva") return true;
+  if (kind === "rva" || kind === "object_rva" || kind === "hyperion_rva") return true;
   if (requiredPaths.has(path)) return true;
   return referenceNonZero.has(path);
 }
@@ -155,7 +155,7 @@ if (!document || typeof document !== "object" || Array.isArray(document)) {
         }
         entries.set(path, { kind: raw.kind, value: raw.value });
         if (isPlaceholder(path, raw.kind, raw.value)) placeholders.push(path);
-        if ((raw.kind === "rva" || raw.kind === "hyperion_rva") && raw.value > 0x40000000) {
+        if ((raw.kind === "rva" || raw.kind === "object_rva" || raw.kind === "hyperion_rva") && raw.value > 0x40000000) {
           warnings.push(`${path}: RVA ${raw.value} (0x${raw.value.toString(16)}) looks unusually large for an iOS binary`);
         }
       } else {

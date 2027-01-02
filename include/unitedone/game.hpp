@@ -78,6 +78,9 @@ class Game {
   std::optional<uintptr_t> resolve(std::string_view path) const;
   std::optional<uintptr_t> resolveMainRva(std::string_view path) const;
   std::optional<uintptr_t> resolveHyperionRva(std::string_view path) const;
+  // Resolves a global that points at an engine object: ObjectRva entries name
+  // the object itself, Rva entries name the pointer slot holding it.
+  std::optional<uintptr_t> resolvePointer(std::string_view path) const;
   std::optional<uint64_t> field(std::string_view path) const;
 
   template <typename Fn>

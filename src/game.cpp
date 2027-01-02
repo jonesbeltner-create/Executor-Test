@@ -187,24 +187,29 @@ std::optional<uint64_t> Game::field(std::string_view path) const {
   return entry->value;
 }
 
-std::optional<uintptr_t> Game::fakeDataModel() const {
-  auto pointerSlot = resolve("FakeDataModel.Pointer");
+std::optional<uintptr_t> Game::resolvePointer(std::string_view path) const {
+  const OffsetEntry* entry = offsets_.entry(path);
+  if (!entry) return std::nullopt;
+  if (entry->kind == OffsetKind::ObjectRva) {
+    const uintptr_t object = mainBase_ + static_cast<uintptr_t>(entry->value);
+    if (!process_->isReadable(object, 1)) return std::nullopt;
+    return object;
+  }
+  auto pointerSlot = resolve(path);
   if (!pointerSlot) return std::nullopt;
-  auto fake = process_->readPointer(*pointerSlot);
-  if (!fake || *fake == 0) return std::nullopt;
-  const uintptr_t pointer = stripPointer(*fake);
+  auto stored = process_->readPointer(*pointerSlot);
+  if (!stored || *stored == 0) return std::nullopt;
+  const uintptr_t pointer = stripPointer(*stored);
   if (!process_->isReadable(pointer, 1)) return std::nullopt;
   return pointer;
 }
 
+std::optional<uintptr_t> Game::fakeDataModel() const {
+  return resolvePointer("FakeDataModel.Pointer");
+}
+
 std::optional<uintptr_t> Game::visualEngine() const {
-  auto pointerSlot = resolve("VisualEngine.Pointer");
-  if (!pointerSlot) return std::nullopt;
-  auto engine = process_->readPointer(*pointerSlot);
-  if (!engine || *engine == 0) return std::nullopt;
-  const uintptr_t pointer = stripPointer(*engine);
-  if (!process_->isReadable(pointer, 1)) return std::nullopt;
-  return pointer;
+  return resolvePointer("VisualEngine.Pointer");
 }
 
 std::optional<uintptr_t> Game::dataModel() const {
@@ -261,23 +266,11 @@ std::optional<uintptr_t> Game::scriptContext() const {
 }
 
 std::optional<uintptr_t> Game::taskSchedulerAddress() const {
-  auto pointerSlot = resolve("TaskScheduler.Pointer");
-  if (!pointerSlot) return std::nullopt;
-  auto scheduler = process_->readPointer(*pointerSlot);
-  if (!scheduler || *scheduler == 0) return std::nullopt;
-  const uintptr_t pointer = stripPointer(*scheduler);
-  if (!process_->isReadable(pointer, 1)) return std::nullopt;
-  return pointer;
+  return resolvePointer("TaskScheduler.Pointer");
 }
 
 std::optional<uintptr_t> Game::flowEventsManager() const {
-  auto pointerSlot = resolve("FlowEvents.ManagerPtr");
-  if (!pointerSlot) return std::nullopt;
-  auto manager = process_->readPointer(*pointerSlot);
-  if (!manager || *manager == 0) return std::nullopt;
-  const uintptr_t pointer = stripPointer(*manager);
-  if (!process_->isReadable(pointer, 1)) return std::nullopt;
-  return pointer;
+  return resolvePointer("FlowEvents.ManagerPtr");
 }
 
 std::optional<uint64_t> Game::placeId() const {

@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "UnitedOneJniVm.h"
 #include "unitedone/c_api.h"
 
 extern "C" void u1_android_set_data_dir(const char* dir);
@@ -162,9 +163,11 @@ struct BridgeLookup {
 };
 
 bool attachEnv(BridgeLookup& out) {
+  U1GetCreatedJavaVMsFn getVMs = u1_created_java_vms();
+  if (!getVMs) return false;
   JavaVM* vm = nullptr;
   jsize count = 0;
-  if (JNI_GetCreatedJavaVMs(&vm, 1, &count) != JNI_OK || count < 1 || !vm) return false;
+  if (getVMs(&vm, 1, &count) != JNI_OK || count < 1 || !vm) return false;
   out.vm = vm;
   if (vm->GetEnv(reinterpret_cast<void**>(&out.env), JNI_VERSION_1_6) == JNI_OK && out.env) {
     return true;
@@ -214,9 +217,10 @@ void* bootstrapThread(void*) {
   // Wait for the ART VM to be created (libroblox.so is loaded by
   // System.loadLibrary during app startup, so this is normally immediate).
   for (int i = 0; i < 200; ++i) {
+    U1GetCreatedJavaVMsFn getVMs = u1_created_java_vms();
     JavaVM* vm = nullptr;
     jsize count = 0;
-    if (JNI_GetCreatedJavaVMs(&vm, 1, &count) == JNI_OK && count >= 1) break;
+    if (getVMs && getVMs(&vm, 1, &count) == JNI_OK && count >= 1) break;
     usleep(50 * 1000);
   }
   for (int attempt = 0; attempt < 200; ++attempt) {

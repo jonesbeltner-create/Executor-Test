@@ -129,17 +129,20 @@ def main() -> int:
             if value is None:
                 missing.append(f"{group}.{key}")
                 continue
-            put(path, "rva", value)
+            put(path, "object_rva", value)
         hash_value = "android-x86_64-upio-2.751.1608"
         note = (
             "x86_64 Android offsets from the public offsets.upio.dev dump "
             "(Roblox 2.751.1608, dumped by upio/mstudio45, 551 entries). "
-            "Struct offsets are ABI independent; the rva entries are x86_64 "
-            "addresses and are wrong for arm64. The dump has no Luau function "
-            "RVAs, opcode tables, GlobalState(Xor) or FFlags.Registry, so this "
-            "set is attach-only: it cannot execute scripts. offsets.upio.dev "
-            "names FakeDataModel.Pointer as the address of the FakeDataModel "
-            "object, not the address of a pointer slot holding it."
+            "Struct offsets are ABI independent; the rva/object_rva entries are "
+            "x86_64 addresses and are wrong for arm64. The dump has no Luau "
+            "function RVAs, opcode tables, GlobalState(Xor) or FFlags.Registry, "
+            "so this set is attach-only: it cannot execute scripts. "
+            "offsets.upio.dev names the three *Pointer values as the address of "
+            "the global object itself, not of a pointer slot holding it; "
+            "verified in the Play Store x86_64 libroblox.so (2.751.1608), where "
+            "FakeDataModel.Pointer 0x7893a28 is a .bss static that receives a "
+            "vtable pointer from .data.rel.ro, so they are marked object_rva."
         )
     else:
         derived_path = DERIVED
