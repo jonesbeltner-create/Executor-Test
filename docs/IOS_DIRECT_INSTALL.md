@@ -169,12 +169,25 @@ python tools/ios_sign/publish_all.py \
   --commit-message "Publish <what changed>"
 ```
 
-Current live build (2027-01-02): signed `UnitedOne.ipa` 101,257,500 bytes,
-sha256 `635497c700a0f9125f6486848d10b81cf3d3f0c93a873aec02314da1bf483831`
-(dylib sha256 `a26f902296b978c6…`); release `UnitedOne.ipa` 99,532,667 bytes
-sha256 `1cd72ef346e0ead7…`, `UnitedOne-iOS.zip` 99,537,358 bytes sha256
-`a8929ddf0759022e…`; the served gh-pages copy was downloaded back and hashed
-identical to the signed IPA.
+Current live build (2027-01-02, build id `202701020009-aeaba8e-dirty`, dylib
+sha256 `e5cfa089f36481aad52bdc4dbfe436607f9ea375deb8a13a6730e93291988337`):
+gh-pages signed `UnitedOne.ipa` sha256 `82dfb3afbb8490a3…`, release
+`UnitedOne.ipa` 99,536,795 bytes sha256 `bbbf854e026ed94a…`,
+`UnitedOne-iOS.zip` 99,541,486 bytes sha256 `e196b6e459327fd5…`, and
+`version.json` on gh-pages carries the same build id.
+
+### In-app updater
+
+`tools/ios_cross/build_ios_dylib_wsl.sh` stamps `U1_BUILD_ID` (UTC time + git
+short hash) into the dylib and writes `dist/libUnitedOne.build.txt`;
+`publish_all.py` copies that id into `version.json` and the install page.
+`U1Overlay` polls `version.json` every 10 minutes and when the panel opens; if
+the published `build` differs from `U1_BUILD_ID`, the Home tab shows
+**Update <build> — tap to install** and the floating U1 button gets a green dot.
+Tapping opens the `itms-services://` manifest, so iOS installs the new IPA over
+the running app and keeps `Documents/UnitedOne` (scripts, config, console log).
+Builds published before this change (no build id) do not poll; those users need
+one more manual install from the page, after which updates are offered in-app.
 
 ## Script execution model (2027-01-01)
 

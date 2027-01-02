@@ -77,7 +77,7 @@ export PATH="$CACHE/bin:$PATH"
 # version.json on the install page and offers an in-place update when they
 # differ. publish_all.py writes the same id into version.json and the page.
 BUILD_ID="$(date -u +%Y%m%d%H%M)-$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo local)"
-if [ -n "$(git -C "$REPO" status --porcelain 2>/dev/null | head -1)" ]; then
+if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null | head -1)" ]; then
   BUILD_ID="${BUILD_ID}-dirty"
 fi
 
