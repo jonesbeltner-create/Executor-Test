@@ -2238,10 +2238,14 @@ bool pushRunningThread(State* L) {
 int u1TrackedConnect(State* L) {
   const int n = g_api->gettop(L);
   g_api->checkstack(L, 32);
+  // `sig:Connect(fn)` arrives as (signal, fn) and `sig.Connect(fn)` as (fn);
+  // the engine method wants (self, fn, ...), so drop the duplicate self.
+  const bool selfPassed = n >= 2 || (n >= 1 && g_api->type(L, 1) != kTypeFunction);
+  const int firstArg = selfPassed ? 2 : 1;
   g_api->pushvalue(L, kUpvalue1);
   g_api->pushvalue(L, kUpvalue2);
-  for (int i = 1; i <= n; ++i) g_api->pushvalue(L, i);
-  g_api->call(L, n + 1, 1);
+  for (int i = firstArg; i <= n; ++i) g_api->pushvalue(L, i);
+  g_api->call(L, n - firstArg + 2, 1);
   const int connIndex = n + 1;
   pushEnvTable(L, kConnectionsKey);
   const int tableIndex = connIndex + 1;
