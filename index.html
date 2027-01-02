@@ -1,15 +1,44 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>UnitedOne - install</title>
+<title>Roblox + UnitedOne - install</title>
 <style>body{font-family:-apple-system,system-ui,sans-serif;max-width:34rem;margin:2rem auto;padding:0 1.25rem;line-height:1.5}
-a.install{display:block;text-align:center;background:#111;color:#fff;text-decoration:none;font-size:1.35rem;font-weight:600;padding:1rem;border-radius:14px;margin:1.5rem 0}</style>
+a.install{display:block;text-align:center;background:#111;color:#fff;text-decoration:none;font-size:1.35rem;font-weight:600;padding:1rem;border-radius:14px;margin:1.5rem 0}
+ol{padding-left:1.25rem} small{color:#555} h2{font-size:1.05rem;margin-top:2rem} code{background:#f1f1f1;padding:.1rem .3rem;border-radius:4px}</style>
 </head><body>
-<h1>UnitedOne for iPhone</h1>
-<p>Roblox 2.751.1608 with UnitedOne built in. Open this page in <b>Safari</b> on the iPhone.</p>
-<a class="install" href="itms-services://?action=download-manifest&url=https%3A%2F%2Fjonesbeltner-create.github.io%2FExecutor-Test%2Fmanifest.plist">Install UnitedOne</a>
+<h1>Roblox with UnitedOne</h1>
+<p>Installs <b>Roblox</b> (2.751.1608) with UnitedOne built in — it appears as <b>Roblox</b> on the home screen. No computer, no Apple ID.</p>
+<p><small><b>Build:</b> dylib a26f902296 &middot; <b>Published:</b> 2027-01-01</small></p>
 <ol>
-<li>Tap <b>Install UnitedOne</b>, then <b>Install</b>.</li>
-<li>Settings &rarr; General &rarr; <b>VPN &amp; Device Management</b> &rarr; trust the developer.</li>
-<li>Open Roblox, join a game, tap the round <b>U1</b> button.</li>
+<li><b>Delete the App Store Roblox first</b> (long-press the Roblox icon &rarr; <b>Remove App</b> &rarr; <b>Delete App</b>). If the old Roblox is still there, the install sits at <b>Waiting&hellip;</b> forever.</li>
+<li>Open this page in <b>Safari</b> (not Chrome, not the Discord/browser inside another app) on <b>Wi-Fi</b>.</li>
+<li>Tap <b>Install Roblox</b> &rarr; <b>Install</b>, and keep the phone on this screen until it finishes (~100 MB).</li>
+<li>Settings &rarr; General &rarr; <b>VPN &amp; Device Management</b> &rarr; tap <b>The Saudi British Bank</b> &rarr; <b>Trust</b> &rarr; <b>Allow &amp; Restart</b>.</li>
+<li>Open <b>Roblox</b>, join any game, tap the round <b>U1</b> button.</li>
 </ol>
+<a class="install" href="itms-services://?action=download-manifest&url=https%3A%2F%2Fjonesbeltner-create.github.io%2FExecutor-Test%2Fmanifest.plist">Install Roblox</a>
+<h2>Already have UnitedOne? Updating</h2>
+<p><small>Tap <b>Install Roblox</b> again on this page: the new build installs over the old one (same app, same certificate) and your scripts in <code>Documents/UnitedOne</code> stay. If iOS offers <b>Replace</b>/<b>Update</b>, accept it. If the button does nothing, delete the old Roblox icon first, then install again — that also removes the app's files.</small></p>
+<h2>Stuck on &ldquo;Waiting&hellip;&rdquo;</h2>
+<p><small>Delete the stuck icon <b>and</b> the App Store Roblox, then tap the button again. Don't lock the phone or leave Safari during the download (~100 MB). If it still sticks:</small></p>
+<ul><small>
+<li>Restart the iPhone, then retry.</li>
+<li>Try another network: Wi-Fi instead of cellular, or cellular instead of Wi-Fi.</li>
+<li>Wi-Fi &rarr; tap the <b>(i)</b> next to your network &rarr; turn <b>Low Data Mode</b> off, and <b>Limit IP Address Tracking</b> off.</li>
+<li>Check storage: Settings &rarr; General &rarr; iPhone Storage (needs about 1 GB free).</li>
+<li>Settings &rarr; General &rarr; VPN &amp; Device Management: remove any VPN/DNS profile; Settings &rarr; Wi-Fi &rarr; Configure DNS &rarr; Automatic.</li>
+<li>Needs iOS 14 or newer (any arm64 iPhone).</li>
+</small></ul>
+<h2>&ldquo;Unable to Verify App &mdash; An internet connection is required to verify trust of the developer &lsquo;iPhone Distribution: The Saudi British Bank&rsquo;&rdquo;</h2>
+<p><small>The app is installed; iOS just could not reach Apple's verification server (<code>ppq.apple.com</code>) to trust the certificate. It is not the IPA and the certificate is not revoked. Fix the connection and open Roblox again:</small></p>
+<ol><small>
+<li>Safari &rarr; <code>https://ppq.apple.com</code> &mdash; if that page does not load, this phone's network/DNS is blocking Apple.</li>
+<li>Settings &rarr; Wi-Fi &rarr; tap the <b>(i)</b> next to your network &rarr; <b>Configure DNS</b> &rarr; <b>Manual</b> &rarr; remove the other servers &rarr; add <code>8.8.8.8</code> and <code>1.1.1.1</code> &rarr; <b>Save</b>.</li>
+<li>Same screen: <b>Limit IP Address Tracking</b> off, <b>Low Data Mode</b> off.</li>
+<li>Settings &rarr; General &rarr; <b>VPN &amp; Device Management</b>: remove any DNS/VPN profile (SideInstaller, anti-revoke, &hellip;); turn off any VPN app.</li>
+<li>Settings &rarr; General &rarr; Date &amp; Time &rarr; <b>Set Automatically</b> on.</li>
+<li>Try cellular data (Wi-Fi off) or another Wi-Fi; then open Roblox (or Settings &rarr; General &rarr; VPN &amp; Device Management &rarr; The Saudi British Bank &rarr; Trust).</li>
+</small></ol>
+<h2>&ldquo;integrity could not be verified&rdquo;</h2>
+<p><small>Same cause: the certificate check online failed. Do the steps above.</small></p>
+<p><small>Still failing? Use GBox or E-Sign: <a href="https://github.com/jonesbeltner-create/Executor-Test/blob/main/docs/INSTALL_FOR_USERS.md">install guide</a>.</small></p>
 </body></html>
