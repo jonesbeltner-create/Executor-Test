@@ -63,10 +63,6 @@ constexpr const char* kGenvKey = "__unitedone_genv";
 // bits) through lua_getidentitycapabilities.
 constexpr uint64_t kScriptCapabilities = 0x3fffffffffff00ULL;
 
-// Capability mask referenced by Proto.userdata: all ones keeps every
-// capability the thread identity grants.
-uint64_t g_unrestrictedCapabilities = ~uint64_t{0};
-
 const LuauVm::Api* g_api = nullptr;
 LuauEnvironment* g_env = nullptr;
 
@@ -2125,17 +2121,6 @@ void recordCallbackWrite(State* L) {
   g_api->settop(L, top);
 }
 
-// Slow-path __newindex wrapper for instance userdata: records callback writes
-// and forwards to the engine's property setter (upvalue 1).
-int u1InstanceNewindex(State* L) {
-  recordCallbackWrite(L);
-  const int n = g_api->gettop(L);
-  g_api->pushvalue(L, kUpvalue1);
-  g_api->insert(L, 1);
-  g_api->call(L, n, 0);
-  return 0;
-}
-
 bool isSignalConnectName(const char* name, size_t length) {
   return (length == 7 && std::memcmp(name, "Connect", 7) == 0) ||
          (length == 4 && std::memcmp(name, "Once", 4) == 0) ||
@@ -2157,6 +2142,11 @@ int u1SignalIndex(State* L) {
   g_api->pushvalue(L, kUpvalue1);
   for (int i = 1; i <= n; ++i) g_api->pushvalue(L, i);
   g_api->call(L, n, 1);
+  // Only executor scripts get wrapped connections: every signal member access
+  // in the game (CoreScripts and game scripts alike) goes through this
+  // metatable shim, and wrapping their Connect/Once calls allocates closures
+  // and records they never need.
+  if (!g_env || !g_env->isExecutorThread(L)) return 1;
   if (n < 2 || g_api->type(L, 2) != kTypeString || g_api->type(L, -1) != kTypeFunction) {
     return 1;
   }
@@ -2367,6 +2357,15 @@ int u1ConnSetEnabled(State* L) {
   return 0;
 }
 
+struct CallbackPropertyRead {
+  const char* key;
+};
+
+void readCallbackProperty(State* L, void* ud) {
+  auto* context = static_cast<CallbackPropertyRead*>(ud);
+  g_api->getfield(L, 1, context->key);
+}
+
 int u1GetCallbackValue(State* L) {
   if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "getcallbackvalue: expected an Instance");
   size_t keyLength = 0;
@@ -2380,22 +2379,36 @@ int u1GetCallbackValue(State* L) {
   }
   void* instance = readField<void*>(payload, 0);
   if (!instance) return raise(L, "getcallbackvalue: expected an Instance");
-  g_api->checkstack(L, 12);
+  g_api->checkstack(L, 16);
+  const int top = g_api->gettop(L);
+  // The callback is a regular property of the instance (OnInvoke,
+  // OnClientInvoke, ...): read it through the engine's __index, which returns
+  // the assigned function or nil. Writes recorded through hookmetamethod's
+  // __newindex hook are checked first so a script that hooks the write still
+  // sees its own value.
   pushEnvTable(L, kCallbacksKey);
-  if (g_api->type(L, -1) != kTypeTable) {
-    g_api->settop(L, 0);
-    g_api->pushnil(L);
-    return 1;
+  if (g_api->type(L, -1) == kTypeTable) {
+    pushGcValue(L, instance, 2);
+    g_api->rawget(L, -2);
+    if (g_api->type(L, -1) == kTypeTable) {
+      g_api->pushlstring(L, key, keyLength);
+      g_api->rawget(L, -2);
+      if (g_api->type(L, -1) != kTypeNil) return 1;
+    }
   }
-  pushGcValue(L, instance, 2);
-  g_api->rawget(L, -2);
-  if (g_api->type(L, -1) != kTypeTable) {
-    g_api->settop(L, 0);
-    g_api->pushnil(L);
-    return 1;
+  g_api->settop(L, top);
+  CallbackPropertyRead context{key};
+  if (g_api->rawrunprotected) {
+    const int status = g_api->rawrunprotected(
+        L, reinterpret_cast<void*>(+readCallbackProperty), &context);
+    if (status != 0) {
+      g_api->settop(L, top);
+      g_api->pushnil(L);
+      return 1;
+    }
+  } else {
+    g_api->getfield(L, 1, key);
   }
-  g_api->pushlstring(L, key, keyLength);
-  g_api->rawget(L, -2);
   return 1;
 }
 
@@ -2705,75 +2718,6 @@ int u1InstanceIndex(State* L) {
   g_api->insert(L, 1);
   g_api->call(L, n, 1);
   return 1;
-}
-
-// Wraps the instance metatable's __newindex (slow path) and the direct-access
-// __newindex handler (fast VM opcode) so `instance[callback] = fn` writes are
-// recorded.
-bool installInstanceTracking(State* L) {
-  if (!g_api->getfield || !g_api->call || !g_api->getmetatable || !g_api->rawset ||
-      !g_api->pushcclosurek) {
-    return false;
-  }
-  const LuauVm::Layout& l = layout();
-  const int top = g_api->gettop(L);
-  g_api->checkstack(L, 32);
-  // The install thread has no instance-creation capability, so use the
-  // DataModel userdata (same instance tag and shared metatable).
-  g_api->getfield(L, kGlobalsIndex, "game");
-  if (g_api->type(L, -1) != kTypeUserdata) {
-    g_api->settop(L, top);
-    return false;
-  }
-  const int instanceIndex = g_api->gettop(L);
-  const char* payload = static_cast<const char*>(g_api->touserdata(L, instanceIndex));
-  if (!payload) {
-    g_api->settop(L, top);
-    return false;
-  }
-  const uint8_t tag = readField<uint8_t>(payload - l.gcHeaderSize, l.gcObjectTag);
-  if (tag != l.instanceUserdataTag) {
-    g_api->settop(L, top);
-    return false;
-  }
-  void* g = readField<void*>(L, l.stateGlobal);
-  char* entry = g ? static_cast<char*>(g) + l.globalStateUdataDirect +
-                        static_cast<uint64_t>(tag) * l.udataDirectStride
-                  : nullptr;
-  void* originalClosure = entry ? readField<void*>(entry + l.udataDirectNewindexTm, 0) : nullptr;
-  if (!originalClosure || readField<uint8_t>(originalClosure, l.closureIsC) == 0) {
-    g_api->settop(L, top);
-    return false;
-  }
-  void* originalFunction = readField<void*>(originalClosure, l.closureFunction);
-  // Wrapper closure: upvalue 1 = the engine's __newindex closure (raw TValue).
-  pushRawTValue(L, entry + l.udataDirectNewindexTm);
-  g_api->pushcclosurek(L, u1InstanceNewindex, "__unitedone_instance_newindex", 1, nullptr);
-  const int wrapperIndex = g_api->gettop(L);
-  // Metatable __newindex = wrapper (instance metatables are readonly).
-  if (g_api->getmetatable(L, instanceIndex)) {
-    const int mtIndex = g_api->gettop(L);
-    const bool readonly =
-        g_api->getreadonly && g_api->setreadonly && g_api->getreadonly(L, mtIndex) != 0;
-    if (readonly) g_api->setreadonly(L, mtIndex, 0);
-    g_api->pushlstring(L, "__newindex", 10);
-    g_api->pushvalue(L, wrapperIndex);
-    g_api->rawset(L, mtIndex);
-    if (readonly) g_api->setreadonly(L, mtIndex, 1);
-    g_api->settop(L, wrapperIndex);
-  }
-  // Direct-access handler: the cached metamethod TValue becomes a marker
-  // closure carrying the wrapper as upvalue 1; its function pointer stays the
-  // engine's __newindex implementation so a later hookmetamethod can still wrap
-  // it as `old`.
-  g_api->pushvalue(L, wrapperIndex);
-  g_api->pushcclosurek(L, reinterpret_cast<LuauVm::CFunc>(originalFunction),
-                       "__unitedone_instance_newindex_marker", 1, nullptr);
-  char* stackTop = readField<char*>(L, l.stateTop);
-  std::memcpy(entry + l.udataDirectNewindexTm, stackTop - l.tvalueSize, l.tvalueSize);
-  writeField<void*>(entry, l.udataDirectNewindex, reinterpret_cast<void*>(u1NewindexTrampoline));
-  g_api->settop(L, top);
-  return true;
 }
 
 // Wraps the instance metatable's __index and __namecall with forwarding shims
@@ -4958,7 +4902,6 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1SetRenderProperty, "setrenderproperty");
     registerGlobal(L, u1ClearDrawCache, "cleardrawcache");
     registerWebSocketTable(L);
-    installInstanceTracking(L);
     installInstanceIndexTracking(L);
     installSignalTracking(L);
   }
@@ -5144,10 +5087,22 @@ bool LuauEnvironment::initializeThreadIdentity(void* thread, int identity) const
   return true;
 }
 
+uint64_t LuauEnvironment::protoCapabilityMask() const {
+  if (protoCapabilities_ != 0) return protoCapabilities_;
+  uint64_t mask = kScriptCapabilities;
+  if (api_.identityCapabilities) {
+    int32_t identity = 8;
+    mask |= static_cast<uint64_t>(api_.identityCapabilities(&identity));
+  }
+  protoCapabilities_ = mask;
+  return mask;
+}
+
 void LuauEnvironment::applyProtoCapabilities(void* proto) const {
   if (!proto) return;
   executorProtos_.insert(proto);
-  writeField<void*>(proto, layout_.protoUserdata, &g_unrestrictedCapabilities);
+  protoCapabilityMask();
+  writeField<void*>(proto, layout_.protoUserdata, &protoCapabilities_);
   void** children = readField<void**>(proto, layout_.protoProtos);
   const int count = readField<int32_t>(proto, layout_.protoProtoCount);
   if (!children || count <= 0 || count > 4096) return;

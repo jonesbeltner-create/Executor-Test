@@ -2384,14 +2384,17 @@ void testLuauEnvironment() {
   CHECK(looksLikeLuauBytecode(g_fakeLuau.loadedBytecode));
   // The loaded chunk is an executor closure and runs in the executor env.
   CHECK(env.isExecutorClosure(g_fakeLoadedChunkObject));
-  // The prototype tree is granted the unrestricted capability mask through
-  // Proto.userdata (Roblox's Lua-frame capability check ANDs it in).
+  // The prototype tree carries the executor thread's capability mask through
+  // Proto.userdata (Roblox's Lua-frame capability check ANDs it in, and its
+  // per-call sandbox check for getfenv/setfenv requires the mask to be covered
+  // by the calling thread's capabilities).
   {
     const LuauVm::Layout layout{};
     void* protoMask = nullptr;
     std::memcpy(&protoMask, g_fakeLoadedProto + layout.protoUserdata, sizeof(void*));
     CHECK(protoMask != nullptr);
-    if (protoMask) CHECK_EQ(*static_cast<uint64_t*>(protoMask), ~uint64_t{0});
+    if (protoMask) CHECK_EQ(*static_cast<uint64_t*>(protoMask), env.protoCapabilityMask());
+    CHECK(env.protoCapabilityMask() != 0);
     void* childMask = nullptr;
     std::memcpy(&childMask, g_fakeLoadedChildProto + layout.protoUserdata, sizeof(void*));
     CHECK(childMask == protoMask);

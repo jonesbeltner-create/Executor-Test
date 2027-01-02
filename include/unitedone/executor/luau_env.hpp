@@ -185,9 +185,12 @@ class LuauEnvironment {
   // with the mask referenced by the frame's prototype userdata
   // (Proto + Luau.ProtoUserdata). luau_load leaves it null, which selects the
   // engine default object (zero capabilities); grantProtoCapabilities points
-  // the prototype tree loaded from `closure` at an unrestricted mask so the
-  // thread identity alone decides what the script may do.
+  // the prototype tree loaded from `closure` at the executor thread's
+  // capability mask so the frame keeps every capability the identity grants
+  // and Roblox's per-call sandbox checks (getfenv/setfenv on an executor
+  // closure) accept it.
   void grantProtoCapabilities(void* closure) const;
+  uint64_t protoCapabilityMask() const;
 
   // Globals registered by install(), in registration order.
   static const char* const* globalNames();
@@ -209,6 +212,7 @@ class LuauEnvironment {
   std::unordered_set<void*> executorThreads_;
   std::unordered_map<const void*, uint64_t> executorClosures_;
   mutable std::unordered_set<const void*> executorProtos_;
+  mutable uint64_t protoCapabilities_ = 0;
 };
 
 }  // namespace unitedone::executor

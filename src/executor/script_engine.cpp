@@ -357,6 +357,17 @@ bool InProcessVmBackend::prepare(void* globalState, std::string* reason) {
   return installed;
 }
 
+std::string_view InProcessVmBackend::preparePayload(std::string_view payload, std::string* error) {
+  if (looksLikeLuauBytecode(payload)) return payload;
+  LuauCompileResult result = compileLuauSource(payload, 1, 2);
+  if (!result.ok) {
+    if (error) *error = result.error;
+    return {};
+  }
+  preparedBytecode_ = std::move(result.bytecode);
+  return preparedBytecode_;
+}
+
 int InProcessVmBackend::load(void* thread, std::string_view chunkName, std::string_view source) {
   if (!thread || !vm_.api().load) return 3;
   const std::string name(chunkName);
@@ -697,7 +708,21 @@ Result<ExecutionResult> ScriptEngine::run(std::string_view payload, std::string_
         "global Lua state is not available; add \"ScriptContext.GlobalState\" (field offset) "
         "to the runtime offset set");
   }
-  DispatchRequest request{std::string(chunkName), std::string(payload)};
+  // Compile source here, on the caller's thread, instead of on the game's
+  // script thread inside the post-resume hook: a large script (a hub loader
+  // or Infinite Yield) would otherwise stall the game's Lua for the whole
+  // compilation, freezing touch input and making concurrent requests time out.
+  std::string payloadError;
+  std::string_view prepared = backend_->preparePayload(payload, &payloadError);
+  if (!payloadError.empty()) {
+    ExecutionResult failed;
+    failed.chunkName = std::string(chunkName);
+    failed.success = false;
+    failed.status = 1;
+    failed.message = payloadError;
+    return Result<ExecutionResult>(failed);
+  }
+  DispatchRequest request{std::string(chunkName), std::string(prepared)};
   if (auto slot = backend_->dispatchSlot(global)) {
     if (ensureDispatcher() && dispatcher_->install(*slot)) {
       ExecutionResult dispatched;

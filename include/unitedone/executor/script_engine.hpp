@@ -44,6 +44,15 @@ class VmBackend {
   // thread from it so the thread inherits the game thread's script context.
   virtual void* newThread(void* globalState, void* from) = 0;
   virtual int load(void* thread, std::string_view chunkName, std::string_view source) = 0;
+  // Prepares a source payload for dispatch on the caller's thread instead of
+  // the game's script thread (the in-process backend compiles source here so
+  // a large script does not stall the game's Lua while it compiles). Returns
+  // the payload to hand to load(); fills *error and returns an empty view when
+  // the source does not compile.
+  virtual std::string_view preparePayload(std::string_view payload, std::string* error) {
+    (void)error;
+    return payload;
+  }
   virtual int resume(void* thread, void* from, int argCount) = 0;
   virtual std::string lastError(void* thread) = 0;
   // Extra context about how the last resume() handed the chunk to the game,
@@ -80,6 +89,7 @@ class InProcessVmBackend : public VmBackend {
   void* globalState() override;
   void* newThread(void* globalState, void* from) override;
   int load(void* thread, std::string_view chunkName, std::string_view source) override;
+  std::string_view preparePayload(std::string_view payload, std::string* error) override;
   int resume(void* thread, void* from, int argCount) override;
   std::string lastError(void* thread) override;
   std::string resumeNote() const override;
@@ -109,6 +119,7 @@ class InProcessVmBackend : public VmBackend {
   int identity_ = 8;
   bool runnerInstalled_ = false;
   std::string lastError_;
+  std::string preparedBytecode_;
   std::string lastRunnerPath_ = "inline";
 };
 
@@ -145,7 +156,7 @@ class ScriptEngine {
 
   std::unique_ptr<VmBackend> backend_;
   std::unique_ptr<VmThreadDispatcher> dispatcher_;
-  int dispatchTimeoutMs_ = 2000;
+  int dispatchTimeoutMs_ = 8000;
 };
 
 }  // namespace unitedone::executor
