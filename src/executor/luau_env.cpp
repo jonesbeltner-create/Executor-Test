@@ -5052,10 +5052,11 @@ bool LuauEnvironment::spawnChunk(void* thread) {
   armRunner();
   // task.spawn runs the function immediately through the engine's scheduler,
   // which is what a script needs so task.wait yields back to the game. When it
-  // returns without the runner ever starting, try task.defer (the engine
-  // resumes it at the end of the current resumption cycle) and let the caller
-  // run the chunk inline when neither started it. The runner claims the armed
-  // execution once, so a queued thread that starts later is a no-op.
+  // returns without the runner ever starting, queue the chunk with task.defer
+  // (the engine resumes it at the end of the current resumption cycle); the
+  // watchdog in tickDeferredRunner runs it inline if the queued thread never
+  // starts. The runner claims the armed execution once, so a thread that
+  // starts later is a no-op.
   for (const char* name : {"spawn", "defer"}) {
     api_.getfield(L, -2, name);                   // [chunk, env, task, runner, fn]
     if (api_.type(L, -1) != kTypeFunction) {
@@ -5070,10 +5071,44 @@ bool LuauEnvironment::spawnChunk(void* thread) {
       api_.settop(L, top);
       return true;
     }
-    runnerPath_ = "defer-inline";
+    if (std::strcmp(name, "defer") == 0) {
+      // Queued for the end of the resumption cycle: report success and let
+      // the watchdog take over when the queued thread never starts.
+      runnerPath_ = "defer";
+      noteDeferredRunner(thread);
+      api_.settop(L, top);
+      return true;
+    }
+    runnerPath_ = "inline";
   }
   api_.settop(L, top);
   return false;
+}
+
+void LuauEnvironment::noteDeferredRunner(void* thread) {
+  deferredThread_ = thread;
+  deferredSince_ = std::chrono::steady_clock::now();
+}
+
+void LuauEnvironment::tickDeferredRunner() {
+  if (!deferredThread_) return;
+  if (runnerStarted()) {
+    deferredThread_ = nullptr;
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  if (now - deferredSince_ < std::chrono::milliseconds(1500)) return;
+  State* L = static_cast<State*>(deferredThread_);
+  deferredThread_ = nullptr;
+  consumeRunner();
+  if (!api_.pcall) return;
+  const int status = api_.pcall(L, 0, 0, 0);
+  if (status != 0 && api_.tolstring && platform_.consoleWrite) {
+    const char* text = api_.tolstring(L, -1, nullptr);
+    std::string message = "[unitedone] queued script did not start; ran it inline: ";
+    message += text ? text : "error";
+    platform_.consoleWrite(message, 3);
+  }
 }
 
 bool LuauEnvironment::initializeThreadIdentity(void* thread, int identity) const {

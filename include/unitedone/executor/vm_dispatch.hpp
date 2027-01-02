@@ -51,6 +51,10 @@ class VmThreadDispatcher {
   // finished resuming.
   void onPostResume(void* thread);
 
+  // Called on the VM thread after every script resumption (used to finish
+  // work that was queued for the end of a resumption cycle).
+  void setTick(std::function<void()> tick) { tick_ = std::move(tick); }
+
   // Enqueues a request and blocks until the VM thread ran it or `timeoutMs`
   // elapsed. A timed-out request is cancelled and will not run later.
   bool submit(DispatchRequest request, ExecutionResult& out, int timeoutMs);
@@ -69,6 +73,7 @@ class VmThreadDispatcher {
   void drain(void* thread);
 
   DispatchExecutor executor_;
+  std::function<void()> tick_;
   std::mutex mutex_;
   std::condition_variable cv_;
   std::deque<std::shared_ptr<Pending>> queue_;

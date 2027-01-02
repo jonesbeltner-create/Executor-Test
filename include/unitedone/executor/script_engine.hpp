@@ -47,6 +47,9 @@ class VmBackend {
   // shown in the executor console next to "finished". Empty for the normal
   // scheduler-thread path.
   virtual std::string resumeNote() const { return {}; }
+  // Runs on the VM thread on every script resumption; the in-process backend
+  // uses it as the watchdog for chunks queued through task.defer.
+  virtual void tick() {}
   virtual int identity() const = 0;
   virtual void setIdentity(int identity) = 0;
   // Address of the global state's lua_Callbacks::postresume slot when the
@@ -71,6 +74,7 @@ class InProcessVmBackend : public VmBackend {
   int resume(void* thread, void* from, int argCount) override;
   std::string lastError(void* thread) override;
   std::string resumeNote() const override;
+  void tick() override;
   std::optional<uintptr_t> dispatchSlot(void* globalState) override;
   int identity() const override { return identity_; }
   void setIdentity(int identity) override { identity_ = identity; }

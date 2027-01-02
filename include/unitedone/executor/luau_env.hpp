@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <string>
@@ -157,13 +158,22 @@ class LuauEnvironment {
   // runner to claim an armed execution runs it and later ones (a queued thread
   // that starts after the inline fallback) return without running it twice.
   bool installRunnerHelpers(void* thread);
-  void armRunner() { runnerStarted_.store(false, std::memory_order_release); }
+  void armRunner() {
+    runnerStarted_.store(false, std::memory_order_release);
+    deferredThread_ = nullptr;
+  }
   void consumeRunner() { runnerStarted_.store(true, std::memory_order_release); }
   bool claimRunner() {
     bool expected = false;
     return runnerStarted_.compare_exchange_strong(expected, true, std::memory_order_acq_rel);
   }
   bool runnerStarted() const { return runnerStarted_.load(std::memory_order_acquire); }
+  // Watchdog for the task.defer path: spawnChunk records the thread whose
+  // chunk was queued; the VM thread's post-resume hook calls tickDeferredRunner
+  // so a queued thread that never starts still runs the chunk (inline) instead
+  // of silently doing nothing.
+  void noteDeferredRunner(void* thread);
+  void tickDeferredRunner();
   // How the last spawnChunk call handed the chunk off: "spawn"/"defer" when a
   // spawned thread started it, "defer-inline" when task.spawn did not start
   // the script and the caller has to run it inline, "inline" when the task
@@ -195,6 +205,8 @@ class LuauEnvironment {
   bool globalEnvReady_ = false;
   std::atomic<bool> runnerStarted_{false};
   const char* runnerPath_ = "inline";
+  void* deferredThread_ = nullptr;
+  std::chrono::steady_clock::time_point deferredSince_{};
   std::unordered_set<void*> executorThreads_;
   std::unordered_map<const void*, uint64_t> executorClosures_;
   mutable std::unordered_set<const void*> executorProtos_;

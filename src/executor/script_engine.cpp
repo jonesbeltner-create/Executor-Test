@@ -436,10 +436,12 @@ int InProcessVmBackend::resume(void* thread, void* from, int argCount) {
 
 std::string InProcessVmBackend::resumeNote() const {
   if (lastRunnerPath_ == "spawn") return {};
-  if (lastRunnerPath_ == "defer") return "queued with task.defer";
-  if (lastRunnerPath_ == "defer-inline")
-    return "task.spawn did not start the script; ran it inline";
+  if (lastRunnerPath_ == "defer") return "task.spawn did not start it; queued with task.defer";
   return "task library unavailable; ran the script inline";
+}
+
+void InProcessVmBackend::tick() {
+  if (environment_) environment_->tickDeferredRunner();
 }
 
 std::string InProcessVmBackend::lastError(void* thread) {
@@ -474,6 +476,9 @@ bool ScriptEngine::ensureDispatcher() {
         failed.message = result.error().message;
         return failed;
       });
+  dispatcher_->setTick([this] {
+    if (backend_) backend_->tick();
+  });
   return true;
 }
 

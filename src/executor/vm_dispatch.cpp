@@ -66,6 +66,7 @@ void VmThreadDispatcher::onPostResume(void* thread) {
   if (originalCallback_ != 0) {
     reinterpret_cast<void (*)(void*)>(originalCallback_)(thread);
   }
+  if (tick_) tick_();
   if (pending_.load(std::memory_order_acquire) != 0) {
     bool expected = false;
     if (draining_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
