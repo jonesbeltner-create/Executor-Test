@@ -392,6 +392,21 @@ int u1CoroutineShim(State* L) {
   return forwardCall(L);
 }
 
+// Runner helpers stored in the executor environment table: the runner calls
+// begin() to claim the armed execution (only the first runner runs the chunk)
+// and end() once the chunk returned or raised.
+int u1RunnerBegin(State* L) {
+  const bool claimed = g_env && g_env->claimRunner();
+  if (claimed) g_env->registerThread(L);
+  g_api->pushboolean(L, claimed ? 1 : 0);
+  return 1;
+}
+
+int u1RunnerEnd(State* L) {
+  (void)L;
+  return 0;
+}
+
 int u1ForwardCont(State* L, int status) {
   (void)status;
   return g_api->gettop(L);
@@ -4997,9 +5012,23 @@ bool LuauEnvironment::storeEnvValue(void* thread, const char* key) {
   return true;
 }
 
+bool LuauEnvironment::installRunnerHelpers(void* thread) {
+  if (!thread || !globalEnvReady_ || !api_.pushcclosurek || !api_.gettop || !api_.settop) {
+    return false;
+  }
+  State* L = static_cast<State*>(thread);
+  api_.pushcclosurek(L, u1RunnerBegin, "__unitedone_runner_begin", 0, nullptr);
+  if (api_.topointer) registerClosure(const_cast<void*>(api_.topointer(L, -1)));
+  if (!storeEnvValue(L, "__unitedone_runner_begin")) return false;
+  api_.pushcclosurek(L, u1RunnerEnd, "__unitedone_runner_end", 0, nullptr);
+  if (api_.topointer) registerClosure(const_cast<void*>(api_.topointer(L, -1)));
+  return storeEnvValue(L, "__unitedone_runner_end");
+}
+
 bool LuauEnvironment::spawnChunk(void* thread) {
+  runnerPath_ = "inline";
   if (!thread || !globalEnvReady_ || !api_.getfield || !api_.pushvalue || !api_.call ||
-      !api_.settop || !api_.gettop || !api_.type) {
+      !api_.settop || !api_.gettop || !api_.type || !api_.remove) {
     return false;
   }
   State* L = static_cast<State*>(thread);
@@ -5015,20 +5044,36 @@ bool LuauEnvironment::spawnChunk(void* thread) {
     api_.settop(L, top);
     return false;
   }
-  api_.getfield(L, -1, "spawn");                  // [chunk, env, task, spawn]
+  api_.getfield(L, -2, "__unitedone_runner");     // [chunk, env, task, runner]
   if (api_.type(L, -1) != kTypeFunction) {
     api_.settop(L, top);
     return false;
   }
-  api_.getfield(L, -3, "__unitedone_runner");     // [.., spawn, runner]
-  if (api_.type(L, -1) != kTypeFunction) {
-    api_.settop(L, top);
-    return false;
+  armRunner();
+  // task.spawn runs the function immediately through the engine's scheduler,
+  // which is what a script needs so task.wait yields back to the game. When it
+  // returns without the runner ever starting, try task.defer (the engine
+  // resumes it at the end of the current resumption cycle) and let the caller
+  // run the chunk inline when neither started it. The runner claims the armed
+  // execution once, so a queued thread that starts later is a no-op.
+  for (const char* name : {"spawn", "defer"}) {
+    api_.getfield(L, -2, name);                   // [chunk, env, task, runner, fn]
+    if (api_.type(L, -1) != kTypeFunction) {
+      api_.remove(L, -1);
+      continue;
+    }
+    api_.pushvalue(L, -2);                        // [.., fn, runner]
+    api_.pushvalue(L, top);                       // [.., runner, chunk]
+    api_.call(L, 2, 0);                           // fn(runner, chunk)
+    if (runnerStarted()) {
+      runnerPath_ = name;
+      api_.settop(L, top);
+      return true;
+    }
+    runnerPath_ = "defer-inline";
   }
-  api_.pushvalue(L, top);                         // [.., runner, chunk]
-  api_.call(L, 2, 0);                             // spawn(runner, chunk)
   api_.settop(L, top);
-  return true;
+  return false;
 }
 
 bool LuauEnvironment::initializeThreadIdentity(void* thread, int identity) const {

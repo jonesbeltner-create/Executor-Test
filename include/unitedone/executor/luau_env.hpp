@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <optional>
 #include <string>
@@ -150,6 +151,24 @@ class LuauEnvironment {
   // executor console. Returns false when the task library or the runner is
   // missing, so the caller can fall back to resuming the thread itself.
   bool spawnChunk(void* thread);
+  // Stores the runner helpers ("__unitedone_runner_begin"/"__unitedone_runner_end")
+  // in the executor environment table. The runner calls begin() so the backend
+  // learns whether a spawned thread actually started the chunk; the first
+  // runner to claim an armed execution runs it and later ones (a queued thread
+  // that starts after the inline fallback) return without running it twice.
+  bool installRunnerHelpers(void* thread);
+  void armRunner() { runnerStarted_.store(false, std::memory_order_release); }
+  void consumeRunner() { runnerStarted_.store(true, std::memory_order_release); }
+  bool claimRunner() {
+    bool expected = false;
+    return runnerStarted_.compare_exchange_strong(expected, true, std::memory_order_acq_rel);
+  }
+  bool runnerStarted() const { return runnerStarted_.load(std::memory_order_acquire); }
+  // How the last spawnChunk call handed the chunk off: "spawn"/"defer" when a
+  // spawned thread started it, "defer-inline" when task.spawn did not start
+  // the script and the caller has to run it inline, "inline" when the task
+  // library or the runner is unavailable.
+  const char* runnerPath() const { return runnerPath_; }
   // Pops the value on top of `thread`'s stack into the executor environment
   // table under `key` (used to store the error-reporting runner).
   bool storeEnvValue(void* thread, const char* key);
@@ -174,6 +193,8 @@ class LuauEnvironment {
   Platform platform_;
   GameHooks gameHooks_;
   bool globalEnvReady_ = false;
+  std::atomic<bool> runnerStarted_{false};
+  const char* runnerPath_ = "inline";
   std::unordered_set<void*> executorThreads_;
   std::unordered_map<const void*, uint64_t> executorClosures_;
   mutable std::unordered_set<const void*> executorProtos_;

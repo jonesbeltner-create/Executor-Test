@@ -36,10 +36,14 @@ namespace unitedone::executor {
 namespace {
 
 // Runs an executor chunk on the scheduler-owned thread task.spawn created for
-// it, catching errors so they still reach the executor console.
+// it, catching errors so they still reach the executor console. The begin()
+// claim makes sure a chunk only ever runs once even when the backend has to
+// hand it to more than one scheduler entry point.
 constexpr const char* kRunnerSource =
     "return function(fn, ...)\n"
+    "  if not __unitedone_runner_begin() then return end\n"
     "  local ok, err = pcall(fn, ...)\n"
+    "  __unitedone_runner_end()\n"
     "  if not ok then rconsoleerr(tostring(err)) end\n"
     "end\n";
 
@@ -74,7 +78,7 @@ bool installRunner(LuauVm& vm, LuauEnvironment& environment, const std::optional
     api.settop(L, top);
     return false;
   }
-  return true;
+  return environment.installRunnerHelpers(L);
 }
 
 }  // namespace
@@ -411,16 +415,31 @@ int InProcessVmBackend::resume(void* thread, void* from, int argCount) {
   // its first yield and block the VM thread for its whole run.
   if (environment_ && environment_->spawnChunk(thread)) {
     status = 0;
-  } else if (vm_.api().pcall) {
-    // Prefer lua_pcall (the loaded closure sits on top of the thread stack);
-    // fall back to lua_resume when a build only provides that entry point.
-    status = vm_.api().pcall(static_cast<LuauVm::State*>(thread), argCount, 0, 0);
-  } else if (vm_.api().resume) {
-    status = vm_.api().resume(static_cast<LuauVm::State*>(thread),
-                              static_cast<LuauVm::State*>(from), argCount);
+  } else {
+    // No spawned thread started the chunk: run it on the executor thread now.
+    // Consuming the runner keeps a queued task.defer thread from running the
+    // script a second time.
+    if (environment_) environment_->consumeRunner();
+    if (vm_.api().pcall) {
+      // Prefer lua_pcall (the loaded closure sits on top of the thread stack);
+      // fall back to lua_resume when a build only provides that entry point.
+      status = vm_.api().pcall(static_cast<LuauVm::State*>(thread), argCount, 0, 0);
+    } else if (vm_.api().resume) {
+      status = vm_.api().resume(static_cast<LuauVm::State*>(thread),
+                                static_cast<LuauVm::State*>(from), argCount);
+    }
   }
+  lastRunnerPath_ = environment_ ? environment_->runnerPath() : "inline";
   if (entered) environment_->leaveThreadContext(snapshot);
   return status;
+}
+
+std::string InProcessVmBackend::resumeNote() const {
+  if (lastRunnerPath_ == "spawn") return {};
+  if (lastRunnerPath_ == "defer") return "queued with task.defer";
+  if (lastRunnerPath_ == "defer-inline")
+    return "task.spawn did not start the script; ran it inline";
+  return "task library unavailable; ran the script inline";
 }
 
 std::string InProcessVmBackend::lastError(void* thread) {
@@ -540,6 +559,7 @@ Result<ExecutionResult> ScriptEngine::executeOnThread(const DispatchRequest& req
   result.status = status;
   if (status == 0) {
     result.success = true;
+    result.message = backend_->resumeNote();
   } else if (status == 1) {
     result.success = true;
     result.yielded = true;

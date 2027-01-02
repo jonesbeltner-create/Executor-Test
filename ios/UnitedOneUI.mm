@@ -153,6 +153,30 @@ const char *kPrintPreamble =
     "  end\n"
     "end\n";
 
+// Runs once per app session before the first script: prints what the executor
+// thread can see and whether a spawned thread resumes after task.wait, so a
+// script that "finishes" without running anything leaves a trace in the
+// console.
+const char *kSelfTestSource =
+    "local function out(s) pcall(rconsoleprint, '[u1] selftest ' .. s) end\n"
+    "out('start id=' .. tostring(select(2, pcall(getthreadidentity))) .. ' caller=' .. "
+    "tostring(select(2, pcall(checkcaller))))\n"
+    "local okg, gerr = pcall(function() return #game:GetService('Players'):GetChildren() end)\n"
+    "out('game=' .. tostring(okg) .. (okg and '' or (' ' .. tostring(gerr))))\n"
+    "local okc, cerr = pcall(function()\n"
+    "  local s = Instance.new('ScreenGui')\n"
+    "  s.Parent = game:GetService('CoreGui')\n"
+    "  s:Destroy()\n"
+    "end)\n"
+    "out('coregui=' .. tostring(okc) .. (okc and '' or (' ' .. tostring(cerr))))\n"
+    "local oks, serr = pcall(function() task.spawn(function() out('child ran') end) end)\n"
+    "out('spawn=' .. tostring(oks) .. (oks and '' or (' ' .. tostring(serr))))\n"
+    "local t0 = os.clock()\n"
+    "local okw, werr = pcall(function() task.wait(0.1) end)\n"
+    "out(string.format('wait=%s elapsed=%.3f %s', tostring(okw), os.clock() - t0, okw and '' or "
+    "tostring(werr)))\n"
+    "out('done')\n";
+
 // Runs `source` on a serial background queue (the VM dispatch layer hops to the
 // game's script thread) and calls back on the main queue with (ok, message).
 void u1ExecuteAsync(NSString *source, NSString *chunk, void (^done)(BOOL ok, NSString *message)) {
@@ -174,6 +198,14 @@ void u1ExecuteAsync(NSString *source, NSString *chunk, void (^done)(BOOL ok, NSS
       if (u1_execute(ctx, kPrintPreamble, "=unitedone_print", ignored.data(),
                      static_cast<int>(ignored.size())) == 0) {
         printWrapped = YES;
+      }
+    }
+    static BOOL selfTested = NO;
+    if (!selfTested) {
+      std::vector<char> selfOut(256, '\0');
+      if (u1_execute(ctx, kSelfTestSource, "=unitedone_selftest", selfOut.data(),
+                     static_cast<int>(selfOut.size())) == 0) {
+        selfTested = YES;
       }
     }
     std::vector<char> message(4096, '\0');

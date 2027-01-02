@@ -43,6 +43,10 @@ class VmBackend {
   virtual int load(void* thread, std::string_view chunkName, std::string_view source) = 0;
   virtual int resume(void* thread, void* from, int argCount) = 0;
   virtual std::string lastError(void* thread) = 0;
+  // Extra context about how the last resume() handed the chunk to the game,
+  // shown in the executor console next to "finished". Empty for the normal
+  // scheduler-thread path.
+  virtual std::string resumeNote() const { return {}; }
   virtual int identity() const = 0;
   virtual void setIdentity(int identity) = 0;
   // Address of the global state's lua_Callbacks::postresume slot when the
@@ -66,6 +70,7 @@ class InProcessVmBackend : public VmBackend {
   int load(void* thread, std::string_view chunkName, std::string_view source) override;
   int resume(void* thread, void* from, int argCount) override;
   std::string lastError(void* thread) override;
+  std::string resumeNote() const override;
   std::optional<uintptr_t> dispatchSlot(void* globalState) override;
   int identity() const override { return identity_; }
   void setIdentity(int identity) override { identity_ = identity; }
@@ -90,6 +95,7 @@ class InProcessVmBackend : public VmBackend {
   int identity_ = 8;
   bool runnerInstalled_ = false;
   std::string lastError_;
+  std::string lastRunnerPath_ = "inline";
 };
 
 class ScriptEngine {
