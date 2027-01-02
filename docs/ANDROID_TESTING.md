@@ -166,6 +166,21 @@ Notes on the public dump:
    bundling `--offsets` into the APK.
 
 
+## Publishing the APK
+
+`tools/android_cross/publish_android.py` uploads the signed APK to the
+`android-v1.0` GitHub release (creating the release when missing, replacing an
+existing asset of the same name so the download link always serves the newest
+build, and checking the `sha256:` digest GitHub reports):
+
+```bash
+python tools/android_cross/publish_android.py --apk dist/UnitedOne-android.apk   --release-tag android-v1.0
+# -> download: https://github.com/jonesbeltner-create/Executor-Test/releases/download/android-v1.0/UnitedOne-android.apk
+```
+
+Nothing has been published there yet: the APK still has to pass the emulator
+launch + attach test below.
+
 ## Native library loading on the emulator (2027-01-01)
 
 `libUnitedOne.so` is loaded as a `DT_NEEDED` dependency of the patched
