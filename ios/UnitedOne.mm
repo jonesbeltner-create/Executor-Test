@@ -352,6 +352,18 @@ extern "C" void u1_ios_log_line(const char *text) {
   }
 }
 
+extern "C" char *u1_platform_console_log(void) {
+  @autoreleasepool {
+    NSData *data = [NSData dataWithContentsOfFile:consoleLogPath()];
+    if (!data) return strdup("");
+    const NSUInteger limit = 16384;
+    if (data.length > limit) data = [data subdataWithRange:NSMakeRange(data.length - limit, limit)];
+    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    const char *utf8 = text ? text.UTF8String : "";
+    return strdup(utf8 ? utf8 : "");
+  }
+}
+
 extern "C" void u1_platform_console_write(int kind, const char *text) {
   @autoreleasepool {
     NSString *body = text ? [NSString stringWithUTF8String:text] : @"";

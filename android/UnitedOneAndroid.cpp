@@ -224,6 +224,24 @@ extern "C" int u1_platform_is_active(void) {
   return active == JNI_TRUE ? 1 : 0;
 }
 
+extern "C" char* u1_platform_console_log(void) {
+  std::string text;
+  FILE* file = std::fopen(consoleLogPath().c_str(), "rb");
+  if (file) {
+    std::fseek(file, 0, SEEK_END);
+    const long size = std::ftell(file);
+    const long start = size > 16384 ? size - 16384 : 0;
+    std::fseek(file, start, SEEK_SET);
+    text.resize(static_cast<size_t>(size - start));
+    if (!text.empty()) {
+      const size_t read = std::fread(&text[0], 1, text.size(), file);
+      text.resize(read);
+    }
+    std::fclose(file);
+  }
+  return strdup(text.c_str());
+}
+
 extern "C" void u1_platform_console_write(int kind, const char* text) {
   const char* prefix = "";
   switch (kind) {

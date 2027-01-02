@@ -1,5 +1,10 @@
 #include "unitedone/c_api.h"
 
+#if defined(__APPLE__) || defined(__ANDROID__)
+extern "C" char* u1_platform_console_log(void);
+extern "C" void u1_platform_http_free(char* text);
+#endif
+
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -255,6 +260,18 @@ LocalHttpResponse handleServerRequest(u1_context* ctx, const LocalHttpRequest& r
     if (!ctx->game) return errorReply(409, "not attached");
     return jsonReply(200, ctx->game->runSelfTest().toJson());
   }
+#if defined(__APPLE__) || defined(__ANDROID__)
+  if (request.method == "GET" && request.path == "/console") {
+    char* text = u1_platform_console_log();
+    std::string body = text ? std::string(text) : std::string();
+    if (text) u1_platform_http_free(text);
+    LocalHttpResponse response;
+    response.status = 200;
+    response.contentType = "text/plain; charset=utf-8";
+    response.body = body;
+    return response;
+  }
+#endif
   if (request.method == "GET" && request.path == "/modules") {
     Json document = Json::object();
     document.set("ok", Json(true));
