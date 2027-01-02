@@ -108,13 +108,30 @@ def publish_release(repo, tag, token, assets):
     return uploaded
 
 
-def publish_pages(pages_dir, signed, unsigned, base_url, build_label, date_label, title, commit, push):
+def publish_pages(pages_dir, signed, unsigned, base_url, build_id, build_label, date_label, title,
+                  commit, push):
     info, dylib = read_ipa(signed)
     bundle_id = info["CFBundleIdentifier"]
     version = info.get("CFBundleShortVersionString", "1.0")
     base = base_url.rstrip("/")
     os.makedirs(pages_dir, exist_ok=True)
     shutil.copyfile(signed, os.path.join(pages_dir, "UnitedOne.ipa"))
+    # version.json is polled by the in-app updater: the overlay compares "build"
+    # with the U1_BUILD_ID compiled into its dylib and offers an in-place
+    # update (itms-services manifest) when they differ.
+    version_doc = {
+        "build": build_id,
+        "version": version,
+        "date": date_label,
+        "dylib_sha256": hashlib.sha256(dylib).hexdigest(),
+        "ipa": f"{base}/UnitedOne.ipa",
+        "manifest": f"{base}/manifest.plist",
+        "install": "itms-services://?action=download-manifest&url=" + urllib.parse.quote(
+            base + "/manifest.plist", safe=""),
+    }
+    with open(os.path.join(pages_dir, "version.json"), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(version_doc, fh, indent=2)
+        fh.write("\n")
     manifest = {
         "items": [{
             "assets": [
@@ -185,7 +202,13 @@ def main():
 
     info, dylib = read_ipa(args.signed)
     dylib_hash = hashlib.sha256(dylib).hexdigest()
-    build = args.build or f"dylib {dylib_hash[:10]}"
+    build_file = os.path.join("dist", "libUnitedOne.build.txt")
+    build_id = None
+    if os.path.exists(build_file):
+        with open(build_file, encoding="utf-8") as fh:
+            build_id = fh.read().strip() or None
+    build_id = args.build or build_id or f"dylib-{dylib_hash[:10]}"
+    build = f"{build_id} &middot; dylib {dylib_hash[:10]}"
     date = args.date or time.strftime("%Y-%m-%d")
 
     if not args.skip_zip:
@@ -195,8 +218,8 @@ def main():
 
     if not args.skip_pages:
         print("== publishing gh-pages OTA")
-        publish_pages(args.pages_dir, args.signed, args.unsigned, args.base_url, build, date,
-                      args.title, args.commit_message, not args.no_push)
+        publish_pages(args.pages_dir, args.signed, args.unsigned, args.base_url, build_id, build,
+                      date, args.title, args.commit_message, not args.no_push)
 
     if not args.skip_release:
         print(f"== publishing release {args.release_tag} assets")
@@ -206,7 +229,8 @@ def main():
             assets["UnitedOne-iOS.zip"] = args.zip
         publish_release(args.repo, args.release_tag, token, assets)
 
-    print("done: every iOS download now serves the same build", f"(dylib sha256 {dylib_hash})")
+    print("done: every iOS download now serves the same build",
+          f"(build id {build_id}, dylib sha256 {dylib_hash})")
     return 0
 
 

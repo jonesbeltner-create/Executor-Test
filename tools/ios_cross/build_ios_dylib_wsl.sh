@@ -73,8 +73,17 @@ export LD_LIBRARY_PATH="$ROOT/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LI
 ln -sf "$ROOT/usr/bin/ld64.lld-18" "$CACHE/bin/ld64.lld"
 export PATH="$CACHE/bin:$PATH"
 
+# Build id baked into the dylib (U1_BUILD_ID): the overlay compares it with
+# version.json on the install page and offers an in-place update when they
+# differ. publish_all.py writes the same id into version.json and the page.
+BUILD_ID="$(date -u +%Y%m%d%H%M)-$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo local)"
+if [ -n "$(git -C "$REPO" status --porcelain 2>/dev/null | head -1)" ]; then
+  BUILD_ID="${BUILD_ID}-dirty"
+fi
+
 FLAGS=(-target arm64-apple-ios15.0 -isysroot "$SDK" -resource-dir "$RES" -stdlib=libc++ \
   -std=c++20 -O2 -fPIC -DUNITEDONE_BUILD_SHARED -fvisibility=hidden \
+  -DU1_BUILD_ID="\"$BUILD_ID\"" \
   -I"$REPO/include" -I"$REPO/ios" -Wall -Wextra -Wno-unused-parameter)
 
 cd "$REPO"
@@ -104,4 +113,6 @@ echo "== Linking dist/libUnitedOne.dylib"
 
 file "$REPO/dist/libUnitedOne.dylib"
 ls -la "$REPO/dist/libUnitedOne.dylib"
+printf '%s\n' "$BUILD_ID" > "$REPO/dist/libUnitedOne.build.txt"
+echo "Build id: $BUILD_ID"
 echo "Built: $REPO/dist/libUnitedOne.dylib"

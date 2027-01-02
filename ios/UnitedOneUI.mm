@@ -6,10 +6,24 @@
 
 #include "unitedone/c_api.h"
 
+#ifndef U1_BUILD_ID
+#define U1_BUILD_ID "dev"
+#endif
+
 extern "C" u1_context *u1_ios_bootstrap_context(void);
 extern "C" void u1_ios_log_line(const char *text);
 
 namespace {
+
+// In-app update check: version.json lives next to the IPA on the install page
+// and carries the build id of the published dylib. When it differs from the id
+// compiled into this build, the Home tab offers an in-place update (the
+// itms-services manifest installs the new IPA over this app; files in
+// Documents/UnitedOne stay).
+const char *kUpdateVersionUrl =
+    "https://jonesbeltner-create.github.io/Executor-Test/version.json";
+const char *kUpdateManifestUrl =
+    "https://jonesbeltner-create.github.io/Executor-Test/manifest.plist";
 
 UIColor *u1Color(uint32_t hex, CGFloat alpha) {
   return [UIColor colorWithRed:((hex >> 16) & 0xFF) / 255.0
@@ -200,6 +214,8 @@ BOOL u1AttachNow(NSString *__strong *errorOut) {
 // ---------------------------------------------------------------------------
 
 @interface U1FloatingButton : UIButton
+@property(nonatomic, strong) UIView *updateDot;
+- (void)setUpdateAvailable:(BOOL)available;
 @end
 
 @implementation U1FloatingButton
@@ -221,7 +237,20 @@ BOOL u1AttachNow(NSString *__strong *errorOut) {
   text.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   text.userInteractionEnabled = NO;
   [self addSubview:text];
+  self.updateDot = [[UIView alloc] initWithFrame:CGRectMake(frame.size.width - 14, 2, 12, 12)];
+  self.updateDot.backgroundColor = u1Color(kGreen, 1);
+  self.updateDot.layer.cornerRadius = 6;
+  self.updateDot.layer.borderWidth = 2;
+  self.updateDot.layer.borderColor = u1Color(0x12151D, 1).CGColor;
+  self.updateDot.userInteractionEnabled = NO;
+  self.updateDot.hidden = YES;
+  [self addSubview:self.updateDot];
   return self;
+}
+
+- (void)setUpdateAvailable:(BOOL)available {
+  self.updateDot.hidden = !available;
+  self.layer.borderColor = (available ? u1Color(kGreen, 0.95) : u1Color(kAccent, 0.9)).CGColor;
 }
 - (void)setHighlighted:(BOOL)highlighted {
   [super setHighlighted:highlighted];
@@ -594,6 +623,8 @@ void u1HubFetch(NSString *provider, NSString *query, NSInteger page,
 @property(nonatomic, strong) UILabel *placeValue;
 @property(nonatomic, strong) UILabel *identityValue;
 @property(nonatomic, strong) UILabel *offsetsValue;
+@property(nonatomic, strong) UIButton *updateButton;
+@property(nonatomic, copy) NSString *updateInstallUrl;
 // Scripts
 @property(nonatomic, strong) UIScrollView *contentScroll;
 @property(nonatomic, assign) NSInteger scriptCount;
@@ -623,6 +654,7 @@ void u1HubFetch(NSString *provider, NSString *query, NSInteger page,
 - (void)hubFetchPage;
 - (void)appendLocalLine:(NSString *)line;
 - (void)showTab:(NSInteger)index;
+- (void)showUpdate:(NSString *)build installUrl:(NSString *)installUrl;
 @end
 
 @implementation U1Panel
@@ -841,6 +873,15 @@ void u1HubFetch(NSString *provider, NSString *query, NSInteger page,
   [console addTarget:self action:@selector(copyConsoleLinkTapped) forControlEvents:UIControlEventTouchUpInside];
   [view addSubview:console];
 
+  UIButton *update = u1Button(@"Update available — tap to install", u1Color(kGreen, 1),
+                              u1Color(0x0B1A10, 1),
+                              [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]);
+  update.tag = 404;
+  update.hidden = YES;
+  [update addTarget:self action:@selector(updateTapped) forControlEvents:UIControlEventTouchUpInside];
+  [view addSubview:update];
+  self.updateButton = update;
+
   UILabel *foot = u1Label(@"Join any game — UnitedOne attaches automatically.", 
                           [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular], u1Color(kSub, 1));
   foot.tag = 403;
@@ -872,11 +913,38 @@ void u1HubFetch(NSString *provider, NSString *query, NSInteger page,
   UIButton *clip = [view viewWithTag:401];
   UIButton *console = [view viewWithTag:402];
   UILabel *foot = [view viewWithTag:403];
-  const CGFloat y = cardY + card.frame.size.height + 14;
+  UIButton *update = [view viewWithTag:404];
+  CGFloat y = cardY + card.frame.size.height + 14;
+  if (update && !update.hidden) {
+    update.frame = CGRectMake(12, y, width - 24, 42);
+    y += 52;
+  }
   attach.frame = CGRectMake(12, y, width - 24, 42);
   clip.frame = CGRectMake(12, y + 52, width - 24, 42);
   console.frame = CGRectMake(12, y + 104, width - 24, 42);
   foot.frame = CGRectMake(16, y + 156, width - 32, 34);
+}
+
+- (void)updateTapped {
+  NSString *url = self.updateInstallUrl;
+  if (url.length == 0) return;
+  NSURL *target = [NSURL URLWithString:url];
+  if (!target) return;
+  [self appendLocalLine:@"opening the installer for the update…"];
+  [UIApplication.sharedApplication openURL:target options:@{} completionHandler:nil];
+}
+
+- (void)showUpdate:(NSString *)build installUrl:(NSString *)installUrl {
+  if (build.length == 0 || installUrl.length == 0) return;
+  self.updateInstallUrl = installUrl;
+  [self.updateButton setTitle:[NSString stringWithFormat:@"Update %@ — tap to install", build]
+                     forState:UIControlStateNormal];
+  if (self.updateButton.hidden) {
+    self.updateButton.hidden = NO;
+    [self appendLocalLine:[NSString stringWithFormat:@"update available: %@ (installed %s)",
+                                                      build, U1_BUILD_ID]];
+    [self layoutHome];
+  }
 }
 
 - (void)attachTapped {
@@ -1561,6 +1629,7 @@ void u1HubFetch(NSString *provider, NSString *query, NSInteger page,
 @property(nonatomic, assign) BOOL attaching;
 @property(nonatomic, assign) BOOL fabPositioned;
 @property(nonatomic, assign) CGPoint savedFabCenter;
+@property(nonatomic, assign) NSTimeInterval lastUpdateCheck;
 + (instancetype)shared;
 - (void)start;
 @end
@@ -1676,6 +1745,53 @@ void u1HubFetch(NSString *provider, NSString *query, NSInteger page,
   [self attachToWindow];
   [self.panel refreshStatus];
   [self autoAttachIfNeeded];
+  [self checkForUpdate];
+}
+
+// Fetches version.json from the install page (at most once every 10 minutes)
+// and offers an in-place update when the published build id differs from the
+// one compiled into this dylib.
+- (void)checkForUpdate {
+  const NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+  if (self.lastUpdateCheck > 0 && now - self.lastUpdateCheck < 600) return;
+  self.lastUpdateCheck = now;
+  const NSString *installed = @(U1_BUILD_ID);
+  NSString *urlText = [NSString stringWithFormat:@"%s?t=%.0f", kUpdateVersionUrl, now];
+  NSURL *url = [NSURL URLWithString:urlText];
+  if (!url) return;
+  NSMutableURLRequest *request =
+      [NSMutableURLRequest requestWithURL:url
+                              cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                          timeoutInterval:10.0];
+  __weak U1Overlay *weakSelf = self;
+  NSURLSessionDataTask *task = [[NSURLSession sharedSession]
+      dataTaskWithRequest:request
+                completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+                  if (error || !data) return;
+                  NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data
+                                                                       options:0
+                                                                         error:nil];
+                  if (![json isKindOfClass:NSDictionary.class]) return;
+                  NSString *build = json[@"build"];
+                  if (![build isKindOfClass:NSString.class] || build.length == 0) return;
+                  if ([build isEqualToString:(NSString *)installed]) return;
+                  NSCharacterSet *allowed =
+                      [NSCharacterSet characterSetWithCharactersInString:
+                                          @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+                  NSString *manifest = [@(kUpdateManifestUrl)
+                      stringByAddingPercentEncodingWithAllowedCharacters:allowed];
+                  if (manifest.length == 0) return;
+                  NSString *install =
+                      [NSString stringWithFormat:@"itms-services://?action=download-manifest&url=%@",
+                                                 manifest];
+                  dispatch_async(dispatch_get_main_queue(), ^{
+                    U1Overlay *overlay = weakSelf;
+                    if (!overlay) return;
+                    [overlay.panel showUpdate:build installUrl:install];
+                    [overlay.fab setUpdateAvailable:YES];
+                  });
+                }];
+  [task resume];
 }
 
 - (void)autoAttachIfNeeded {
@@ -1712,6 +1828,8 @@ void u1HubFetch(NSString *provider, NSString *query, NSInteger page,
     [self.panel refreshStatus];
     [self.panel showTab:self.panel.activeTab >= 0 ? self.panel.activeTab : 0];
     self.fab.hidden = YES;
+    self.lastUpdateCheck = 0;
+    [self checkForUpdate];
   } else {
     self.fab.hidden = NO;
   }
