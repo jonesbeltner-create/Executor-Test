@@ -38,12 +38,15 @@ namespace {
 // Runs an executor chunk on the scheduler-owned thread task.spawn created for
 // it, catching errors so they still reach the executor console. The begin()
 // claim makes sure a chunk only ever runs once even when the backend has to
-// hand it to more than one scheduler entry point.
+// hand it to more than one scheduler entry point; a failure to reach the claim
+// helper is reported to the console instead of ending silently.
 constexpr const char* kRunnerSource =
     "return function(fn, ...)\n"
-    "  if not __unitedone_runner_begin() then return end\n"
+    "  local okc, claimed = pcall(__unitedone_runner_begin)\n"
+    "  if not okc then rconsoleerr('[unitedone] runner begin failed: ' .. tostring(claimed)) return end\n"
+    "  if not claimed then return end\n"
     "  local ok, err = pcall(fn, ...)\n"
-    "  __unitedone_runner_end()\n"
+    "  pcall(__unitedone_runner_end)\n"
     "  if not ok then rconsoleerr(tostring(err)) end\n"
     "end\n";
 
@@ -78,7 +81,7 @@ bool installRunner(LuauVm& vm, LuauEnvironment& environment, const std::optional
     api.settop(L, top);
     return false;
   }
-  return environment.installRunnerHelpers(L);
+  return true;
 }
 
 }  // namespace
@@ -436,7 +439,9 @@ int InProcessVmBackend::resume(void* thread, void* from, int argCount) {
 
 std::string InProcessVmBackend::resumeNote() const {
   if (lastRunnerPath_ == "spawn") return {};
-  if (lastRunnerPath_ == "defer") return "task.spawn did not start it; queued with task.defer";
+  if (lastRunnerPath_ == "engine-spawn") return "task.spawn wrapper failed; ran it with the engine's task.spawn";
+  if (lastRunnerPath_ == "defer" || lastRunnerPath_ == "engine-defer")
+    return "task.spawn did not start it; queued with task.defer";
   return "task library unavailable; ran the script inline";
 }
 

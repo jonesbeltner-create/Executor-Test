@@ -4746,7 +4746,8 @@ const char* const* LuauEnvironment::globalNames() {
   static const char* names[] = {
       "unitedone_version", "unitedone_echo",   "unitedone_add",   "unitedone_enabled",
       "unitedone_typeof",  "getgenv",           "getrenv",         "loadstring",
-      "checkcaller",       "iscclosure",        "islclosure",      "isexecutorclosure",
+      "checkcaller",       "__unitedone_runner_begin", "__unitedone_runner_end",
+      "iscclosure",        "islclosure",        "isexecutorclosure",
       "checkclosure",      "isourclosure",      "getrawmetatable",   "setrawmetatable",   "isreadonly",      "setreadonly",
       "makewriteable",     "readfile",          "writefile",       "appendfile",
       "listfiles",         "isfile",            "isfolder",        "delfile",
@@ -4805,6 +4806,8 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
   }
   if (hasLoadStringApi(api_)) registerGlobal(L, u1LoadString, "loadstring");
   registerGlobal(L, u1CheckCaller, "checkcaller");
+  registerGlobal(L, u1RunnerBegin, "__unitedone_runner_begin");
+  registerGlobal(L, u1RunnerEnd, "__unitedone_runner_end");
   if (hasClosureApi(api_)) {
     registerGlobal(L, u1IsCClosure, "iscclosure");
     registerGlobal(L, u1IsLClosure, "islclosure");
@@ -5012,19 +5015,6 @@ bool LuauEnvironment::storeEnvValue(void* thread, const char* key) {
   return true;
 }
 
-bool LuauEnvironment::installRunnerHelpers(void* thread) {
-  if (!thread || !globalEnvReady_ || !api_.pushcclosurek || !api_.gettop || !api_.settop) {
-    return false;
-  }
-  State* L = static_cast<State*>(thread);
-  api_.pushcclosurek(L, u1RunnerBegin, "__unitedone_runner_begin", 0, nullptr);
-  if (api_.topointer) registerClosure(const_cast<void*>(api_.topointer(L, -1)));
-  if (!storeEnvValue(L, "__unitedone_runner_begin")) return false;
-  api_.pushcclosurek(L, u1RunnerEnd, "__unitedone_runner_end", 0, nullptr);
-  if (api_.topointer) registerClosure(const_cast<void*>(api_.topointer(L, -1)));
-  return storeEnvValue(L, "__unitedone_runner_end");
-}
-
 bool LuauEnvironment::spawnChunk(void* thread) {
   runnerPath_ = "inline";
   if (!thread || !globalEnvReady_ || !api_.getfield || !api_.pushvalue || !api_.call ||
@@ -5050,15 +5040,36 @@ bool LuauEnvironment::spawnChunk(void* thread) {
     return false;
   }
   armRunner();
-  // task.spawn runs the function immediately through the engine's scheduler,
-  // which is what a script needs so task.wait yields back to the game. When it
-  // returns without the runner ever starting, queue the chunk with task.defer
-  // (the engine resumes it at the end of the current resumption cycle); the
-  // watchdog in tickDeferredRunner runs it inline if the queued thread never
-  // starts. The runner claims the armed execution once, so a thread that
-  // starts later is a no-op.
-  for (const char* name : {"spawn", "defer"}) {
-    api_.getfield(L, -2, name);                   // [chunk, env, task, runner, fn]
+  // The chunk has to run on a thread the engine's scheduler owns so task.wait
+  // yields back to the game. Try the executor's wrapped task.spawn, then the
+  // engine's own task.spawn, then the defer variants (resumed at the end of
+  // the current resumption cycle). The runner claims the armed execution once,
+  // so a thread that starts later is a no-op, and the watchdog in
+  // tickDeferredRunner runs the chunk inline when a queued thread never
+  // starts.
+  struct Attempt {
+    bool real;
+    const char* field;
+    const char* label;
+  };
+  const Attempt attempts[] = {
+      {false, "spawn", "spawn"},
+      {true, "spawn", "engine-spawn"},
+      {false, "defer", "defer"},
+      {true, "defer", "engine-defer"},
+  };
+  for (const Attempt& attempt : attempts) {
+    if (attempt.real) {
+      api_.getfield(L, kGlobalsIndex, "task");    // [.., realtask]
+      if (api_.type(L, -1) != kTypeTable) {
+        api_.remove(L, -1);
+        continue;
+      }
+      api_.getfield(L, -1, attempt.field);        // [.., realtask, fn]
+      api_.remove(L, -2);                         // [.., fn]
+    } else {
+      api_.getfield(L, -2, attempt.field);        // [.., task, fn]
+    }
     if (api_.type(L, -1) != kTypeFunction) {
       api_.remove(L, -1);
       continue;
@@ -5067,19 +5078,18 @@ bool LuauEnvironment::spawnChunk(void* thread) {
     api_.pushvalue(L, top);                       // [.., runner, chunk]
     api_.call(L, 2, 0);                           // fn(runner, chunk)
     if (runnerStarted()) {
-      runnerPath_ = name;
+      runnerPath_ = attempt.label;
       api_.settop(L, top);
       return true;
     }
-    if (std::strcmp(name, "defer") == 0) {
+    if (std::strcmp(attempt.field, "defer") == 0) {
       // Queued for the end of the resumption cycle: report success and let
       // the watchdog take over when the queued thread never starts.
-      runnerPath_ = "defer";
+      runnerPath_ = attempt.label;
       noteDeferredRunner(thread);
       api_.settop(L, top);
       return true;
     }
-    runnerPath_ = "inline";
   }
   api_.settop(L, top);
   return false;
@@ -5103,12 +5113,14 @@ void LuauEnvironment::tickDeferredRunner() {
   consumeRunner();
   if (!api_.pcall) return;
   const int status = api_.pcall(L, 0, 0, 0);
-  if (status != 0 && api_.tolstring && platform_.consoleWrite) {
-    const char* text = api_.tolstring(L, -1, nullptr);
-    std::string message = "[unitedone] queued script did not start; ran it inline: ";
-    message += text ? text : "error";
-    platform_.consoleWrite(message, 3);
+  if (!platform_.consoleWrite) return;
+  std::string message = "[unitedone] queued script had not started; ran it inline";
+  if (status != 0) {
+    const char* text = api_.tolstring ? api_.tolstring(L, -1, nullptr) : nullptr;
+    message += ": ";
+    message += text && *text ? text : "error";
   }
+  platform_.consoleWrite(message, status != 0 ? 3 : 1);
 }
 
 bool LuauEnvironment::initializeThreadIdentity(void* thread, int identity) const {

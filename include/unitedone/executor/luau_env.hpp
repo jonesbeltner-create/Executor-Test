@@ -152,12 +152,11 @@ class LuauEnvironment {
   // executor console. Returns false when the task library or the runner is
   // missing, so the caller can fall back to resuming the thread itself.
   bool spawnChunk(void* thread);
-  // Stores the runner helpers ("__unitedone_runner_begin"/"__unitedone_runner_end")
-  // in the executor environment table. The runner calls begin() so the backend
-  // learns whether a spawned thread actually started the chunk; the first
-  // runner to claim an armed execution runs it and later ones (a queued thread
-  // that starts after the inline fallback) return without running it twice.
-  bool installRunnerHelpers(void* thread);
+  // The runner ("__unitedone_runner" in the executor environment) calls
+  // __unitedone_runner_begin() so the backend learns whether a spawned thread
+  // actually started the chunk; the first runner to claim an armed execution
+  // runs it and later ones (a queued thread that starts after the watchdog ran
+  // the chunk inline) return without running it twice.
   void armRunner() {
     runnerStarted_.store(false, std::memory_order_release);
     deferredThread_ = nullptr;
