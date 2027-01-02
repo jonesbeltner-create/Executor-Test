@@ -162,9 +162,45 @@ struct BridgeLookup {
   JNIEnv* env = nullptr;
 };
 
+void logBootstrapFailure(const char* step, JNIEnv* env = nullptr) {
+  std::string detail;
+  if (env && env->ExceptionCheck()) {
+    jthrowable ex = env->ExceptionOccurred();
+    env->ExceptionClear();
+    if (ex) {
+      jclass cls = env->GetObjectClass(ex);
+      jmethodID toString = cls ? env->GetMethodID(cls, "toString", "()Ljava/lang/String;") : nullptr;
+      if (toString) {
+        jstring text = static_cast<jstring>(env->CallObjectMethod(ex, toString));
+        if (text && !env->ExceptionCheck()) {
+          const char* utf = env->GetStringUTFChars(text, nullptr);
+          if (utf) {
+            detail = utf;
+            env->ReleaseStringUTFChars(text, utf);
+          }
+        } else if (env->ExceptionCheck()) {
+          env->ExceptionClear();
+        }
+      }
+      env->DeleteLocalRef(ex);
+    }
+  }
+  std::string line = std::string("bootstrap: ") + step;
+  if (!detail.empty()) line += " (" + detail + ")";
+  bootstrapLog(line);
+  __android_log_print(ANDROID_LOG_ERROR, "UnitedOne", "%s", line.c_str());
+}
+
 bool attachEnv(BridgeLookup& out) {
   U1GetCreatedJavaVMsFn getVMs = u1_created_java_vms();
-  if (!getVMs) return false;
+  if (!getVMs) {
+    static bool logged = false;
+    if (!logged) {
+      logged = true;
+      logBootstrapFailure("JNI_GetCreatedJavaVMs not resolved (libnativehelper/libart dlopen failed)");
+    }
+    return false;
+  }
   JavaVM* vm = nullptr;
   jsize count = 0;
   if (getVMs(&vm, 1, &count) != JNI_OK || count < 1 || !vm) return false;
@@ -176,38 +212,183 @@ bool attachEnv(BridgeLookup& out) {
   args.version = JNI_VERSION_1_6;
   args.name = const_cast<char*>("unitedone-bootstrap");
   args.group = nullptr;
-  return vm->AttachCurrentThread(&out.env, &args) == JNI_OK && out.env != nullptr;
+  if (vm->AttachCurrentThread(&out.env, &args) == JNI_OK && out.env != nullptr) return true;
+  static bool attachLogged = false;
+  if (!attachLogged) {
+    attachLogged = true;
+    logBootstrapFailure("AttachCurrentThread failed");
+  }
+  return false;
+}
+
+std::string describeObject(JNIEnv* env, jobject object) {
+  if (!object) return "null";
+  jclass cls = env->GetObjectClass(object);
+  if (!cls) return "?";
+  jmethodID toString = env->GetMethodID(cls, "toString", "()Ljava/lang/String;");
+  if (!toString) {
+    env->ExceptionClear();
+    return "?";
+  }
+  jstring text = static_cast<jstring>(env->CallObjectMethod(object, toString));
+  if (env->ExceptionCheck() || !text) {
+    env->ExceptionClear();
+    return "?";
+  }
+  const char* utf = env->GetStringUTFChars(text, nullptr);
+  std::string value = utf ? utf : "?";
+  if (utf) env->ReleaseStringUTFChars(text, utf);
+  env->DeleteLocalRef(text);
+  return value;
+}
+
+// Class.forName(name, true, loader); returns null and logs on failure.
+jobject forNameWith(JNIEnv* env, const char* name, jobject loader, const char* strategy,
+                    bool logFailure) {
+  jclass classClass = env->FindClass("java/lang/Class");
+  if (!classClass) {
+    logBootstrapFailure("FindClass(java/lang/Class) failed", env);
+    return nullptr;
+  }
+  jmethodID forName = env->GetStaticMethodID(
+      classClass, "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;");
+  if (!forName) {
+    logBootstrapFailure("Class.forName method id missing", env);
+    return nullptr;
+  }
+  jstring jname = env->NewStringUTF(name);
+  jobject cls = env->CallStaticObjectMethod(classClass, forName, jname, JNI_TRUE, loader);
+  if (env->ExceptionCheck()) {
+    jthrowable ex = env->ExceptionOccurred();
+    env->ExceptionClear();
+    jclass exCls = ex ? env->GetObjectClass(ex) : nullptr;
+    jmethodID exToString = exCls ? env->GetMethodID(exCls, "toString", "()Ljava/lang/String;") : nullptr;
+    std::string text = "?";
+    if (exToString) {
+      jstring jtext = static_cast<jstring>(env->CallObjectMethod(ex, exToString));
+      if (jtext && !env->ExceptionCheck()) {
+        const char* utf = env->GetStringUTFChars(jtext, nullptr);
+        if (utf) text = utf;
+        if (utf) env->ReleaseStringUTFChars(jtext, utf);
+      } else {
+        env->ExceptionClear();
+      }
+    }
+    if (logFailure) {
+      logBootstrapFailure((std::string("Class.forName(") + name + ") via " + strategy + " failed: " + text).c_str());
+    }
+    return nullptr;
+  }
+  if (!cls) {
+    if (logFailure) {
+      logBootstrapFailure((std::string("Class.forName(") + name + ") via " + strategy + " returned null").c_str());
+    }
+    return nullptr;
+  }
+  return cls;
+}
+
+jobject appClassLoader(JNIEnv* env) {
+  jclass threadClass = env->FindClass("android/app/ActivityThread");
+  if (!threadClass) {
+    logBootstrapFailure("FindClass(android/app/ActivityThread) failed", env);
+    return nullptr;
+  }
+  jmethodID current = env->GetStaticMethodID(threadClass, "currentActivityThread",
+                                             "()Landroid/app/ActivityThread;");
+  if (!current) {
+    logBootstrapFailure("ActivityThread.currentActivityThread method id missing", env);
+    return nullptr;
+  }
+  jobject thread = env->CallStaticObjectMethod(threadClass, current);
+  if (env->ExceptionCheck() || !thread) {
+    logBootstrapFailure("ActivityThread.currentActivityThread() failed", env);
+    return nullptr;
+  }
+  jmethodID getApplication = env->GetMethodID(threadClass, "getApplication",
+                                              "()Landroid/app/Application;");
+  if (!getApplication) {
+    logBootstrapFailure("ActivityThread.getApplication method id missing", env);
+    return nullptr;
+  }
+  jobject application = env->CallObjectMethod(thread, getApplication);
+  if (env->ExceptionCheck() || !application) {
+    logBootstrapFailure("ActivityThread.getApplication() returned null", env);
+    return nullptr;
+  }
+  jclass contextWrapper = env->FindClass("android/content/ContextWrapper");
+  jmethodID getClassLoader =
+      contextWrapper ? env->GetMethodID(contextWrapper, "getClassLoader", "()Ljava/lang/ClassLoader;")
+                     : nullptr;
+  if (!getClassLoader) {
+    logBootstrapFailure("ContextWrapper.getClassLoader method id missing", env);
+    return nullptr;
+  }
+  jobject loader = env->CallObjectMethod(application, getClassLoader);
+  if (env->ExceptionCheck() || !loader) {
+    logBootstrapFailure("Application.getClassLoader() failed", env);
+    return nullptr;
+  }
+  return loader;
 }
 
 bool notifyJava() {
   BridgeLookup lookup;
   if (!attachEnv(lookup)) return false;
   JNIEnv* env = lookup.env;
-  jclass classClass = env->FindClass("java/lang/Class");
   jclass loaderClass = env->FindClass("java/lang/ClassLoader");
-  if (!classClass || !loaderClass) return false;
-  jmethodID forName = env->GetStaticMethodID(
-      classClass, "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;");
-  jmethodID systemLoader =
-      env->GetStaticMethodID(loaderClass, "getSystemClassLoader", "()Ljava/lang/ClassLoader;");
-  if (!forName || !systemLoader) return false;
-  jobject loader = env->CallStaticObjectMethod(loaderClass, systemLoader);
-  jstring name = env->NewStringUTF("com.unitedone.UnitedOneBridge");
-  jobject bridge =
-      env->CallStaticObjectMethod(classClass, forName, name, JNI_TRUE, loader);
-  if (env->ExceptionCheck()) {
-    env->ExceptionClear();
+  if (!loaderClass) {
+    logBootstrapFailure("FindClass(java/lang/ClassLoader) failed", env);
     return false;
   }
+  jmethodID systemLoader =
+      env->GetStaticMethodID(loaderClass, "getSystemClassLoader", "()Ljava/lang/ClassLoader;");
+  if (!systemLoader) {
+    logBootstrapFailure("ClassLoader.getSystemClassLoader method id missing", env);
+    return false;
+  }
+  jobject loader = env->CallStaticObjectMethod(loaderClass, systemLoader);
+  if (env->ExceptionCheck()) {
+    logBootstrapFailure("getSystemClassLoader() failed", env);
+    loader = nullptr;
+  }
+
+  static bool probed = false;
+  jobject bridge = nullptr;
+  if (loader) {
+    if (!probed) {
+      probed = true;
+      bootstrapLog("bootstrap: system class loader = " + describeObject(env, loader));
+      jobject probe = forNameWith(env, "com.roblox.client.RobloxApplication", loader, "system loader", true);
+      if (probe) bootstrapLog("bootstrap: RobloxApplication visible through the system loader");
+    }
+    static bool loggedSystem = false;
+    bridge = forNameWith(env, "com.unitedone.UnitedOneBridge", loader, "system loader", !loggedSystem);
+    loggedSystem = true;
+  }
+  if (!bridge) {
+    jobject appLoader = appClassLoader(env);
+    if (appLoader) {
+      static bool loggedAppLoader = false;
+      if (!loggedAppLoader) {
+        loggedAppLoader = true;
+        bootstrapLog("bootstrap: application class loader = " + describeObject(env, appLoader));
+      }
+      static bool loggedApp = false;
+      bridge = forNameWith(env, "com.unitedone.UnitedOneBridge", appLoader, "application loader", !loggedApp);
+      loggedApp = true;
+    }
+  }
   if (!bridge) return false;
+
   jmethodID onLoaded = env->GetStaticMethodID(static_cast<jclass>(bridge), "onNativeLoaded", "()V");
   if (!onLoaded) {
-    if (env->ExceptionCheck()) env->ExceptionClear();
+    logBootstrapFailure("UnitedOneBridge.onNativeLoaded method id missing", env);
     return false;
   }
   env->CallStaticVoidMethod(static_cast<jclass>(bridge), onLoaded);
   if (env->ExceptionCheck()) {
-    env->ExceptionClear();
+    logBootstrapFailure("UnitedOneBridge.onNativeLoaded threw", env);
     return false;
   }
   return true;
