@@ -8,8 +8,9 @@ Everything in the library is real — there is no mock process, synthetic Roblox
 
 | Check | Result |
 |---|---|
-| Windows x64 host build (MSVC 14.51 toolset, C++20, Ninja) | builds clean, **317 checks, 0 failures** |
-| Linux/POSIX host build (WSL Ubuntu, g++ 13.3) | builds clean, **314 checks, 0 failures** — exercises the real `/proc/<pid>/mem`, `process_vm_readv`, `dl_iterate_phdr` and POSIX socket paths |
+| Windows x64 host build (MSVC 14.51 toolset, C++20, Ninja) | builds clean, **1860 checks, 0 failures** |
+| Linux/POSIX host build (WSL Ubuntu, g++ 13.3) | builds clean, **1857 checks, 0 failures** — exercises the real `/proc/<pid>/mem`, `process_vm_readv`, `dl_iterate_phdr` and POSIX socket paths |
+| iOS dylib cross-build (`tools/ios_cross/build_ios_dylib_wsl.sh`) | builds `dist/libUnitedOne.dylib` (Mach-O arm64, vendored Luau compiler + Objective-C++ bridge), installed and exercised on a real iPhone |
 | Apple/iOS code-path compile check (`-D__APPLE__`, arm64 + arm64e) | compiles clean against header shims (see `tools/ios_check/README.md`) |
 | iOS Simulator / real device | **not available on this Windows machine** — needs Xcode + a device; see `docs/IOS_TESTING.md` |
 
@@ -73,6 +74,7 @@ scripts/build.bat        MSVC + Ninja build + test runner
 docs/IOS_TESTING.md      Step-by-step tester guide (5-click dylib build, inject, console, troubleshooting)
 docs/IOS_REVERSING_NOTES.md  iOS research summary (RobloxLib, no Hyperion, bytecode/opcode pipeline, reference values)
 docs/UNC_FOUNDATION.md   UNC/sUNC coverage map and next steps
+docs/UO_API.md           `uo.*` custom API reference (memory, JSON, bytes, time, protected closures, instance helpers)
 ```
 
 ## Offset pipeline
@@ -186,6 +188,23 @@ u1_destroy(ctx);
 - **Environment** (`Environment`): `HookRegistry` for `hookfunction`/`restorefunction` bookkeeping, clipboard setter with pluggable native handler, HTTP bridge with pluggable transport (the app installs `NSURLSession`/`OkHttp`), per-`lua_State` global environment registry (`getgenv` foundation), thread identity storage.
 - **Script engine**: `VmBackend` interface with the real `InProcessVmBackend` (calls resolved `lua_newthread` → `luau_load` → `lua_pcall` with `lua_resume` fallback → `luaL_tolstring`; `ScriptEngine::executeBytecode` is the entry point for precompiled Luau bytecode, which is what Roblox's iOS `luau_load` expects). Refuses to run if any entry point is missing or outside executable memory, or if the global state is unavailable.
 - **Roblox layer**: `Game` (module bases, `FakeDataModel` → `DataModel` chain with `VisualEngine` fallback, `PlaceId`, `GameLoaded`, `ScriptContext`, services, wait helpers, diagnostics), `Instance` (name via `Instance.Name` + `Instance.NameString` string reader supporting libc++ and MSVC layouts, parent, children vector, recursive search, path), `TaskScheduler` (jobs, `TargetFps`, `FrameDelay`, in-process `setTargetFps`), `SignalInspector` (connection list walk), `FFlags` (resolved pointers + guarded in-process bool get/set).
+
+## `uo.*` custom API
+
+UnitedOne ships its own global `uo` table with script-side helpers and
+process-level tools that normally need server-side or native privileges:
+
+- `uo.mem` — raw process memory: `base`, `modules`, `read`/`write`, typed
+  `readu8..f64`/`writeu8..f64`, `readstring`, pattern `find`.
+- `uo.fn` — `protect` (clone a closure that hooks on the original cannot
+  reach), `isprotected`, `bench`.
+- `uo.instance` — engine-backed `name`, `class`, `parent`, `get`, `path`,
+  `children`, `descendants`, `find`, recursive `serialize`.
+- `uo.json` — `encode`/`decode` without `HttpService`.
+- `uo.bytes` — `hex`/`unhex`; `uo.time` — `now`/`highres`/`bench`;
+  `uo.info()` / `uo.build` / `uo.platform`.
+
+Full reference with examples: [docs/UO_API.md](docs/UO_API.md).
 
 ## Build & test
 
