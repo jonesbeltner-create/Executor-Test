@@ -1153,6 +1153,7 @@ void u1HubFetch(NSString *provider, NSString *query, NSInteger page,
     [row addSubview:run];
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self
                                                                          action:@selector(editScriptRow:)];
+    tap.cancelsTouchesInView = NO;
     [row addGestureRecognizer:tap];
     row.tag = 720 + count;
     [self.scriptScroll addSubview:row];
