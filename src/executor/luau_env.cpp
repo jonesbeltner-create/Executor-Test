@@ -1,6 +1,7 @@
 #include "unitedone/executor/luau_env.hpp"
 
 #include <atomic>
+#include <thread>
 
 #include <cctype>
 #include <cstddef>
@@ -66,6 +67,15 @@ constexpr uint64_t kScriptCapabilities = 0x3fffffffffff00ULL;
 const LuauVm::Api* g_api = nullptr;
 LuauEnvironment* g_env = nullptr;
 
+// Engine fastcall handler for instance property writes, captured when the
+// callback-write tracking trampoline is installed. The trampoline forwards to
+// it directly so ordinary property writes pay one extra call, not a Lua call.
+void* g_instanceNewindexOriginalFn = nullptr;
+using DirectNewindexHandler = void (*)(State*, void*, int, uint16_t*, int);
+
+int u1HttpContinuation(State* L, int status);
+bool yieldForHttp(State* L);
+
 int raise(State* L, const std::string& message) {
   g_api->pushlstring(L, message.data(), message.size());
   return g_api->error(L);
@@ -81,6 +91,14 @@ const LuauVm::Layout& layout();
 
 void registerGlobal(State* L, LuauVm::CFunc function, const char* name) {
   g_api->pushcclosurek(L, function, name, 0, nullptr);
+  if (g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
+  g_api->setfield(L, kGlobalsIndex, name);
+}
+
+// Registers a global whose C closure can yield through `continuation`.
+void registerYieldableGlobal(State* L, LuauVm::CFunc function, const char* name,
+                             LuauVm::Continuation continuation) {
+  g_api->pushcclosurek(L, function, name, 0, continuation);
   if (g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
   g_api->setfield(L, kGlobalsIndex, name);
 }
@@ -1372,6 +1390,10 @@ int u1Request(State* L) {
     }
   }
   g_api->settop(L, -2);
+  if (g_env->startHttpRequest(L, request, 0)) {
+    if (yieldForHttp(L)) return 0;
+    g_env->finishHttp(L);
+  }
   HttpResponse response;
   std::string error;
   if (!g_env->platform().httpRequest(request, response, error)) {
@@ -1999,6 +2021,29 @@ int u1SetHiddenProperty(State* L) {
 constexpr const char* kCallbacksKey = "__unitedone_callbacks";
 constexpr const char* kConnectionsKey = "__unitedone_connections";
 
+constexpr const char* kHttpThreadsKey = "__unitedone_http_threads";
+
+// Pushes genv[key], creating the table when missing (nil when the executor
+// environment is absent).
+void pushOrCreateEnvTable(State* L, const char* key, int reserve) {
+  g_api->getfield(L, kGlobalsIndex, kGenvKey);
+  if (g_api->type(L, -1) != kTypeTable) {
+    g_api->settop(L, g_api->gettop(L) - 1);
+    g_api->pushnil(L);
+    return;
+  }
+  g_api->getfield(L, -1, key);
+  if (g_api->type(L, -1) == kTypeTable) {
+    g_api->remove(L, -2);
+    return;
+  }
+  g_api->settop(L, g_api->gettop(L) - 1);
+  g_api->createtable(L, 0, reserve);
+  g_api->pushvalue(L, -1);
+  g_api->setfield(L, -3, key);
+  g_api->remove(L, -2);
+}
+
 // Pushes env[key] (nil when the executor environment is missing).
 void pushEnvTable(State* L, const char* key) {
   g_api->getfield(L, kGlobalsIndex, kGenvKey);
@@ -2604,6 +2649,75 @@ int u1QueueOnTeleport(State* L) {
   return 0;
 }
 
+// Yields the calling thread through the game's scheduler for one tick. The
+// pending request is polled by u1HttpContinuation on every scheduler resume.
+bool yieldForHttp(State* L) {
+  if (!g_api->callyieldable) return false;
+  g_api->checkstack(L, 8);
+  g_api->getfield(L, kGlobalsIndex, "task");
+  if (g_api->type(L, -1) != kTypeTable) {
+    g_api->settop(L, g_api->gettop(L) - 1);
+    return false;
+  }
+  g_api->getfield(L, -1, "wait");
+  g_api->remove(L, -2);
+  if (g_api->type(L, -1) != kTypeFunction) {
+    g_api->settop(L, g_api->gettop(L) - 1);
+    return false;
+  }
+  g_api->pushnumber(L, 0.03);
+  g_api->callyieldable(L, 1, 0);
+  g_api->settop(L, g_api->gettop(L) - 1);
+  return true;
+}
+
+int u1HttpContinuation(State* L, int status) {
+  (void)status;
+  if (!g_env) return 0;
+  std::shared_ptr<LuauEnvironment::PendingHttp> pending = g_env->findHttp(L);
+  if (!pending) return raise(L, "request: HTTP response was lost");
+  bool done = false;
+  {
+    std::lock_guard<std::mutex> guard(pending->mutex);
+    done = pending->done;
+  }
+  if (!done) {
+    if (!yieldForHttp(L)) {
+      g_env->finishHttp(L);
+      return raise(L, "request: could not wait for the HTTP response");
+    }
+    return 0;
+  }
+  g_env->finishHttp(L);
+  const bool game = pending->kind == 1;
+  if (!pending->ok) {
+    const std::string error = pending->error.empty() ? std::string("request failed") : pending->error;
+    return raise(L, (game ? std::string("HttpGet: ") : std::string("request: ")) + error);
+  }
+  if (game) {
+    if (pending->status < 200 || pending->status >= 300) {
+      return raise(L, "HttpGet: HTTP " + std::to_string(pending->status));
+    }
+    g_api->pushlstring(L, pending->body.data(), pending->body.size());
+    return 1;
+  }
+  g_api->checkstack(L, 16);
+  g_api->createtable(L, 0,4);
+  g_api->pushboolean(L, pending->status >= 200 && pending->status < 300 ? 1 : 0);
+  g_api->setfield(L, -2, "Success");
+  g_api->pushinteger(L, pending->status);
+  g_api->setfield(L, -2, "StatusCode");
+  g_api->pushlstring(L, pending->body.data(), pending->body.size());
+  g_api->setfield(L, -2, "Body");
+  g_api->createtable(L, 0, 0);
+  for (const auto& header : pending->headers) {
+    g_api->pushlstring(L, header.second.data(), header.second.size());
+    g_api->setfield(L, -2, header.first.c_str());
+  }
+  g_api->setfield(L, -2, "Headers");
+  return 1;
+}
+
 // DataModel:HttpGet(url) compatibility shim: the 0.751 client has no HttpGet
 // on DataModel, so scripts written for executors that expose it (the sUNC
 // loadstring URL tests among them) get a real GET through the executor's HTTP
@@ -2626,6 +2740,10 @@ int gameHttpRequest(State* L, const char* method) {
       const char* body = g_api->tolstring(L, bodyIndex, &bodyLength);
       if (body) request.body.assign(body, bodyLength);
     }
+  }
+  if (g_env->startHttpRequest(L, request, 1)) {
+    if (yieldForHttp(L)) return 0;
+    g_env->finishHttp(L);
   }
   HttpResponse response;
   std::string error;
@@ -2676,10 +2794,16 @@ int u1InstanceNamecall(State* L) {
   if (namecall && g_api->type(L, 1) == kTypeUserdata) {
     if (isGameUserdata(L, 1)) {
       if (namecallIs(namecall, l, "HttpGet", 7) || namecallIs(namecall, l, "HttpGetAsync", 12)) {
-        return u1GameHttpGet(L);
+        const int nargs = g_api->gettop(L);
+        g_api->pushcclosurek(L, u1GameHttpGet, "HttpGet", 0, u1HttpContinuation);
+        g_api->insert(L, 1);
+        return g_api->callyieldable(L, nargs, -1);
       }
       if (namecallIs(namecall, l, "HttpPost", 8) || namecallIs(namecall, l, "HttpPostAsync", 13)) {
-        return u1GameHttpPost(L);
+        const int nargs = g_api->gettop(L);
+        g_api->pushcclosurek(L, u1GameHttpPost, "HttpPost", 0, u1HttpContinuation);
+        g_api->insert(L, 1);
+        return g_api->callyieldable(L, nargs, -1);
       }
     }
   }
@@ -2703,12 +2827,12 @@ int u1InstanceIndex(State* L) {
     if (key && isGameUserdata(L, 1)) {
       if ((length == 7 && std::memcmp(key, "HttpGet", 7) == 0) ||
           (length == 12 && std::memcmp(key, "HttpGetAsync", 12) == 0)) {
-        g_api->pushcclosurek(L, u1GameHttpGet, "HttpGet", 0, nullptr);
+        g_api->pushcclosurek(L, u1GameHttpGet, "HttpGet", 0, u1HttpContinuation);
         return 1;
       }
       if ((length == 8 && std::memcmp(key, "HttpPost", 8) == 0) ||
           (length == 13 && std::memcmp(key, "HttpPostAsync", 13) == 0)) {
-        g_api->pushcclosurek(L, u1GameHttpPost, "HttpPost", 0, nullptr);
+        g_api->pushcclosurek(L, u1GameHttpPost, "HttpPost", 0, u1HttpContinuation);
         return 1;
       }
     }
@@ -2718,6 +2842,94 @@ int u1InstanceIndex(State* L) {
   g_api->insert(L, 1);
   g_api->call(L, n, 1);
   return 1;
+}
+
+// Slow-path __newindex wrapper for instance userdata: records callback writes
+// and forwards to the engine's property setter (upvalue 1).
+int u1InstanceNewindex(State* L) {
+  recordCallbackWrite(L);
+  const int n = g_api->gettop(L);
+  g_api->pushvalue(L, kUpvalue1);
+  g_api->insert(L, 1);
+  g_api->call(L, n, 0);
+  return 0;
+}
+
+// Fastcall __newindex handler for instance userdata: records callback writes
+// (only when the written value is a function) and hands the write to the
+// engine's original handler.
+void u1NewindexTrackTrampoline(State* L, void* udata, int atom, uint16_t* cachedslot, int utag) {
+  recordCallbackWrite(L);
+  if (g_instanceNewindexOriginalFn) {
+    reinterpret_cast<DirectNewindexHandler>(g_instanceNewindexOriginalFn)(L, udata, atom,
+                                                                           cachedslot, utag);
+  }
+}
+
+// Wraps the instance metatable's __newindex (slow path) and the direct-access
+// __newindex handler (fast VM opcode) so `instance[callback] = fn` writes are
+// recorded for getcallbackvalue. The fastcall handler forwards straight to the
+// engine's implementation, so a property write costs one extra call and a
+// type check, not a Lua-level wrapper.
+bool installInstanceTracking(State* L) {
+  if (!g_api->getfield || !g_api->call || !g_api->getmetatable || !g_api->rawset ||
+      !g_api->pushcclosurek || !g_api->type || !g_api->touserdata) {
+    return false;
+  }
+  const LuauVm::Layout& l = layout();
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 32);
+  g_api->getfield(L, kGlobalsIndex, "game");
+  if (g_api->type(L, -1) != kTypeUserdata) {
+    g_api->settop(L, top);
+    return false;
+  }
+  const int instanceIndex = g_api->gettop(L);
+  const char* payload = static_cast<const char*>(g_api->touserdata(L, instanceIndex));
+  if (!payload) {
+    g_api->settop(L, top);
+    return false;
+  }
+  const uint8_t tag = readField<uint8_t>(payload - l.gcHeaderSize, l.gcObjectTag);
+  if (tag != l.instanceUserdataTag) {
+    g_api->settop(L, top);
+    return false;
+  }
+  void* g = readField<void*>(L, l.stateGlobal);
+  char* entry = g ? static_cast<char*>(g) + l.globalStateUdataDirect +
+                        static_cast<uint64_t>(tag) * l.udataDirectStride
+                  : nullptr;
+  if (!entry) {
+    g_api->settop(L, top);
+    return false;
+  }
+  void* originalHandler = readField<void*>(entry, l.udataDirectNewindex);
+  void* originalClosure = readField<void*>(entry + l.udataDirectNewindexTm, 0);
+  if (!originalHandler || !originalClosure ||
+      readField<uint8_t>(originalClosure, l.closureIsC) == 0) {
+    g_api->settop(L, top);
+    return false;
+  }
+  g_instanceNewindexOriginalFn = originalHandler;
+  // Slow path: metatable __newindex wrapper (instance metatables are readonly).
+  pushRawTValue(L, entry + l.udataDirectNewindexTm);
+  g_api->pushcclosurek(L, u1InstanceNewindex, "__unitedone_instance_newindex", 1, nullptr);
+  const int wrapperIndex = g_api->gettop(L);
+  if (g_api->getmetatable(L, instanceIndex)) {
+    const int mtIndex = g_api->gettop(L);
+    const bool readonly =
+        g_api->getreadonly && g_api->setreadonly && g_api->getreadonly(L, mtIndex) != 0;
+    if (readonly) g_api->setreadonly(L, mtIndex, 0);
+    g_api->pushlstring(L, "__newindex", 10);
+    g_api->pushvalue(L, wrapperIndex);
+    g_api->rawset(L, mtIndex);
+    if (readonly) g_api->setreadonly(L, mtIndex, 1);
+    g_api->settop(L, wrapperIndex);
+  }
+  writeField<void*>(entry, l.udataDirectNewindex,
+                    reinterpret_cast<void*>(u1NewindexTrackTrampoline));
+  g_api->settop(L, top);
+  return true;
 }
 
 // Wraps the instance metatable's __index and __namecall with forwarding shims
@@ -4801,7 +5013,7 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1GetUpvalues, "getupvalues");
   }
   if (hasRequestApi(api_)) {
-    registerGlobal(L, u1Request, "request");
+    registerYieldableGlobal(L, u1Request, "request", u1HttpContinuation);
     aliasGlobal(L, "request", "http_request");
   }
   registerGlobal(L, u1GetThreadIdentity, "getthreadidentity");
@@ -4902,6 +5114,7 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     registerGlobal(L, u1SetRenderProperty, "setrenderproperty");
     registerGlobal(L, u1ClearDrawCache, "cleardrawcache");
     registerWebSocketTable(L);
+    installInstanceTracking(L);
     installInstanceIndexTracking(L);
     installSignalTracking(L);
   }
@@ -5070,6 +5283,66 @@ void LuauEnvironment::tickDeferredRunner() {
     message += text && *text ? text : "error";
   }
   platform_.consoleWrite(message, status != 0 ? 3 : 1);
+}
+
+bool LuauEnvironment::canYieldHttp(State* L) const {
+  if (!L || !api_.callyieldable || !api_.getfield || !api_.type || !api_.pushnumber) return false;
+  if (!isExecutorThread(L)) return false;
+  const int top = api_.gettop(L);
+  api_.checkstack(L, 4);
+  api_.getfield(L, kGlobalsIndex, "task");
+  bool ok = false;
+  if (api_.type(L, -1) == kTypeTable) {
+    api_.getfield(L, -1, "wait");
+    ok = api_.type(L, -1) == kTypeFunction;
+  }
+  api_.settop(L, top);
+  return ok;
+}
+
+bool LuauEnvironment::startHttpRequest(State* L, const HttpRequest& request, int kind) {
+  if (!platform_.httpRequest) return false;
+  if (!canYieldHttp(L)) return false;
+  auto pending = std::make_shared<PendingHttp>();
+  pending->thread = L;
+  pending->kind = kind;
+  {
+    std::lock_guard<std::mutex> lock(httpMutex_);
+    pendingHttp_.push_back(pending);
+  }
+  std::function<bool(const HttpRequest&, HttpResponse&, std::string&)> handler =
+      platform_.httpRequest;
+  std::thread([handler, pending, request]() {
+    HttpResponse response;
+    std::string error;
+    const bool ok = handler(request, response, error);
+    std::lock_guard<std::mutex> lock(pending->mutex);
+    pending->ok = ok;
+    pending->status = response.status;
+    pending->body = std::move(response.body);
+    pending->error = std::move(error);
+    pending->headers = std::move(response.headers);
+    pending->done = true;
+  }).detach();
+  return true;
+}
+
+std::shared_ptr<LuauEnvironment::PendingHttp> LuauEnvironment::findHttp(void* thread) {
+  std::lock_guard<std::mutex> lock(httpMutex_);
+  for (const auto& pending : pendingHttp_) {
+    if (pending->thread == thread) return pending;
+  }
+  return nullptr;
+}
+
+void LuauEnvironment::finishHttp(void* thread) {
+  std::lock_guard<std::mutex> lock(httpMutex_);
+  for (auto it = pendingHttp_.begin(); it != pendingHttp_.end(); ++it) {
+    if ((*it)->thread == thread) {
+      pendingHttp_.erase(it);
+      break;
+    }
+  }
 }
 
 bool LuauEnvironment::initializeThreadIdentity(void* thread, int identity) const {

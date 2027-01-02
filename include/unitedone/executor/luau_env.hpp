@@ -3,6 +3,8 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -192,6 +194,27 @@ class LuauEnvironment {
   void grantProtoCapabilities(void* closure) const;
   uint64_t protoCapabilityMask() const;
 
+  // Asynchronous HTTP for executor scripts: request() and game:HttpGet run the
+  // transfer on a worker thread and the calling thread yields through the
+  // game's scheduler (task.wait) until the response lands, so a slow URL never
+  // blocks the game's script thread (which also serves touch input and every
+  // other script). The C continuation re-checks the pending record on every
+  // scheduler resume.
+  struct PendingHttp {
+    std::mutex mutex;
+    void* thread = nullptr;
+    int kind = 0;  // 0 = request() result table, 1 = game:HttpGet body string
+    bool done = false;
+    bool ok = false;
+    int status = 0;
+    std::string body;
+    std::string error;
+    std::vector<std::pair<std::string, std::string>> headers;
+  };
+  bool startHttpRequest(LuauVm::State* L, const HttpRequest& request, int kind);
+  std::shared_ptr<PendingHttp> findHttp(void* thread);
+  void finishHttp(void* thread);
+
   // Globals registered by install(), in registration order.
   static const char* const* globalNames();
 
@@ -213,6 +236,9 @@ class LuauEnvironment {
   std::unordered_map<const void*, uint64_t> executorClosures_;
   mutable std::unordered_set<const void*> executorProtos_;
   mutable uint64_t protoCapabilities_ = 0;
+  bool canYieldHttp(LuauVm::State* L) const;
+  std::mutex httpMutex_;
+  std::vector<std::shared_ptr<PendingHttp>> pendingHttp_;
 };
 
 }  // namespace unitedone::executor

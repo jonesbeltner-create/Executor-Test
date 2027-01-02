@@ -550,6 +550,19 @@ std::string InProcessVmBackend::probe(void* from) {
        "local mark = ...; local r = getgenv().__unitedone_runner; local t = getrenv().task.spawn; "
        "local ok, err = pcall(function() t(r, mark) end); "
        "return 'ok=' .. tostring(ok) .. ' err=' .. tostring(err)"},
+      {"http_get_async",
+       "local url = 'https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/README.md'; "
+       "local t0 = os.clock(); "
+       "local ok, body = pcall(function() return game:HttpGet(url) end); "
+       "rconsoleprint(string.format('[probe] http_get_async ok=%s len=%s dt=%.2f', tostring(ok), "
+       "tostring(ok and #body or body), os.clock() - t0)); "
+       "return 'done'"},
+      {"request_async",
+       "local t0 = os.clock(); "
+       "local ok, res = pcall(request, {Url = 'https://httpbin.org/user-agent', Method = 'GET'}); "
+       "rconsoleprint(string.format('[probe] request_async ok=%s status=%s dt=%.2f', tostring(ok), "
+       "tostring(ok and res.StatusCode or res), os.clock() - t0)); "
+       "return 'done'"},
   };
   for (const auto& test : tests) {
     const int before = g_probeMarks.load();
