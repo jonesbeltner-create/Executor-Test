@@ -4414,6 +4414,15 @@ struct Compiler
         if (stat->values.size > stat->vars.size)
             return false;
 
+        // Only fold locals initialized from a literal value; computed constant
+        // expressions stay materialized so debug.getstack can observe them.
+        for (AstExpr* value : stat->values)
+        {
+            if (!value->is<AstExprConstantString>() && !value->is<AstExprConstantNumber>() && !value->is<AstExprConstantBool>() &&
+                !value->is<AstExprConstantNil>())
+                return false;
+        }
+
         for (AstLocal* local : stat->vars)
         {
             Variable* v = variables.find(local);

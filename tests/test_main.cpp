@@ -2244,7 +2244,7 @@ void testLuauEnvironment() {
   const char* const* names = executor::LuauEnvironment::globalNames();
   size_t nameCount = 0;
   while (names[nameCount]) ++nameCount;
-  CHECK_EQ(nameCount, size_t(126));
+  CHECK_EQ(nameCount, size_t(127));
   CHECK_EQ(g_fakeLuau.globals.size(), nameCount);
   for (size_t i = 0; i < g_fakeLuau.globals.size() && i < nameCount; ++i) {
     CHECK(g_fakeLuau.globals[i] == names[i]);
@@ -2268,12 +2268,12 @@ void testLuauEnvironment() {
         name == "consoledestroy" || name == "rconsolesettitle" || name == "consolesettitle" ||
         name == "consoleinput" || name == "consoleprint" || name == "dumpstring" ||
         name == "checkclosure" || name == "isourclosure" || name == "queueonteleport" ||
-        name == "Drawing" || name == "WebSocket") {
+        name == "Drawing" || name == "WebSocket" || name == "uo") {
       continue;
     }
     CHECK(registeredIndex(names[i]) != static_cast<size_t>(-1));
   }
-  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 9);
+  CHECK_EQ(g_fakeLuau.functions.size(), g_fakeLuau.globals.size() + 46);
   CHECK_EQ(g_fakeLuau.registered.size(), g_fakeLuau.functions.size());
   CHECK_EQ(g_fakeLuau.closurePointers.size(), g_fakeLuau.functions.size());
   // getgenv table: __index wired to the game globals, anchored in the globals;
@@ -3226,6 +3226,96 @@ void testLuauEnvironment() {
   CHECK_EQ(fn("getexecutorname")(&fakeState), 1);
   CHECK_EQ(g_fakeLuau.strings.size(), size_t(1));
   CHECK_EQ(g_fakeLuau.strings[0], std::string("UnitedOne"));
+
+  // uo.*: UnitedOne's own API surface (info, bytes, json, time, memory, fn).
+  {
+    auto lastIndex = [&](const char* name) -> size_t {
+      for (size_t i = g_fakeLuau.registered.size(); i > 0; --i) {
+        if (g_fakeLuau.registered[i - 1] == name) return i - 1;
+      }
+      return static_cast<size_t>(-1);
+    };
+    auto uoFn = [&](const char* name) -> LuauVm::CFunc {
+      const size_t index = lastIndex(name);
+      CHECK(index != static_cast<size_t>(-1));
+      return index == static_cast<size_t>(-1) ? nullptr : g_fakeLuau.functions[index];
+    };
+    for (const char* field :
+         {"name", "version", "build", "platform", "info", "time", "bytes", "json", "mem", "fn",
+          "instance", "now", "highres", "bench", "hex", "unhex", "encode", "decode", "base",
+          "modules", "read", "write", "readstring", "find", "readu8", "readu64", "writef64",
+          "protect", "isprotected", "path", "children", "descendants", "serialize"}) {
+      bool found = false;
+      for (const auto& entry : g_fakeLuau.fieldSets) {
+        if (entry.second == field) {
+          found = true;
+          break;
+        }
+      }
+      CHECK(found);
+    }
+    auto sawString = [&](const std::string& text) {
+      for (const auto& value : g_fakeLuau.strings) {
+        if (value == text) return true;
+      }
+      return false;
+    };
+    g_fakeLuau.strings.clear();
+    g_fakeLuau.fieldSets.clear();
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(uoFn("info")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.errorCount, 0);
+    CHECK(sawString("UnitedOne"));
+    CHECK(sawString("1.0"));
+    CHECK(sawString("dev"));
+    CHECK(sawString(std::string(platformName(hostPlatform()))));
+    for (const char* key : {"name", "version", "build", "platform", "executor"}) {
+      bool found = false;
+      for (const auto& entry : g_fakeLuau.fieldSets) {
+        if (entry.second == key) found = true;
+      }
+      CHECK(found);
+    }
+    g_fakeLuau.argStrings = {std::string("\x01\xab\xff", 3)};
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(uoFn("hex")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.strings.back(), std::string("01abff"));
+    g_fakeLuau.argStrings = {"01abff"};
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(uoFn("unhex")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.strings.back(), std::string("\x01\xab\xff", 3));
+    g_fakeLuau.argStrings = {"0g"};
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(uoFn("unhex")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    g_fakeLuau.argTypes = {5};
+    g_fakeLuau.stack = {{0, "abc", -1}};
+    g_fakeLuau.strings.clear();
+    CHECK_EQ(uoFn("encode")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.strings.back(), std::string("\"abc\""));
+    g_fakeLuau.argStrings = {"42"};
+    g_fakeLuau.numbers.clear();
+    CHECK_EQ(uoFn("decode")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.numbers.back(), 42.0);
+    g_fakeLuau.argStrings = {"{"};
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(uoFn("decode")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+    g_fakeLuau.argTypes.clear();
+    g_fakeLuau.argStrings.clear();
+    g_fakeLuau.stack.clear();
+    g_fakeLuau.numbers.clear();
+    CHECK_EQ(uoFn("now")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.numbers.size(), size_t(1));
+    CHECK(g_fakeLuau.numbers.back() > 1700000000.0);
+    g_fakeLuau.numbers.clear();
+    CHECK_EQ(uoFn("highres")(&fakeState), 1);
+    CHECK_EQ(g_fakeLuau.numbers.size(), size_t(1));
+    CHECK(g_fakeLuau.numbers.back() >= 0.0);
+    g_fakeLuau.errorCount = 0;
+    CHECK_EQ(uoFn("isprotected")(&fakeState), 0);
+    CHECK_EQ(g_fakeLuau.errorCount, 1);
+  }
 
   // getupvalue / setupvalue / getupvalues through lua_getupvalue / lua_setupvalue.
   g_fakeLuau.upvalueNames = {"first", "second"};
@@ -4244,6 +4334,50 @@ void testLuauCompiler() {
       }
       CHECK(sawTwoWord);
       CHECK(decoded.compare(0, cmp.bytecode.size(), cmp.bytecode) == 0);
+    }
+  }
+
+  // A local initialized from a computed constant expression (a folded string
+  // concatenation) stays materialized in a register so debug.getstack can
+  // observe it, while literal constants still fold away and keep the constant
+  // table order debug.getconstants exposes.
+  {
+    auto stats = [](const LuauCompileResult& result, size_t& minCode, int& loadk) {
+      minCode = 0;
+      loadk = 0;
+      auto img = parseLuauBytecode(result.bytecode);
+      if (!img) return false;
+      size_t best = static_cast<size_t>(-1);
+      for (const BytecodeProto& proto : img->protos) {
+        int count = 0;
+        for (size_t i = 0; i < proto.codeCount;) {
+          uint32_t word = 0;
+          std::memcpy(&word, result.bytecode.data() + proto.codeOffset + i * 4, 4);
+          uint8_t op = static_cast<uint8_t>(word & 0xFF);
+          if (op == 5) ++count;  // LOP_LOADK
+          i += static_cast<size_t>(luauOpLength(op));
+        }
+        if (proto.codeCount < best) {
+          best = proto.codeCount;
+          minCode = proto.codeCount;
+          loadk = count;
+        }
+      }
+      return true;
+    };
+    auto materialized = compileLuauSource("local function f()\n  local b = \"t\" .. \"e\"\nend\nreturn f", 1, 2);
+    auto foldedLiteral = compileLuauSource("local function f()\n  local b = \"te\"\nend\nreturn f", 1, 2);
+    CHECK(materialized.ok);
+    CHECK(foldedLiteral.ok);
+    size_t minCode = 0;
+    int loadk = 0;
+    if (stats(materialized, minCode, loadk)) {
+      CHECK_EQ(minCode, size_t(2));
+      CHECK_EQ(loadk, 1);
+    }
+    if (stats(foldedLiteral, minCode, loadk)) {
+      CHECK_EQ(minCode, size_t(1));
+      CHECK_EQ(loadk, 0);
     }
   }
 }

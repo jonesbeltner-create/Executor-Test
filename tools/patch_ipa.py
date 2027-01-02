@@ -193,6 +193,17 @@ def main():
         if args.display_name:
             info["CFBundleDisplayName"] = args.display_name
             changed = True
+        # Executor HTTP APIs must be able to reach plain http:// hosts (Roblox
+        # ships no ATS exception, so NSURLSession blocks cleartext requests).
+        ats = info.get("NSAppTransportSecurity")
+        if not isinstance(ats, dict):
+            ats = {}
+        if ats.get("NSAllowsArbitraryLoads") is not True:
+            ats["NSAllowsArbitraryLoads"] = True
+            for legacy in ("NSAllowsArbitraryLoadsInWebContent", "NSAllowsArbitraryLoadsForMedia", "NSAllowsLocalNetworking"):
+                ats.pop(legacy, None)
+            info["NSAppTransportSecurity"] = ats
+            changed = True
         if changed:
             with open(os.path.join(app, "Info.plist"), "wb") as fh:
                 plistlib.dump(info, fh, fmt=plistlib.FMT_XML)

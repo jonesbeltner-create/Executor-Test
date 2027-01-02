@@ -1,6 +1,10 @@
 #include "unitedone/executor/luau_env.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cmath>
+#include <optional>
 #include <thread>
 
 #include <cctype>
@@ -21,6 +25,10 @@
 #endif
 
 #include "unitedone/executor/luau_crypto.hpp"
+#include "unitedone/json.hpp"
+#include "unitedone/platform.hpp"
+#include "unitedone/self_process.hpp"
+
 #include "unitedone/executor/luau_gc.hpp"
 #include "unitedone/luau_compiler.hpp"
 
@@ -4500,6 +4508,815 @@ void registerSubTable(State* L, const char* tableName,
   g_api->setfield(L, -2, tableName);
 }
 
+// ---------------------------------------------------------------------------
+// uo.*: UnitedOne's own API surface. Script-side helpers (time, bytes, JSON,
+// protected closures) and process-level tools (raw memory access, instance
+// tree serialization) that normally require server-side privileges.
+// ---------------------------------------------------------------------------
+
+#ifndef U1_BUILD_ID
+#define U1_BUILD_ID "dev"
+#endif
+
+SelfProcess& uoProcess() {
+  static SelfProcess process;
+  return process;
+}
+
+bool uoNumber(State* L, int index, double* out) {
+  if (!g_api->tonumberx) return false;
+  int isNumber = 0;
+  const double value = g_api->tonumberx(L, index, &isNumber);
+  if (!isNumber) return false;
+  *out = value;
+  return true;
+}
+
+bool uoUnsigned(State* L, int index, uint64_t* out) {
+  double value = 0.0;
+  if (!uoNumber(L, index, &value) || !(value >= 0.0)) return false;
+  *out = static_cast<uint64_t>(value);
+  return true;
+}
+
+int uoInfo(State* L) {
+  g_api->createtable(L, 0, 5);
+  g_api->pushstring(L, "UnitedOne");
+  g_api->setfield(L, -2, "name");
+  g_api->pushstring(L, "1.0");
+  g_api->setfield(L, -2, "version");
+  g_api->pushstring(L, U1_BUILD_ID);
+  g_api->setfield(L, -2, "build");
+  const std::string platform(platformName(hostPlatform()));
+  g_api->pushlstring(L, platform.data(), platform.size());
+  g_api->setfield(L, -2, "platform");
+  g_api->pushstring(L, "UnitedOne");
+  g_api->setfield(L, -2, "executor");
+  return 1;
+}
+
+// ---------------------------------------------------------------- uo.time --
+
+int uoTimeNow(State* L) {
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+  g_api->pushnumber(L, seconds);
+  return 1;
+}
+
+int uoTimeHighres(State* L) {
+  static const auto origin = std::chrono::steady_clock::now();
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - origin).count();
+  g_api->pushnumber(L, seconds);
+  return 1;
+}
+
+int uoBench(State* L) {
+  if (g_api->type(L, 1) != kTypeFunction) return raise(L, "uo.time.bench: expected a function");
+  int iterations = 1000;
+  double value = 0.0;
+  if (uoNumber(L, 2, &value) && value >= 1.0) {
+    iterations = static_cast<int>(std::min(value, 10000000.0));
+  }
+  const auto start = std::chrono::steady_clock::now();
+  for (int i = 0; i < iterations; ++i) {
+    g_api->pushvalue(L, 1);
+    g_api->call(L, 0, 0);
+  }
+  const double elapsed =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  g_api->pushnumber(L, elapsed / static_cast<double>(iterations));
+  return 1;
+}
+
+// --------------------------------------------------------------- uo.bytes --
+
+int uoBytesHex(State* L) {
+  size_t length = 0;
+  const char* data = g_api->checklstring(L, 1, &length);
+  static const char* digits = "0123456789abcdef";
+  std::string out;
+  out.reserve(length * 2);
+  for (size_t i = 0; i < length; ++i) {
+    const unsigned char byte = static_cast<unsigned char>(data ? data[i] : 0);
+    out.push_back(digits[byte >> 4]);
+    out.push_back(digits[byte & 0xF]);
+  }
+  g_api->pushlstring(L, out.data(), out.size());
+  return 1;
+}
+
+int uoBytesUnhex(State* L) {
+  size_t length = 0;
+  const char* data = g_api->checklstring(L, 1, &length);
+  if (length % 2 != 0) return raise(L, "uo.bytes.unhex: hex string must have an even length");
+  const auto nibble = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  std::string out;
+  out.reserve(length / 2);
+  for (size_t i = 0; i < length; i += 2) {
+    const int high = nibble(data[i]);
+    const int low = nibble(data[i + 1]);
+    if (high < 0 || low < 0) return raise(L, "uo.bytes.unhex: invalid hex digit");
+    out.push_back(static_cast<char>((high << 4) | low));
+  }
+  g_api->pushlstring(L, out.data(), out.size());
+  return 1;
+}
+
+// ---------------------------------------------------------------- uo.json --
+
+constexpr int kUoJsonMaxDepth = 64;
+constexpr size_t kUoJsonMaxNodes = 200000;
+
+bool uoJsonFromLua(State* L, int index, Json* out, int depth, size_t* nodes) {
+  if (depth > kUoJsonMaxDepth || *nodes > kUoJsonMaxNodes) return false;
+  ++*nodes;
+  if (index < 0) index = g_api->gettop(L) + index + 1;
+  switch (g_api->type(L, index)) {
+    case kTypeNil:
+      *out = Json(nullptr);
+      return true;
+    case kTypeBoolean:
+      *out = Json(g_api->toboolean(L, index) != 0);
+      return true;
+    case kTypeNumber: {
+      double value = 0.0;
+      if (!uoNumber(L, index, &value)) return false;
+      if (std::isfinite(value) && value == std::floor(value) && std::fabs(value) < 9007199254740992.0) {
+        *out = Json(static_cast<int64_t>(value));
+      } else {
+        *out = Json(value);
+      }
+      return true;
+    }
+    case kTypeString: {
+      size_t length = 0;
+      const char* text = g_api->tostring(L, index, &length);
+      *out = Json(std::string(text ? text : "", length));
+      return true;
+    }
+    case kTypeTable: {
+      const int top = g_api->gettop(L);
+      g_api->checkstack(L, 8);
+      size_t count = 0;
+      size_t maxIndex = 0;
+      bool allStrings = true;
+      bool allIntegers = true;
+      g_api->pushnil(L);
+      while (g_api->next(L, index)) {
+        ++count;
+        const int keyType = g_api->type(L, -2);
+        if (keyType == kTypeString) {
+          allIntegers = false;
+        } else if (keyType == kTypeNumber) {
+          allStrings = false;
+          double key = 0.0;
+          if (!uoNumber(L, -2, &key) || key < 1.0 || key != std::floor(key)) {
+            allIntegers = false;
+          } else if (static_cast<size_t>(key) > maxIndex) {
+            maxIndex = static_cast<size_t>(key);
+          }
+        } else {
+          allStrings = false;
+          allIntegers = false;
+        }
+        g_api->settop(L, top + 1);
+        if (count > kUoJsonMaxNodes) break;
+      }
+      g_api->settop(L, top);
+      if (count == 0) {
+        *out = Json::array();
+        return true;
+      }
+      if (allStrings) {
+        Json object = Json::object();
+        g_api->pushnil(L);
+        while (g_api->next(L, index)) {
+          size_t keyLength = 0;
+          const char* key = g_api->tostring(L, -2, &keyLength);
+          Json value;
+          const bool ok = uoJsonFromLua(L, -1, &value, depth + 1, nodes);
+          g_api->settop(L, top + 1);
+          if (!ok) {
+            g_api->settop(L, top);
+            return false;
+          }
+          object.set(std::string(key ? key : "", keyLength), std::move(value));
+        }
+        g_api->settop(L, top);
+        *out = std::move(object);
+        return true;
+      }
+      if (allIntegers && maxIndex == count) {
+        Json array = Json::array();
+        for (size_t i = 1; i <= count; ++i) {
+          g_api->rawgeti(L, index, static_cast<int>(i));
+          Json value;
+          const bool ok = uoJsonFromLua(L, -1, &value, depth + 1, nodes);
+          g_api->settop(L, top);
+          if (!ok) return false;
+          array.push(std::move(value));
+        }
+        *out = std::move(array);
+        return true;
+      }
+      return false;
+    }
+    default:
+      return false;
+  }
+}
+
+int uoJsonEncode(State* L) {
+  g_api->checkany(L, 1);
+  Json value;
+  size_t nodes = 0;
+  if (!uoJsonFromLua(L, 1, &value, 0, &nodes)) {
+    return raise(L, "uo.json.encode: value cannot be encoded (unsupported type or mixed table keys)");
+  }
+  const std::string text = value.dump(0);
+  g_api->pushlstring(L, text.data(), text.size());
+  return 1;
+}
+
+void uoPushJson(State* L, const Json& value, int depth) {
+  if (depth > kUoJsonMaxDepth) {
+    g_api->pushnil(L);
+    return;
+  }
+  g_api->checkstack(L, 8);
+  switch (value.type()) {
+    case Json::Type::Null:
+      g_api->pushnil(L);
+      break;
+    case Json::Type::Bool:
+      g_api->pushboolean(L, value.asBool() ? 1 : 0);
+      break;
+    case Json::Type::Number:
+      g_api->pushnumber(L, value.asDouble());
+      break;
+    case Json::Type::String: {
+      const std::string& text = value.asString();
+      g_api->pushlstring(L, text.data(), text.size());
+      break;
+    }
+    case Json::Type::Array: {
+      const Json::Array& items = value.items();
+      g_api->createtable(L, static_cast<int>(items.size()), 0);
+      int i = 1;
+      for (const Json& item : items) {
+        uoPushJson(L, item, depth + 1);
+        g_api->rawseti(L, -2, i++);
+      }
+      break;
+    }
+    case Json::Type::Object: {
+      const Json::Object& members = value.members();
+      g_api->createtable(L, 0, static_cast<int>(members.size()));
+      for (const auto& member : members) {
+        g_api->pushlstring(L, member.first.data(), member.first.size());
+        uoPushJson(L, member.second, depth + 1);
+        g_api->rawset(L, -3);
+      }
+      break;
+    }
+  }
+}
+
+int uoJsonDecode(State* L) {
+  size_t length = 0;
+  const char* text = g_api->checklstring(L, 1, &length);
+  auto parsed = Json::parse(std::string_view(text ? text : "", length));
+  if (!parsed.ok()) {
+    return raise(L, "uo.json.decode: " + parsed.error().message);
+  }
+  g_api->checkstack(L, 4);
+  uoPushJson(L, parsed.value(), 0);
+  return 1;
+}
+
+// ----------------------------------------------------------------- uo.mem --
+
+constexpr size_t kUoMaxReadSize = 1 << 24;
+constexpr size_t kUoMaxScanSize = 256 << 20;
+
+int uoMemBase(State* L) {
+  std::string name;
+  if (g_api->type(L, 1) == kTypeString) {
+    size_t length = 0;
+    const char* text = g_api->tostring(L, 1, &length);
+    name.assign(text ? text : "", length);
+  }
+  std::optional<ModuleInfo> module;
+  if (!name.empty()) {
+    module = findLoadedModule(name);
+  } else {
+    for (const char* candidate : {"Roblox", "libroblox.so", "RobloxPlayerBeta.exe", "RobloxPlayerBeta"}) {
+      module = findLoadedModule(candidate);
+      if (module) break;
+    }
+    if (!module) {
+      for (const ModuleInfo& info : listLoadedModules()) {
+        if (!module || info.base < module->base) module = info;
+      }
+    }
+  }
+  if (!module) {
+    g_api->pushnil(L);
+    return 1;
+  }
+  g_api->pushnumber(L, static_cast<double>(module->base));
+  return 1;
+}
+
+int uoMemModules(State* L) {
+  const std::vector<ModuleInfo> modules = listLoadedModules();
+  g_api->checkstack(L, 8);
+  g_api->createtable(L, static_cast<int>(modules.size()), 0);
+  int i = 1;
+  for (const ModuleInfo& info : modules) {
+    g_api->createtable(L, 0, 3);
+    g_api->pushlstring(L, info.name.data(), info.name.size());
+    g_api->setfield(L, -2, "name");
+    g_api->pushnumber(L, static_cast<double>(info.base));
+    g_api->setfield(L, -2, "base");
+    g_api->pushnumber(L, static_cast<double>(info.size));
+    g_api->setfield(L, -2, "size");
+    g_api->rawseti(L, -2, i++);
+  }
+  return 1;
+}
+
+int uoMemRead(State* L) {
+  uint64_t address = 0;
+  if (!uoUnsigned(L, 1, &address) || address == 0) return raise(L, "uo.mem.read: expected an address");
+  double size = 0.0;
+  if (!uoNumber(L, 2, &size) || size < 1.0) return raise(L, "uo.mem.read: expected a positive size");
+  if (size > static_cast<double>(kUoMaxReadSize)) return raise(L, "uo.mem.read: size is too large");
+  std::string buffer(static_cast<size_t>(size), '\0');
+  if (!uoProcess().readMemory(static_cast<uintptr_t>(address), buffer.data(), buffer.size())) {
+    g_api->pushnil(L);
+    return 1;
+  }
+  g_api->pushlstring(L, buffer.data(), buffer.size());
+  return 1;
+}
+
+int uoMemWrite(State* L) {
+  uint64_t address = 0;
+  if (!uoUnsigned(L, 1, &address) || address == 0) return raise(L, "uo.mem.write: expected an address");
+  size_t length = 0;
+  const char* data = g_api->checklstring(L, 2, &length);
+  if (length == 0) return raise(L, "uo.mem.write: expected data");
+  if (length > kUoMaxReadSize) return raise(L, "uo.mem.write: data is too large");
+  const bool ok =
+      uoProcess().writeMemory(static_cast<uintptr_t>(address), data ? data : "", length);
+  g_api->pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+int uoMemReadNumber(State* L, size_t width, bool floating) {
+  uint64_t address = 0;
+  if (!uoUnsigned(L, 1, &address) || address == 0) return raise(L, "uo.mem.read: expected an address");
+  unsigned char bytes[8] = {};
+  if (!uoProcess().readMemory(static_cast<uintptr_t>(address), bytes, width)) {
+    g_api->pushnil(L);
+    return 1;
+  }
+  if (floating) {
+    if (width == 4) {
+      float value = 0.0f;
+      std::memcpy(&value, bytes, sizeof(value));
+      g_api->pushnumber(L, static_cast<double>(value));
+    } else {
+      double value = 0.0;
+      std::memcpy(&value, bytes, sizeof(value));
+      g_api->pushnumber(L, value);
+    }
+    return 1;
+  }
+  uint64_t value = 0;
+  for (size_t i = 0; i < width; ++i) value |= static_cast<uint64_t>(bytes[i]) << (i * 8);
+  g_api->pushnumber(L, static_cast<double>(value));
+  return 1;
+}
+
+int uoMemWriteNumber(State* L, size_t width, bool floating) {
+  uint64_t address = 0;
+  if (!uoUnsigned(L, 1, &address) || address == 0) return raise(L, "uo.mem.write: expected an address");
+  double number = 0.0;
+  if (!uoNumber(L, 2, &number)) return raise(L, "uo.mem.write: expected a number");
+  unsigned char bytes[8] = {};
+  if (floating) {
+    if (width == 4) {
+      const float value = static_cast<float>(number);
+      std::memcpy(bytes, &value, sizeof(value));
+    } else {
+      std::memcpy(bytes, &number, sizeof(number));
+    }
+  } else {
+    const uint64_t value = static_cast<uint64_t>(number);
+    for (size_t i = 0; i < width; ++i) bytes[i] = static_cast<unsigned char>((value >> (i * 8)) & 0xFF);
+  }
+  const bool ok = uoProcess().writeMemory(static_cast<uintptr_t>(address), bytes, width);
+  g_api->pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+int uoMemReadU8(State* L) { return uoMemReadNumber(L, 1, false); }
+int uoMemReadU16(State* L) { return uoMemReadNumber(L, 2, false); }
+int uoMemReadU32(State* L) { return uoMemReadNumber(L, 4, false); }
+int uoMemReadU64(State* L) { return uoMemReadNumber(L, 8, false); }
+int uoMemReadF32(State* L) { return uoMemReadNumber(L, 4, true); }
+int uoMemReadF64(State* L) { return uoMemReadNumber(L, 8, true); }
+int uoMemWriteU8(State* L) { return uoMemWriteNumber(L, 1, false); }
+int uoMemWriteU16(State* L) { return uoMemWriteNumber(L, 2, false); }
+int uoMemWriteU32(State* L) { return uoMemWriteNumber(L, 4, false); }
+int uoMemWriteU64(State* L) { return uoMemWriteNumber(L, 8, false); }
+int uoMemWriteF32(State* L) { return uoMemWriteNumber(L, 4, true); }
+int uoMemWriteF64(State* L) { return uoMemWriteNumber(L, 8, true); }
+
+int uoMemReadString(State* L) {
+  uint64_t address = 0;
+  if (!uoUnsigned(L, 1, &address) || address == 0) {
+    return raise(L, "uo.mem.readstring: expected an address");
+  }
+  size_t limit = 256;
+  double value = 0.0;
+  if (uoNumber(L, 2, &value) && value >= 1.0) limit = static_cast<size_t>(std::min(value, 4096.0));
+  std::string out;
+  char buffer[64];
+  uint64_t cursor = address;
+  while (out.size() < limit) {
+    const size_t chunk = std::min(sizeof(buffer), limit - out.size());
+    if (!uoProcess().readMemory(static_cast<uintptr_t>(cursor), buffer, chunk)) break;
+    bool done = false;
+    for (size_t i = 0; i < chunk; ++i) {
+      if (buffer[i] == '\0') {
+        done = true;
+        break;
+      }
+      out.push_back(buffer[i]);
+    }
+    if (done) break;
+    cursor += chunk;
+  }
+  g_api->pushlstring(L, out.data(), out.size());
+  return 1;
+}
+
+int uoMemFind(State* L) {
+  uint64_t start = 0;
+  if (!uoUnsigned(L, 1, &start) || start == 0) return raise(L, "uo.mem.find: expected a start address");
+  uint64_t size = 0;
+  if (!uoUnsigned(L, 2, &size) || size == 0) return raise(L, "uo.mem.find: expected a size");
+  if (size > kUoMaxScanSize) return raise(L, "uo.mem.find: size is too large");
+  size_t patternLength = 0;
+  const char* pattern = g_api->checklstring(L, 3, &patternLength);
+  if (!pattern || patternLength == 0) return raise(L, "uo.mem.find: expected a pattern");
+  std::string mask(patternLength, static_cast<char>(0xFF));
+  if (g_api->type(L, 4) == kTypeString) {
+    size_t maskLength = 0;
+    const char* maskText = g_api->tostring(L, 4, &maskLength);
+    mask.assign(maskText ? maskText : "", maskLength);
+    if (mask.size() < patternLength) mask.resize(patternLength, static_cast<char>(0xFF));
+  }
+  const size_t chunkSize = 1 << 16;
+  std::string buffer(chunkSize, '\0');
+  uint64_t offset = 0;
+  while (offset < size) {
+    const size_t want = static_cast<size_t>(std::min<uint64_t>(chunkSize, size - offset));
+    if (!uoProcess().readMemory(static_cast<uintptr_t>(start + offset), buffer.data(), want)) {
+      offset += want;
+      continue;
+    }
+    for (size_t i = 0; i + patternLength <= want; ++i) {
+      if ((buffer[i] & mask[0]) != (pattern[0] & mask[0])) continue;
+      bool match = true;
+      for (size_t j = 1; j < patternLength; ++j) {
+        if ((buffer[i + j] & mask[j]) != (pattern[j] & mask[j])) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        g_api->pushnumber(L, static_cast<double>(start + offset + i));
+        return 1;
+      }
+    }
+    offset += want;
+  }
+  g_api->pushnil(L);
+  return 1;
+}
+
+// ------------------------------------------------------------------ uo.fn --
+
+std::unordered_set<void*>& uoProtectedClosures() {
+  static std::unordered_set<void*> closures;
+  return closures;
+}
+
+int uoProtectedCounter() {
+  static int counter = 0;
+  return ++counter;
+}
+
+int uoFnProtect(State* L) {
+  if (g_api->type(L, 1) != kTypeFunction) return raise(L, "uo.fn.protect: expected a function");
+  const void* source = g_api->topointer ? g_api->topointer(L, 1) : nullptr;
+  if (g_api->tocfunction(L, 1) == nullptr) {
+    g_api->clonefunction(L, 1);
+    if (source) restoreClonedEnv(L, const_cast<void*>(source));
+  } else {
+    g_api->pushvalue(L, 1);
+    g_api->pushcclosurek(L, u1ForwardThunk, "uo.fn.protect", 1, u1ForwardCont);
+  }
+  const int cloneIndex = g_api->gettop(L);
+  void* clone = g_api->topointer ? const_cast<void*>(g_api->topointer(L, -1)) : nullptr;
+  if (clone) {
+    uoProtectedClosures().insert(clone);
+    if (g_env) g_env->registerClosure(clone);
+    g_api->checkstack(L, 8);
+    g_api->getfield(L, kGlobalsIndex, kGenvKey);
+    if (g_api->type(L, -1) == kTypeTable) {
+      g_api->getfield(L, -1, "__unitedone_protected");
+      if (g_api->type(L, -1) != kTypeTable) {
+        g_api->settop(L, cloneIndex + 1);
+        g_api->createtable(L, 0, 0);
+        g_api->pushvalue(L, -1);
+        g_api->setfield(L, cloneIndex + 1, "__unitedone_protected");
+      }
+      g_api->pushvalue(L, cloneIndex);
+      g_api->rawseti(L, -2, uoProtectedCounter());
+    }
+  }
+  g_api->settop(L, cloneIndex);
+  return 1;
+}
+
+int uoFnIsProtected(State* L) {
+  if (g_api->type(L, 1) != kTypeFunction) return raise(L, "uo.fn.isprotected: expected a function");
+  const void* pointer = g_api->topointer ? g_api->topointer(L, 1) : nullptr;
+  const bool protectedClosure =
+      pointer && uoProtectedClosures().count(const_cast<void*>(pointer)) != 0;
+  g_api->pushboolean(L, protectedClosure ? 1 : 0);
+  return 1;
+}
+
+// ------------------------------------------------------------ uo.instance --
+
+// Calls the engine's instance __index closure to read `property` and leaves
+// the result on top of the stack. Returns false when instance access is
+// unavailable.
+bool uoInstanceProperty(State* L, int instanceIndex, const char* property) {
+  if (!g_instanceIndexOriginalValid) return false;
+  g_api->checkstack(L, 6);
+  pushRawTValue(L, g_instanceIndexOriginalTv);
+  g_api->pushvalue(L, instanceIndex);
+  g_api->pushstring(L, property);
+  g_api->call(L, 2, 1);
+  return true;
+}
+
+// Calls a method on an instance through the engine's __index closure. Extra
+// arguments are copied from the positive stack slots [extraArgStart, ...).
+bool uoInstanceMethod(State* L, int instanceIndex, const char* method, int extraArgs,
+                      int extraArgStart, int results) {
+  if (!g_instanceIndexOriginalValid) return false;
+  const int top = g_api->gettop(L);
+  g_api->checkstack(L, 10 + extraArgs);
+  pushRawTValue(L, g_instanceIndexOriginalTv);
+  g_api->pushvalue(L, instanceIndex);
+  g_api->pushstring(L, method);
+  g_api->call(L, 2, 1);
+  if (g_api->type(L, -1) != kTypeFunction) {
+    g_api->settop(L, top);
+    return false;
+  }
+  g_api->pushvalue(L, instanceIndex);
+  for (int i = 0; i < extraArgs; ++i) g_api->pushvalue(L, extraArgStart + i);
+  g_api->call(L, 1 + extraArgs, results);
+  return g_api->gettop(L) == top + results;
+}
+
+bool uoReadStringProperty(State* L, int instanceIndex, const char* property, std::string* out) {
+  if (!uoInstanceProperty(L, instanceIndex, property)) return false;
+  size_t length = 0;
+  const char* text = g_api->type(L, -1) == kTypeString ? g_api->tostring(L, -1, &length) : nullptr;
+  out->assign(text ? text : "", length);
+  return true;
+}
+
+int uoInstanceName(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "uo.instance.name: expected an Instance");
+  if (!uoInstanceProperty(L, 1, "Name")) return raise(L, "uo.instance.name: instance access is unavailable");
+  return 1;
+}
+
+int uoInstanceClass(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "uo.instance.class: expected an Instance");
+  if (!uoInstanceProperty(L, 1, "ClassName")) {
+    return raise(L, "uo.instance.class: instance access is unavailable");
+  }
+  return 1;
+}
+
+int uoInstanceParent(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "uo.instance.parent: expected an Instance");
+  if (!uoInstanceProperty(L, 1, "Parent")) {
+    return raise(L, "uo.instance.parent: instance access is unavailable");
+  }
+  return 1;
+}
+
+int uoInstanceGet(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "uo.instance.get: expected an Instance");
+  size_t length = 0;
+  const char* property = g_api->checklstring(L, 2, &length);
+  const std::string name(property ? property : "", length);
+  if (name.find('\0') != std::string::npos) return raise(L, "uo.instance.get: invalid property name");
+  if (!uoInstanceProperty(L, 1, name.c_str())) {
+    return raise(L, "uo.instance.get: instance access is unavailable");
+  }
+  return 1;
+}
+
+int uoInstancePath(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "uo.instance.path: expected an Instance");
+  if (!g_instanceIndexOriginalValid) return raise(L, "uo.instance.path: instance access is unavailable");
+  const int base = g_api->gettop(L);
+  g_api->checkstack(L, 16);
+  std::vector<std::string> parts;
+  g_api->pushvalue(L, 1);
+  const int currentIndex = base + 1;
+  bool isGame = false;
+  for (int depth = 0; depth < 256; ++depth) {
+    std::string name;
+    if (!uoReadStringProperty(L, currentIndex, "Name", &name)) break;
+    g_api->settop(L, currentIndex + 1);
+    if (!uoInstanceProperty(L, currentIndex, "Parent")) break;
+    if (g_api->type(L, -1) != kTypeUserdata) {
+      g_api->settop(L, currentIndex + 1);
+      const void* pointer = instancePointerArg(L, currentIndex);
+      if (g_gameInstanceObject && pointer == g_gameInstanceObject) isGame = true;
+      break;
+    }
+    parts.push_back(name);
+    g_api->replace(L, currentIndex);
+  }
+  g_api->settop(L, base);
+  std::string path = isGame ? "game" : "";
+  for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
+    if (!path.empty()) path.push_back('.');
+    path += *it;
+  }
+  g_api->pushlstring(L, path.data(), path.size());
+  return 1;
+}
+
+int uoInstanceChildren(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "uo.instance.children: expected an Instance");
+  if (!uoInstanceMethod(L, 1, "GetChildren", 0, 0, 1)) {
+    return raise(L, "uo.instance.children: instance access is unavailable");
+  }
+  return 1;
+}
+
+int uoInstanceDescendants(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) {
+    return raise(L, "uo.instance.descendants: expected an Instance");
+  }
+  if (!uoInstanceMethod(L, 1, "GetDescendants", 0, 0, 1)) {
+    return raise(L, "uo.instance.descendants: instance access is unavailable");
+  }
+  return 1;
+}
+
+int uoInstanceFind(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) return raise(L, "uo.instance.find: expected an Instance");
+  if (g_api->type(L, 2) != kTypeString) return raise(L, "uo.instance.find: expected a child name");
+  if (!uoInstanceMethod(L, 1, "FindFirstChild", 1, 2, 1)) {
+    return raise(L, "uo.instance.find: instance access is unavailable");
+  }
+  return 1;
+}
+
+void uoSerializeInstance(State* L, int instanceIndex, int depth, int* nodes) {
+  g_api->checkstack(L, 16);
+  g_api->createtable(L, 0, 3);
+  const int tableIndex = g_api->gettop(L);
+  std::string text;
+  if (uoReadStringProperty(L, instanceIndex, "Name", &text)) {
+    g_api->settop(L, tableIndex);
+    g_api->pushlstring(L, text.data(), text.size());
+    g_api->setfield(L, tableIndex, "Name");
+  }
+  if (uoReadStringProperty(L, instanceIndex, "ClassName", &text)) {
+    g_api->settop(L, tableIndex);
+    g_api->pushlstring(L, text.data(), text.size());
+    g_api->setfield(L, tableIndex, "ClassName");
+  }
+  g_api->settop(L, tableIndex);
+  if (depth <= 0 || *nodes >= 5000) return;
+  if (!uoInstanceMethod(L, instanceIndex, "GetChildren", 0, 0, 1)) return;
+  const int childrenIndex = g_api->gettop(L);
+  if (g_api->type(L, childrenIndex) != kTypeTable) {
+    g_api->settop(L, tableIndex);
+    return;
+  }
+  g_api->createtable(L, 0, 0);
+  const int listIndex = g_api->gettop(L);
+  for (int i = 1; i <= 2000 && *nodes < 5000; ++i) {
+    g_api->rawgeti(L, childrenIndex, i);
+    if (g_api->type(L, -1) != kTypeUserdata) break;
+    const int childIndex = g_api->gettop(L);
+    ++*nodes;
+    uoSerializeInstance(L, childIndex, depth - 1, nodes);
+    g_api->rawseti(L, listIndex, i);
+    g_api->settop(L, childIndex);
+  }
+  g_api->settop(L, listIndex);
+  g_api->setfield(L, tableIndex, "Children");
+  g_api->settop(L, tableIndex);
+}
+
+int uoInstanceSerialize(State* L) {
+  if (g_api->type(L, 1) != kTypeUserdata) {
+    return raise(L, "uo.instance.serialize: expected an Instance");
+  }
+  if (!g_instanceIndexOriginalValid) {
+    return raise(L, "uo.instance.serialize: instance access is unavailable");
+  }
+  int depth = 1;
+  double value = 0.0;
+  if (uoNumber(L, 2, &value)) depth = static_cast<int>(std::min(std::max(value, 0.0), 8.0));
+  int nodes = 0;
+  uoSerializeInstance(L, 1, depth, &nodes);
+  return 1;
+}
+
+void registerUoTable(State* L) {
+  if (!g_api->createtable || !g_api->setfield || !g_api->pushcclosurek || !g_api->pushstring ||
+      !g_api->pushlstring || !g_api->pushvalue) {
+    return;
+  }
+  g_api->createtable(L, 0, 8);
+  g_api->pushstring(L, "UnitedOne");
+  g_api->setfield(L, -2, "name");
+  g_api->pushstring(L, "1.0");
+  g_api->setfield(L, -2, "version");
+  g_api->pushstring(L, U1_BUILD_ID);
+  g_api->setfield(L, -2, "build");
+  const std::string platform(platformName(hostPlatform()));
+  g_api->pushlstring(L, platform.data(), platform.size());
+  g_api->setfield(L, -2, "platform");
+  g_api->pushcclosurek(L, uoInfo, "info", 0, nullptr);
+  if (g_api->topointer && g_env) g_env->registerClosure(g_api->topointer(L, -1));
+  g_api->setfield(L, -2, "info");
+  registerSubTable(L, "time",
+                   {{"now", uoTimeNow}, {"highres", uoTimeHighres}, {"bench", uoBench}});
+  registerSubTable(L, "bytes", {{"hex", uoBytesHex}, {"unhex", uoBytesUnhex}});
+  registerSubTable(L, "json", {{"encode", uoJsonEncode}, {"decode", uoJsonDecode}});
+  registerSubTable(L, "mem",
+                   {{"base", uoMemBase},
+                    {"modules", uoMemModules},
+                    {"read", uoMemRead},
+                    {"write", uoMemWrite},
+                    {"readstring", uoMemReadString},
+                    {"find", uoMemFind},
+                    {"readu8", uoMemReadU8},
+                    {"readu16", uoMemReadU16},
+                    {"readu32", uoMemReadU32},
+                    {"readu64", uoMemReadU64},
+                    {"readf32", uoMemReadF32},
+                    {"readf64", uoMemReadF64},
+                    {"writeu8", uoMemWriteU8},
+                    {"writeu16", uoMemWriteU16},
+                    {"writeu32", uoMemWriteU32},
+                    {"writeu64", uoMemWriteU64},
+                    {"writef32", uoMemWriteF32},
+                    {"writef64", uoMemWriteF64}});
+  registerSubTable(L, "fn", {{"protect", uoFnProtect}, {"isprotected", uoFnIsProtected}, {"bench", uoBench}});
+  registerSubTable(L, "instance",
+                   {{"name", uoInstanceName},
+                    {"class", uoInstanceClass},
+                    {"parent", uoInstanceParent},
+                    {"get", uoInstanceGet},
+                    {"path", uoInstancePath},
+                    {"children", uoInstanceChildren},
+                    {"descendants", uoInstanceDescendants},
+                    {"find", uoInstanceFind},
+                    {"serialize", uoInstanceSerialize}});
+  g_api->setfield(L, kGlobalsIndex, "uo");
+}
+
 struct GlobalBinding {
   const char* name;
   LuauVm::CFunc function;
@@ -4916,7 +5733,7 @@ const char* const* LuauEnvironment::globalNames() {
       "crypt",             "base64",             "base64_encode",   "base64_decode",
       "lz4compress",       "lz4decompress",      "gethui",          "protectgui",
       "Drawing",           "isrenderobj",        "getrenderproperty", "setrenderproperty",
-      "cleardrawcache",    "WebSocket",          "getfflag",          "setfflag",           "setfpscap",       "rconsoleprint",
+      "cleardrawcache",    "WebSocket",          "uo",              "getfflag",          "setfflag",           "setfpscap",       "rconsoleprint",
       "rconsoleinfo",      "rconsolewarn",       "rconsoleerr",     "rconsoleclear",
       "rconsolename",      "rconsoleinput",      "consoleclear",    "messagebox",
       "rconsolecreate",    "consolecreate",      "rconsoledestroy", "consoledestroy",
@@ -5110,6 +5927,7 @@ bool LuauEnvironment::install(void* globalState, std::string* reason) {
     installInstanceIndexTracking(L);
     installSignalTracking(L);
   }
+  registerUoTable(L);
   registerGlobal(L, u1GetFFlag, "getfflag");
   registerGlobal(L, u1SetFFlag, "setfflag");
   registerGlobal(L, u1SetFpsCap, "setfpscap");
